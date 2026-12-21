@@ -403,6 +403,9 @@ pub struct SettingsPatch {
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum InstallStatus {
+    /// Detection has not finished yet (first second after start). Never returned by
+    /// `yehan-platform`; only the runtime uses it before the first detection result.
+    Checking,
     Missing,
     Invalid,
     Ready,
@@ -513,10 +516,23 @@ pub struct GameSnapshot {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum GameEvent {
-    ProcessStarted { pid: u32, at: Millis },
-    WindowShown { pid: u32, at: Millis },
-    ProcessExited { pid: u32, at: Millis, ran_for_ms: i64 },
-    Stage { stage: ClientStage, at: Millis },
+    ProcessStarted {
+        pid: u32,
+        at: Millis,
+    },
+    WindowShown {
+        pid: u32,
+        at: Millis,
+    },
+    ProcessExited {
+        pid: u32,
+        at: Millis,
+        ran_for_ms: i64,
+    },
+    Stage {
+        stage: ClientStage,
+        at: Millis,
+    },
 }
 
 pub const EARLY_EXIT_MS: i64 = 8_000;
@@ -672,11 +688,20 @@ pub struct AppSnapshot {
 pub enum DataHealth {
     Healthy,
     /// Schema migrated; a backup of the previous file was kept.
-    Migrated { from_version: i64, to_version: i64, backup: String },
+    Migrated {
+        from_version: i64,
+        to_version: i64,
+        backup: String,
+    },
     /// The database could not be read; the original was preserved and a fresh one created.
-    RecoveredFromCorrupt { preserved: String },
+    RecoveredFromCorrupt {
+        preserved: String,
+    },
     /// The database was written by a newer 夜函; opened read-only, nothing written.
-    NewerVersion { found: i64, supported: i64 },
+    NewerVersion {
+        found: i64,
+        supported: i64,
+    },
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]

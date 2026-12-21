@@ -70,6 +70,7 @@ docs/qa/                      验收记录（A01/A06）
 | StartingGame | 正在启动第五人格… | — | `cancel` |
 | （stalled） | 没有看到登录窗口？ | `focus_client` 或 `focus_platform` | `redetect`, `cancel` |
 | AwaitingClient | 请在客户端确认登录。 | `focus_client` | `confirm_in_game`, `show_steps`, `report_expired`, `cancel` |
+| AwaitingClient（客户端仍在更新资源） | 游戏正在更新资源… | `focus_client` | `confirm_in_game`, `show_steps`, `cancel` |
 | Confirmed | 已进入游戏（由你确认）。 | `return_to_game` | `switch_account` |
 | Expired | 登录已过期，请在客户端重新确认。 | `relogin` | `cancel` |
 | Cancelled | 已取消登录。 | `continue_login` | `switch_account` |
@@ -79,7 +80,7 @@ docs/qa/                      验收记录（A01/A06）
 | Failed(launch_failed) | 没能打开游戏。 | `retry` | `view_details`, `choose_install` |
 | Failed(game_not_found / install_invalid) | 没有找到第五人格，请选择安装位置。 | `choose_install` | `redetect` |
 | Failed(platform_missing) | 没有找到网易发烧游戏平台。 | `launch_game` | `view_details` |
-| GameBusy | 游戏已运行，尚未确认当前角色。 | `show_steps` | `return_to_game` |
+| GameBusy | 游戏已运行，尚未确认当前角色。 | `show_steps` | `return_to_game`, `confirm_in_game`（你在客户端切换后自行确认） |
 
 ### 界面按钮文案（A03）
 
@@ -98,7 +99,7 @@ docs/qa/                      验收记录（A01/A06）
 
 ## 6. 数据（A05）
 
-数据目录：`%APPDATA%\com.yehan.launcher\`（Tauri `app_data_dir`）。`yehan.db`、`backups/`、`logs/`。只存档案备注与路由元数据、设置。日志写盘前脱敏。导出诊断由用户触发，不含数据库。
+数据目录：`%LOCALAPPDATA%\com.yehan.launcher\`（Tauri `app_local_data_dir`；档案含本机游戏路径，不随漫游配置同步）。`yehan.db`、`backups/`、`logs/`。只存档案备注与路由元数据、设置。日志写盘前脱敏。导出诊断由用户触发，不含数据库。
 
 ## 7. 构建与检查
 

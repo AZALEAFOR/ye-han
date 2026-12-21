@@ -148,7 +148,7 @@ export interface SettingsPatch {
   first_run_done?: boolean;
 }
 
-export type InstallStatus = "missing" | "invalid" | "ready" | "running";
+export type InstallStatus = "checking" | "missing" | "invalid" | "ready" | "running";
 export type InstallSource =
   | "manual"
   | "platform_record"
