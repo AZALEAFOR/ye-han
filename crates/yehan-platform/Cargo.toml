@@ -1,0 +1,15 @@
+[package]
+name = "yehan-platform"
+description = "夜函 Windows layer: install detection, signature checks, process launch/monitor/focus, shell open, WebView2 probe."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+yehan-core.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

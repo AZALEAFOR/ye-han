@@ -1,0 +1,13 @@
+[package]
+name = "yehan-core"
+description = "夜函 core: shared contract, provider catalog, login workflow state machine (no I/O)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

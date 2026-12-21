@@ -1,0 +1,15 @@
+# Rust
+/target/
+**/target/
+# Node
+/node_modules/
+/dist/
+# Tauri generated
+/src-tauri/gen/
+# Local artifacts
+/release/
+*.log
+.DS_Store
+Thumbs.db
+# scratch
+/.scratch/
