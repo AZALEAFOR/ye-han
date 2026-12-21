@@ -1,0 +1,816 @@
+use std::fs;
+use std::path::Path;
+
+use rusqlite::Connection;
+use yehan_core::contract::*;
+use yehan_store::{Store, StoreError, KEEP_BACKUPS, SCHEMA_VERSION};
+
+const T0: i64 = 1_766_400_000_000;
+
+fn official(remark: &str) -> ProfileInput {
+    ProfileInput {
+        remark: remark.into(),
+        note: None,
+        mode: ServerMode::Official,
+        channel: None,
+        role_platform: Some(RolePlatform::Android),
+        avatar: AvatarKind::Raven,
+    }
+}
+
+fn channel(remark: &str, c: ChannelId) -> ProfileInput {
+    ProfileInput {
+        remark: remark.into(),
+        note: None,
+        mode: ServerMode::Channel,
+        channel: Some(c),
+        role_platform: None,
+        avatar: AvatarKind::Lantern,
+    }
+}
+
+fn open(dir: &Path) -> (Store, DataHealth) {
+    Store::open(dir).expect("open")
+}
+
+fn invalid<T: std::fmt::Debug>(r: Result<T, StoreError>) {
+    match r {
+        Err(StoreError::Invalid(_)) => {}
+        other => panic!("expected Invalid, got {other:?}"),
+    }
+}
+
+#[test]
+fn fresh_open_is_healthy_and_crud_works() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut s, health) = open(tmp.path());
+    assert_eq!(health, DataHealth::Healthy);
+    assert!(!s.is_read_only());
+    assert!(s.path().ends_with("yehan.db"));
+    assert!(s.list_profiles().unwrap().is_empty());
+    assert_eq!(s.settings().unwrap(), Settings::default());
+
+    let a = s.create_profile(official("  主号  "), T0).unwrap();
+    assert_eq!(a.remark, "主号");
+    assert_eq!(a.id.len(), 26);
+    assert_eq!(a.sort_order, 0);
+    assert_eq!((a.created_at, a.updated_at), (T0, T0));
+    assert_eq!(a.role_platform, Some(RolePlatform::Android));
+    let mut input = channel("B站小号", ChannelId::Bilibili);
+    input.note = Some("  每日签到  ".into());
+    let b = s.create_profile(input, T0 + 1).unwrap();
+    assert_eq!(b.note.as_deref(), Some("每日签到"));
+    assert_eq!(b.sort_order, 1);
+
+    assert_eq!(s.get_profile(&a.id).unwrap(), a);
+    let ids: Vec<_> = s
+        .list_profiles()
+        .unwrap()
+        .into_iter()
+        .map(|p| p.id)
+        .collect();
+    assert_eq!(ids, vec![a.id.clone(), b.id.clone()]);
+
+    let mut edit = channel("B站大号", ChannelId::Bilibili);
+    edit.note = Some("   ".into());
+    edit.role_platform = Some(RolePlatform::Ios);
+    let b2 = s.update_profile(&b.id, edit, T0 + 5).unwrap();
+    assert_eq!(b2.remark, "B站大号");
+    assert_eq!(b2.note, None, "empty note becomes None");
+    assert_eq!(b2.role_platform, Some(RolePlatform::Ios));
+    assert_eq!(b2.updated_at, T0 + 5);
+    assert_eq!(b2.created_at, T0 + 1);
+
+    s.mark_confirmed(&a.id, T0 + 9).unwrap();
+    assert_eq!(
+        s.get_profile(&a.id).unwrap().last_confirmed_at,
+        Some(T0 + 9)
+    );
+    assert!(matches!(
+        s.mark_confirmed("nope", 1),
+        Err(StoreError::NotFound)
+    ));
+    assert!(matches!(s.get_profile("nope"), Err(StoreError::NotFound)));
+    assert!(matches!(
+        s.update_profile("nope", official("x"), 1),
+        Err(StoreError::NotFound)
+    ));
+
+    // persisted across reopen
+    drop(s);
+    let (s, health) = open(tmp.path());
+    assert_eq!(health, DataHealth::Healthy);
+    assert_eq!(s.list_profiles().unwrap().len(), 2);
+}
+
+#[test]
+fn remark_and_note_validation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut s, _) = open(tmp.path());
+
+    let cjk24 = "夜".repeat(24);
+    assert_eq!(
+        s.create_profile(official(&cjk24), T0).unwrap().remark,
+        cjk24
+    );
+    invalid(s.create_profile(official(&"夜".repeat(25)), T0));
+    // padding does not count
+    s.create_profile(official(&format!("  {}  ", "月".repeat(24))), T0)
+        .unwrap();
+    // emoji count as chars, not bytes
+    s.create_profile(official(&"🌙".repeat(24)), T0).unwrap();
+    invalid(s.create_profile(official(&"🌙".repeat(25)), T0));
+    invalid(s.create_profile(official(""), T0));
+    invalid(s.create_profile(official("   \t "), T0));
+    invalid(s.create_profile(official("　　"), T0)); // ideographic spaces
+    invalid(s.create_profile(official("a\u{0007}b"), T0));
+    invalid(s.create_profile(official("a\nb"), T0));
+
+    let mut n = official("说明");
+    n.note = Some("字".repeat(200));
+    s.create_profile(n, T0).unwrap();
+    let mut n = official("说明2");
+    n.note = Some("字".repeat(201));
+    invalid(s.create_profile(n, T0));
+    let mut n = official("说明3");
+    n.note = Some("第一行\n第二行".into());
+    assert!(s.create_profile(n, T0).is_ok());
+
+    // mode / channel consistency
+    let mut bad = official("官服带渠道");
+    bad.channel = Some(ChannelId::Huawei);
+    invalid(s.create_profile(bad, T0));
+    let mut bad = channel("渠道无渠道", ChannelId::Huawei);
+    bad.channel = None;
+    invalid(s.create_profile(bad, T0));
+    // role platform is allowed for channel profiles too
+    let mut ok = channel("渠道带平台", ChannelId::Oppo);
+    ok.role_platform = Some(RolePlatform::Ios);
+    assert_eq!(
+        s.create_profile(ok, T0).unwrap().role_platform,
+        Some(RolePlatform::Ios)
+    );
+}
+
+#[test]
+fn same_remark_on_different_channels() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut s, _) = open(tmp.path());
+    s.create_profile(channel("小号", ChannelId::Bilibili), T0)
+        .unwrap();
+    s.create_profile(channel("小号", ChannelId::Xiaomi), T0)
+        .unwrap();
+    s.create_profile(official("小号"), T0).unwrap();
+    invalid(s.create_profile(channel("小号", ChannelId::Bilibili), T0));
+    invalid(s.create_profile(channel(" 小号 ", ChannelId::Bilibili), T0));
+    assert_eq!(s.list_profiles().unwrap().len(), 3);
+}
+
+#[test]
+fn soft_delete_restore_purge() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut s, _) = open(tmp.path());
+    let a = s.create_profile(official("一"), T0).unwrap();
+    let b = s.create_profile(official("二"), T0 + 1).unwrap();
+    let c = s.create_profile(official("三"), T0 + 2).unwrap();
+
+    let removed = s.remove_profile(&a.id, T0 + 10).unwrap();
+    assert_eq!(removed.deleted_at, Some(T0 + 10));
+    assert!(matches!(s.get_profile(&a.id), Err(StoreError::NotFound)));
+    assert!(matches!(
+        s.remove_profile(&a.id, T0 + 11),
+        Err(StoreError::NotFound)
+    ));
+    assert_eq!(s.list_profiles().unwrap().len(), 2);
+    s.remove_profile(&b.id, T0 + 20).unwrap();
+    let rm: Vec<_> = s
+        .list_removed()
+        .unwrap()
+        .into_iter()
+        .map(|p| p.id)
+        .collect();
+    assert_eq!(
+        rm,
+        vec![b.id.clone(), a.id.clone()],
+        "most recently removed first"
+    );
+
+    // restore goes to the end of the order
+    let back = s.restore_profile(&a.id, T0 + 30).unwrap();
+    assert_eq!(back.deleted_at, None);
+    let live: Vec<_> = s
+        .list_profiles()
+        .unwrap()
+        .into_iter()
+        .map(|p| p.id)
+        .collect();
+    assert_eq!(live, vec![c.id.clone(), a.id.clone()]);
+    invalid(s.restore_profile(&a.id, T0 + 31));
+    assert!(matches!(
+        s.restore_profile("missing", 1),
+        Err(StoreError::NotFound)
+    ));
+
+    // purge only removed rows older than the cutoff
+    assert_eq!(s.purge_removed(T0 + 20).unwrap(), 0);
+    assert_eq!(s.purge_removed(T0 + 21).unwrap(), 1);
+    assert!(s.list_removed().unwrap().is_empty());
+    assert!(matches!(
+        s.restore_profile(&b.id, 1),
+        Err(StoreError::NotFound)
+    ));
+    assert_eq!(s.list_profiles().unwrap().len(), 2);
+}
+
+#[test]
+fn reorder_rules() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut s, _) = open(tmp.path());
+    let a = s.create_profile(official("a"), T0).unwrap().id;
+    let b = s.create_profile(official("b"), T0).unwrap().id;
+    let c = s.create_profile(official("c"), T0).unwrap().id;
+    let gone = s.create_profile(official("d"), T0).unwrap().id;
+    s.remove_profile(&gone, T0).unwrap();
+
+    s.reorder(&[c.clone(), a.clone(), b.clone()]).unwrap();
+    let ids: Vec<_> = s
+        .list_profiles()
+        .unwrap()
+        .into_iter()
+        .map(|p| p.id)
+        .collect();
+    assert_eq!(ids, vec![c.clone(), a.clone(), b.clone()]);
+
+    invalid(s.reorder(&[c.clone(), a.clone()]));
+    invalid(s.reorder(&[c.clone(), a.clone(), b.clone(), gone.clone()]));
+    invalid(s.reorder(&[c.clone(), a.clone(), a.clone()]));
+    invalid(s.reorder(&[c.clone(), a.clone(), "unknown".to_string()]));
+    invalid(s.reorder(&[]));
+    // failed reorders changed nothing
+    let ids: Vec<_> = s
+        .list_profiles()
+        .unwrap()
+        .into_iter()
+        .map(|p| p.id)
+        .collect();
+    assert_eq!(ids, vec![c, a, b]);
+}
+
+#[test]
+fn record_selection_is_atomic_and_complete() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut s, _) = open(tmp.path());
+    let off = s.create_profile(official("官服"), T0).unwrap();
+    let bili = s
+        .create_profile(channel("B站", ChannelId::Bilibili), T0)
+        .unwrap();
+
+    let settings = s
+        .record_selection(
+            &Selection {
+                mode: ServerMode::Official,
+                profile_id: Some(off.id.clone()),
+                channel: None,
+            },
+            T0 + 100,
+        )
+        .unwrap();
+    assert_eq!(settings.last_mode, ServerMode::Official);
+    assert_eq!(
+        settings.last_official_profile.as_deref(),
+        Some(off.id.as_str())
+    );
+    assert!(settings.recent_channels.is_empty());
+    assert_eq!(
+        s.get_profile(&off.id).unwrap().last_selected_at,
+        Some(T0 + 100)
+    );
+
+    let settings = s
+        .record_selection(
+            &Selection {
+                mode: ServerMode::Channel,
+                profile_id: Some(bili.id.clone()),
+                channel: None,
+            },
+            T0 + 200,
+        )
+        .unwrap();
+    assert_eq!(settings.last_mode, ServerMode::Channel);
+    assert_eq!(
+        settings.last_channel_profile.as_deref(),
+        Some(bili.id.as_str())
+    );
+    assert_eq!(
+        settings.last_official_profile.as_deref(),
+        Some(off.id.as_str())
+    );
+    assert_eq!(settings.recent_channels, vec![ChannelId::Bilibili]);
+    assert_eq!(
+        s.get_profile(&bili.id).unwrap().last_selected_at,
+        Some(T0 + 200)
+    );
+    assert_eq!(s.settings().unwrap(), settings);
+
+    // guest channel selections; recent list dedupes and caps at 6
+    for (i, c) in [
+        ChannelId::Xiaomi,
+        ChannelId::Huawei,
+        ChannelId::Oppo,
+        ChannelId::Vivo,
+        ChannelId::Honor,
+        ChannelId::M4399,
+        ChannelId::Huawei,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        s.record_selection(
+            &Selection {
+                mode: ServerMode::Channel,
+                profile_id: None,
+                channel: Some(c),
+            },
+            T0 + 300 + i as i64,
+        )
+        .unwrap();
+    }
+    let st = s.settings().unwrap();
+    assert_eq!(st.last_channel_profile, None);
+    assert_eq!(st.last_channel_guest, Some(ChannelId::Huawei));
+    assert_eq!(
+        st.recent_channels,
+        vec![
+            ChannelId::Huawei,
+            ChannelId::M4399,
+            ChannelId::Honor,
+            ChannelId::Vivo,
+            ChannelId::Oppo,
+            ChannelId::Xiaomi,
+        ]
+    );
+
+    // A rejected selection changes nothing at all (settings + profile row).
+    let before_settings = s.settings().unwrap();
+    let before_profile = s.get_profile(&off.id).unwrap();
+    invalid(s.record_selection(
+        &Selection {
+            mode: ServerMode::Channel,
+            profile_id: Some(off.id.clone()),
+            channel: None,
+        },
+        T0 + 999,
+    ));
+    invalid(s.record_selection(
+        &Selection {
+            mode: ServerMode::Channel,
+            profile_id: Some(bili.id.clone()),
+            channel: Some(ChannelId::Qq),
+        },
+        T0 + 999,
+    ));
+    assert!(matches!(
+        s.record_selection(
+            &Selection {
+                mode: ServerMode::Official,
+                profile_id: Some("missing".into()),
+                channel: None,
+            },
+            T0 + 999,
+        ),
+        Err(StoreError::NotFound)
+    ));
+    assert_eq!(s.settings().unwrap(), before_settings);
+    assert_eq!(s.get_profile(&off.id).unwrap(), before_profile);
+    assert_eq!(
+        s.get_profile(&bili.id).unwrap().last_selected_at,
+        Some(T0 + 200)
+    );
+}
+
+#[test]
+fn restore_selection_drops_removed_profiles() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut s, _) = open(tmp.path());
+    assert_eq!(s.restore_selection().unwrap(), Selection::default());
+
+    let off = s.create_profile(official("官服"), T0).unwrap();
+    let vivo = s
+        .create_profile(channel("vivo号", ChannelId::Vivo), T0)
+        .unwrap();
+    s.record_selection(
+        &Selection {
+            mode: ServerMode::Channel,
+            profile_id: None,
+            channel: Some(ChannelId::Qq),
+        },
+        T0,
+    )
+    .unwrap();
+    s.record_selection(
+        &Selection {
+            mode: ServerMode::Official,
+            profile_id: Some(off.id.clone()),
+            channel: None,
+        },
+        T0,
+    )
+    .unwrap();
+    s.record_selection(
+        &Selection {
+            mode: ServerMode::Channel,
+            profile_id: Some(vivo.id.clone()),
+            channel: Some(ChannelId::Vivo),
+        },
+        T0,
+    )
+    .unwrap();
+    assert_eq!(
+        s.restore_selection().unwrap(),
+        Selection {
+            mode: ServerMode::Channel,
+            profile_id: Some(vivo.id.clone()),
+            channel: Some(ChannelId::Vivo),
+        }
+    );
+
+    s.remove_profile(&vivo.id, T0 + 1).unwrap();
+    let st = s.settings().unwrap();
+    assert_eq!(st.last_channel_profile, None, "reference cleared on remove");
+    assert_eq!(st.last_official_profile.as_deref(), Some(off.id.as_str()));
+    assert_eq!(
+        s.restore_selection().unwrap(),
+        Selection {
+            mode: ServerMode::Channel,
+            profile_id: None,
+            channel: Some(ChannelId::Qq),
+        }
+    );
+
+    s.remove_profile(&off.id, T0 + 2).unwrap();
+    s.record_selection(
+        &Selection {
+            mode: ServerMode::Official,
+            profile_id: None,
+            channel: None,
+        },
+        T0,
+    )
+    .unwrap();
+    assert_eq!(s.restore_selection().unwrap(), Selection::default());
+
+    // A dangling reference written behind the store's back is also dropped.
+    drop(s);
+    let conn = Connection::open(tmp.path().join("yehan.db")).unwrap();
+    conn.execute(
+        "UPDATE settings SET value = '\"01JFAKEFAKEFAKEFAKEFAKEFAK\"' WHERE key = 'last_official_profile'",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+    let (s, _) = open(tmp.path());
+    assert_eq!(s.restore_selection().unwrap().profile_id, None);
+}
+
+#[test]
+fn mode_change_clears_stale_last_reference() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut s, _) = open(tmp.path());
+    let p = s.create_profile(official("会变"), T0).unwrap();
+    s.record_selection(
+        &Selection {
+            mode: ServerMode::Official,
+            profile_id: Some(p.id.clone()),
+            channel: None,
+        },
+        T0,
+    )
+    .unwrap();
+    s.update_profile(&p.id, channel("会变", ChannelId::Uc), T0 + 1)
+        .unwrap();
+    assert_eq!(s.settings().unwrap().last_official_profile, None);
+}
+
+#[test]
+fn settings_defaults_patch_and_invalid_values() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut s, _) = open(tmp.path());
+    let st = s
+        .update_settings(SettingsPatch {
+            launch_mode: Some(LaunchMode::Platform),
+            close_behavior: Some(CloseBehavior::Tray),
+            motion: Some(MotionPref::Reduced),
+            first_run_done: Some(true),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(st.launch_mode, LaunchMode::Platform);
+    assert_eq!(st.close_behavior, CloseBehavior::Tray);
+    assert_eq!(st.motion, MotionPref::Reduced);
+    assert!(st.first_run_done);
+    assert!(st.network_check, "untouched default");
+
+    let st = s
+        .set_game_dir(Some("  D:\\Games\\第五人格 PC\\dwrg  "))
+        .unwrap();
+    assert_eq!(st.game_dir.as_deref(), Some("D:\\Games\\第五人格 PC\\dwrg"));
+    assert_eq!(s.set_game_dir(Some("  ")).unwrap().game_dir, None);
+    s.set_game_dir(Some("E:\\x")).unwrap();
+    assert_eq!(s.set_game_dir(None).unwrap().game_dir, None);
+
+    // Corrupt individual values and unknown channels from a newer build.
+    drop(s);
+    let conn = Connection::open(tmp.path().join("yehan.db")).unwrap();
+    conn.execute_batch(
+        "INSERT OR REPLACE INTO settings VALUES ('motion', 'not json');
+         INSERT OR REPLACE INTO settings VALUES ('launch_mode', '\"teleport\"');
+         INSERT OR REPLACE INTO settings VALUES ('recent_channels', '[\"bilibili\",\"future_store\",\"qq\",\"bilibili\"]');
+         INSERT OR REPLACE INTO settings VALUES ('last_channel_guest', '\"future_store\"');
+         INSERT OR REPLACE INTO settings VALUES ('some_future_key', '{\"a\":1}');",
+    )
+    .unwrap();
+    drop(conn);
+    let (s, _) = open(tmp.path());
+    let st = s.settings().unwrap();
+    assert_eq!(st.motion, MotionPref::System);
+    assert_eq!(st.launch_mode, LaunchMode::Auto);
+    assert_eq!(st.close_behavior, CloseBehavior::Tray);
+    assert_eq!(st.recent_channels, vec![ChannelId::Bilibili, ChannelId::Qq]);
+    assert_eq!(st.last_channel_guest, None);
+}
+
+#[test]
+fn unknown_stored_values_do_not_crash() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut s, _) = open(tmp.path());
+    let p = s.create_profile(official("正常"), T0).unwrap();
+    drop(s);
+    let conn = Connection::open(tmp.path().join("yehan.db")).unwrap();
+    conn.execute_batch(&format!(
+        "INSERT INTO profiles (id, remark, mode, channel, avatar, sort_order, created_at, updated_at)
+           VALUES ('A', '未来渠道', 'channel', 'future_store', 'moon', 5, 1, 1);
+         INSERT INTO profiles (id, remark, mode, channel, role_platform, avatar, sort_order, created_at, updated_at)
+           VALUES ('B', '未来头像', 'official', NULL, 'harmony', 'dragon', 6, 1, 1);
+         UPDATE profiles SET avatar = 'dragon' WHERE id = '{}';",
+        p.id
+    ))
+    .unwrap();
+    drop(conn);
+    let (s, _) = open(tmp.path());
+    let list = s.list_profiles().unwrap();
+    let ids: Vec<_> = list.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(ids, vec![p.id.as_str(), "B"], "unknown channel row skipped");
+    assert!(list.iter().all(|p| p.avatar == AvatarKind::Moon));
+    assert_eq!(list[1].role_platform, None);
+    assert!(matches!(s.get_profile("A"), Err(StoreError::NotFound)));
+}
+
+#[test]
+fn corrupt_file_is_preserved_and_replaced() {
+    let tmp = tempfile::tempdir().unwrap();
+    let garbage: Vec<u8> = (0..8192u32).map(|i| (i * 7 + 13) as u8).collect();
+    fs::write(tmp.path().join("yehan.db"), &garbage).unwrap();
+
+    let (mut s, health) = open(tmp.path());
+    let preserved = match health {
+        DataHealth::RecoveredFromCorrupt { preserved } => preserved,
+        other => panic!("expected RecoveredFromCorrupt, got {other:?}"),
+    };
+    assert!(preserved.starts_with("yehan.db.corrupt-"), "{preserved}");
+    assert_eq!(
+        fs::read(tmp.path().join(&preserved)).unwrap(),
+        garbage,
+        "never deleted or altered"
+    );
+    assert!(!s.is_read_only());
+    s.create_profile(official("新的"), T0).unwrap();
+    drop(s);
+    assert_eq!(open(tmp.path()).1, DataHealth::Healthy);
+}
+
+#[test]
+fn newer_schema_opens_read_only() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut s, _) = open(tmp.path());
+    let p = s.create_profile(official("旧数据"), T0).unwrap();
+    drop(s);
+    let conn = Connection::open(tmp.path().join("yehan.db")).unwrap();
+    conn.pragma_update(None, "user_version", SCHEMA_VERSION + 1)
+        .unwrap();
+    drop(conn);
+    let before = fs::read(tmp.path().join("yehan.db")).unwrap();
+
+    let (mut s, health) = open(tmp.path());
+    assert_eq!(
+        health,
+        DataHealth::NewerVersion {
+            found: SCHEMA_VERSION + 1,
+            supported: SCHEMA_VERSION
+        }
+    );
+    assert!(s.is_read_only());
+    // reads still work
+    assert_eq!(s.list_profiles().unwrap().len(), 1);
+    assert!(s.settings().is_ok());
+    assert!(s.restore_selection().is_ok());
+    // every write is rejected
+    let ro = |r: Result<(), StoreError>| assert!(matches!(r, Err(StoreError::ReadOnly)), "{r:?}");
+    ro(s.create_profile(official("x"), T0).map(|_| ()));
+    ro(s.update_profile(&p.id, official("y"), T0).map(|_| ()));
+    ro(s.remove_profile(&p.id, T0).map(|_| ()));
+    ro(s.restore_profile(&p.id, T0).map(|_| ()));
+    ro(s.purge_removed(T0).map(|_| ()));
+    ro(s.reorder(std::slice::from_ref(&p.id)));
+    ro(s.mark_confirmed(&p.id, T0));
+    ro(s.record_selection(&Selection::default(), T0).map(|_| ()));
+    ro(s.update_settings(SettingsPatch::default()).map(|_| ()));
+    ro(s.set_game_dir(Some("C:\\x")).map(|_| ()));
+    assert_eq!(StoreError::ReadOnly.code(), "read_only");
+    drop(s);
+    assert_eq!(
+        fs::read(tmp.path().join("yehan.db")).unwrap(),
+        before,
+        "file untouched"
+    );
+}
+
+#[test]
+fn migration_from_v0_writes_backup() {
+    let tmp = tempfile::tempdir().unwrap();
+    let conn = Connection::open(tmp.path().join("yehan.db")).unwrap();
+    conn.execute_batch("CREATE TABLE legacy(x TEXT); INSERT INTO legacy VALUES ('keep');")
+        .unwrap();
+    drop(conn);
+
+    let (s, health) = open(tmp.path());
+    let backup = match health {
+        DataHealth::Migrated {
+            from_version: 0,
+            to_version,
+            backup,
+        } => {
+            assert_eq!(to_version, SCHEMA_VERSION);
+            backup
+        }
+        other => panic!("expected Migrated, got {other:?}"),
+    };
+    assert!(backup.starts_with("yehan-v0-"), "{backup}");
+    let copy = Connection::open(s.backup_dir().join(&backup)).unwrap();
+    let x: String = copy
+        .query_row("SELECT x FROM legacy", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(x, "keep");
+    let v: i64 = copy
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(v, 0);
+    let listed = s.list_backups().unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].schema_version, 0);
+}
+
+#[test]
+fn failed_migration_leaves_file_untouched() {
+    let tmp = tempfile::tempdir().unwrap();
+    let conn = Connection::open(tmp.path().join("yehan.db")).unwrap();
+    // A conflicting table makes step 0→1 fail midway.
+    conn.execute_batch("CREATE TABLE meta(k TEXT); INSERT INTO meta VALUES ('old');")
+        .unwrap();
+    drop(conn);
+    assert!(matches!(Store::open(tmp.path()), Err(StoreError::Db(_))));
+    let conn = Connection::open(tmp.path().join("yehan.db")).unwrap();
+    let v: i64 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(v, 0);
+    let n: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM sqlite_master WHERE name = 'profiles'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(n, 0, "no half-applied schema");
+    let k: String = conn
+        .query_row("SELECT k FROM meta", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(k, "old");
+    assert_eq!(fs::read_dir(tmp.path().join("backups")).unwrap().count(), 1);
+}
+
+#[test]
+fn chinese_and_space_path() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("测试 目录").join("夜函 数据");
+    let (mut s, health) = open(&dir);
+    assert_eq!(health, DataHealth::Healthy);
+    assert!(dir.join("yehan.db").is_file());
+    let p = s
+        .create_profile(channel("华为 账号", ChannelId::Huawei), T0)
+        .unwrap();
+    let b = s.backup_now("manual", T0).unwrap();
+    assert!(dir.join("backups").join(&b.file_name).is_file());
+    s.remove_profile(&p.id, T0 + 1).unwrap();
+    let health = s.restore_backup(&b.file_name, T0 + 2).unwrap();
+    assert_eq!(health, DataHealth::Healthy);
+    assert_eq!(s.list_profiles().unwrap()[0].id, p.id);
+    drop(s);
+    let (s, _) = open(&dir);
+    assert_eq!(s.list_profiles().unwrap().len(), 1);
+}
+
+#[test]
+fn backups_keep_ten_and_list_newest_first() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut s, _) = open(tmp.path());
+    s.create_profile(official("x"), T0).unwrap();
+    for i in 0..13 {
+        let info = s.backup_now("manual", T0 + i * 1000).unwrap();
+        assert_eq!(info.created_at, T0 + i * 1000);
+        assert_eq!(info.schema_version, SCHEMA_VERSION);
+        assert!(info.size_bytes > 0);
+    }
+    // same timestamp twice gets a unique name
+    let dup = s.backup_now("Manual Copy", T0 + 12_000).unwrap();
+    assert_ne!(dup.file_name, format!("yehan-manual-{}.db", T0 + 12_000));
+    assert!(dup.file_name.starts_with("yehan-manual_copy-"));
+
+    let list = s.list_backups().unwrap();
+    assert_eq!(list.len(), KEEP_BACKUPS);
+    assert!(list.windows(2).all(|w| w[0].created_at >= w[1].created_at));
+    assert_eq!(list.last().unwrap().created_at, T0 + 4000);
+    let on_disk = fs::read_dir(s.backup_dir()).unwrap().count();
+    assert_eq!(on_disk, KEEP_BACKUPS);
+}
+
+#[test]
+fn restore_backup_validates_and_round_trips() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut s, _) = open(tmp.path());
+    let a = s.create_profile(official("备份前"), T0).unwrap();
+    let b = s.backup_now("manual", T0).unwrap();
+    s.create_profile(official("备份后"), T0 + 1).unwrap();
+
+    for bad in [
+        "..\\x",
+        "..\\x.db",
+        "../yehan.db",
+        "C:\\Windows\\x.db",
+        "sub\\x.db",
+        "yehan.db:ads",
+        "",
+    ] {
+        invalid(s.restore_backup(bad, T0 + 2));
+    }
+    invalid(s.restore_backup("missing.db", T0 + 2));
+    // a corrupt backup is refused before anything is touched
+    fs::write(
+        s.backup_dir().join("broken-1766400000001.db"),
+        b"definitely not sqlite",
+    )
+    .unwrap();
+    invalid(s.restore_backup("broken-1766400000001.db", T0 + 3));
+    assert_eq!(s.list_profiles().unwrap().len(), 2);
+
+    let health = s.restore_backup(&b.file_name, T0 + 5).unwrap();
+    assert_eq!(health, DataHealth::Healthy);
+    let ids: Vec<_> = s
+        .list_profiles()
+        .unwrap()
+        .into_iter()
+        .map(|p| p.id)
+        .collect();
+    assert_eq!(ids, vec![a.id]);
+    // the replaced state was itself backed up
+    assert!(s
+        .list_backups()
+        .unwrap()
+        .iter()
+        .any(|x| x.file_name.starts_with("yehan-pre_restore-")));
+    // the store is usable afterwards
+    s.create_profile(official("恢复后"), T0 + 6).unwrap();
+}
+
+#[test]
+fn restore_backup_recovers_from_newer_version() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut s, _) = open(tmp.path());
+    s.create_profile(official("可恢复"), T0).unwrap();
+    let b = s.backup_now("upgrade", T0).unwrap();
+    drop(s);
+    let conn = Connection::open(tmp.path().join("yehan.db")).unwrap();
+    conn.pragma_update(None, "user_version", 99).unwrap();
+    drop(conn);
+    let (mut s, health) = open(tmp.path());
+    assert!(matches!(health, DataHealth::NewerVersion { found: 99, .. }));
+    let health = s.restore_backup(&b.file_name, T0 + 1).unwrap();
+    assert_eq!(health, DataHealth::Healthy);
+    assert!(!s.is_read_only());
+    assert!(
+        s.list_backups()
+            .unwrap()
+            .iter()
+            .any(|x| x.schema_version == 99),
+        "newer DB preserved as a backup"
+    );
+}

@@ -12,10 +12,41 @@
 //! - Unreadable/corrupt file → renamed to `yehan.db.corrupt-<ts>` (never deleted),
 //!   fresh DB created, `DataHealth::RecoveredFromCorrupt`.
 //! - Selection + last-used fields are written in one transaction.
+//!
+//! Design decisions
+//! - Journal mode: `DELETE` (SQLite's default rollback journal). The database
+//!   is always one self-contained file when idle, so copies, restores and the
+//!   corrupt-file rename never have to care about `-wal`/`-shm` side files.
+//!   Backups still use the SQLite online backup API for consistency.
+//! - `PRAGMA foreign_keys = ON`, busy timeout 3 s.
+//! - Ids: see [`id`] (ULID layout, Crockford base32, std `RandomState` entropy).
+//! - Rows that a newer build may have written with values this build does not
+//!   know: an unknown `channel` (or a channel-mode row without one) → the row is
+//!   skipped with a warning (it stays in the file untouched); an unknown
+//!   `avatar` → shown as `Moon`; an unknown `role_platform` → `None`.
+//!   Neither is rewritten unless the user edits that profile.
+//! - Remarks must be unique among live profiles of the same provider (same mode
+//!   and channel); the same remark on different channels is fine.
+//! - A failed migration returns `Err(StoreError::Db)` from `open`; the file is
+//!   left at its previous version (the step's transaction rolled back) and the
+//!   pre-migration backup is kept.
+//! - `restore_backup` and `backup_now` also work in read-only mode: restoring a
+//!   backup is the documented way out of `DataHealth::NewerVersion`.
 
+use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use rusqlite::{params, Connection, ErrorCode, OpenFlags, OptionalExtension, Row};
 use yehan_core::contract::*;
+
+mod backup;
+pub mod id;
+mod kv;
+mod migrate;
+
+pub use backup::KEEP_BACKUPS;
+pub use kv::MAX_RECENT_CHANNELS;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -43,115 +74,815 @@ impl StoreError {
     }
 }
 
+impl From<rusqlite::Error> for StoreError {
+    fn from(e: rusqlite::Error) -> Self {
+        StoreError::Db(e.to_string())
+    }
+}
+
 pub type Result<T> = std::result::Result<T, StoreError>;
 
 /// Current schema version written by this build.
 pub const SCHEMA_VERSION: i64 = 1;
 
+/// Database file name inside the data dir.
+pub const DB_FILE: &str = "yehan.db";
+/// Backup folder name inside the data dir.
+pub const BACKUP_DIR: &str = "backups";
+/// Remark length limits (chars, after trim).
+pub const REMARK_MAX_CHARS: usize = 24;
+/// Note length limit (chars, after trim).
+pub const NOTE_MAX_CHARS: usize = 200;
+
+const BUSY_TIMEOUT: Duration = Duration::from_secs(3);
+const PROFILE_COLS: &str = "id, remark, note, mode, channel, role_platform, avatar, sort_order, \
+     created_at, updated_at, last_selected_at, last_confirmed_at, deleted_at";
+
 pub struct Store {
-    // A05: private fields (connection, paths, read_only flag).
+    conn: Connection,
+    dir: PathBuf,
+    db_path: PathBuf,
+    read_only: bool,
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn io(e: std::io::Error) -> StoreError {
+    StoreError::Io(e.to_string())
+}
+
+enum Probe {
+    Ok(i64),
+    Corrupt(String),
+}
+
+/// Open an existing file and check it. `Err` only for non-corruption errors
+/// (e.g. locked by another process) — those must never trigger a rename.
+fn probe(path: &Path) -> Result<Probe> {
+    let check = || -> rusqlite::Result<std::result::Result<i64, String>> {
+        let conn = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        conn.busy_timeout(BUSY_TIMEOUT)?;
+        let version = migrate::user_version(&conn)?;
+        let result: String = conn.query_row("PRAGMA quick_check", [], |r| r.get(0))?;
+        Ok(if result == "ok" {
+            Ok(version)
+        } else {
+            Err(result)
+        })
+    };
+    match check() {
+        Ok(Ok(v)) => Ok(Probe::Ok(v)),
+        Ok(Err(msg)) => Ok(Probe::Corrupt(msg)),
+        Err(e) => match e.sqlite_error_code() {
+            Some(ErrorCode::NotADatabase) | Some(ErrorCode::DatabaseCorrupt) => {
+                Ok(Probe::Corrupt(e.to_string()))
+            }
+            _ => Err(StoreError::Db(e.to_string())),
+        },
+    }
+}
+
+/// Rename the corrupt file (and any journal side files) out of the way.
+fn preserve_corrupt(db_path: &Path, now: i64) -> Result<String> {
+    let dir = db_path.parent().unwrap_or(Path::new("."));
+    let mut name = format!("{DB_FILE}.corrupt-{now}");
+    let mut k = 1;
+    while dir.join(&name).exists() {
+        name = format!("{DB_FILE}.corrupt-{now}-{k}");
+        k += 1;
+    }
+    fs::rename(db_path, dir.join(&name)).map_err(io)?;
+    for suffix in ["-journal", "-wal", "-shm"] {
+        let side = dir.join(format!("{DB_FILE}{suffix}"));
+        if side.exists() {
+            if let Err(e) = fs::rename(&side, dir.join(format!("{name}{suffix}"))) {
+                tracing::warn!(error = %e, "could not move journal side file of corrupt db");
+            }
+        }
+    }
+    Ok(name)
+}
+
+fn open_rw(path: &Path) -> Result<Connection> {
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE
+            | OpenFlags::SQLITE_OPEN_CREATE
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    conn.busy_timeout(BUSY_TIMEOUT)?;
+    // journal_mode returns a row, so query rather than update.
+    let _mode: String = conn.query_row("PRAGMA journal_mode = DELETE", [], |r| r.get(0))?;
+    conn.pragma_update(None, "foreign_keys", true)?;
+    Ok(conn)
+}
+
+fn open_ro(path: &Path) -> Result<Connection> {
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    conn.busy_timeout(BUSY_TIMEOUT)?;
+    conn.pragma_update(None, "foreign_keys", true)?;
+    Ok(conn)
+}
+
+// ───────────────────────── enum <-> text ─────────────────────────
+
+fn enum_text<T: serde::Serialize>(v: &T) -> String {
+    match serde_json::to_value(v) {
+        Ok(serde_json::Value::String(s)) => s,
+        _ => String::new(),
+    }
+}
+
+fn enum_parse<T: serde::de::DeserializeOwned>(s: &str) -> Option<T> {
+    serde_json::from_value(serde_json::Value::String(s.to_string())).ok()
+}
+
+struct RawProfile {
+    id: String,
+    remark: String,
+    note: Option<String>,
+    mode: String,
+    channel: Option<String>,
+    role_platform: Option<String>,
+    avatar: String,
+    sort_order: i64,
+    created_at: i64,
+    updated_at: i64,
+    last_selected_at: Option<i64>,
+    last_confirmed_at: Option<i64>,
+    deleted_at: Option<i64>,
+}
+
+fn raw_from_row(r: &Row<'_>) -> rusqlite::Result<RawProfile> {
+    Ok(RawProfile {
+        id: r.get(0)?,
+        remark: r.get(1)?,
+        note: r.get(2)?,
+        mode: r.get(3)?,
+        channel: r.get(4)?,
+        role_platform: r.get(5)?,
+        avatar: r.get(6)?,
+        sort_order: r.get(7)?,
+        created_at: r.get(8)?,
+        updated_at: r.get(9)?,
+        last_selected_at: r.get(10)?,
+        last_confirmed_at: r.get(11)?,
+        deleted_at: r.get(12)?,
+    })
+}
+
+/// Lenient conversion; `None` = row skipped (logged).
+fn to_profile(raw: RawProfile) -> Option<Profile> {
+    let Some(mode) = enum_parse::<ServerMode>(&raw.mode) else {
+        tracing::warn!(id = %raw.id, "profile with unknown mode skipped");
+        return None;
+    };
+    let channel = match (&raw.channel, mode) {
+        (_, ServerMode::Official) => None,
+        (Some(c), ServerMode::Channel) => match ChannelId::parse(c) {
+            Some(c) => Some(c),
+            None => {
+                tracing::warn!(id = %raw.id, channel = %c, "profile with unknown channel skipped");
+                return None;
+            }
+        },
+        (None, ServerMode::Channel) => {
+            tracing::warn!(id = %raw.id, "channel profile without channel skipped");
+            return None;
+        }
+    };
+    let avatar = enum_parse::<AvatarKind>(&raw.avatar).unwrap_or_else(|| {
+        tracing::warn!(id = %raw.id, avatar = %raw.avatar, "unknown avatar, shown as moon");
+        AvatarKind::Moon
+    });
+    let role_platform = raw.role_platform.as_deref().and_then(|s| {
+        let v = enum_parse::<RolePlatform>(s);
+        if v.is_none() {
+            tracing::warn!(id = %raw.id, role_platform = %s, "unknown role platform ignored");
+        }
+        v
+    });
+    Some(Profile {
+        id: raw.id,
+        remark: raw.remark,
+        note: raw.note,
+        mode,
+        channel,
+        role_platform,
+        avatar,
+        sort_order: raw.sort_order,
+        created_at: raw.created_at,
+        updated_at: raw.updated_at,
+        last_selected_at: raw.last_selected_at,
+        last_confirmed_at: raw.last_confirmed_at,
+        deleted_at: raw.deleted_at,
+    })
+}
+
+fn query_profiles(
+    conn: &Connection,
+    filter_order: &str,
+    args: &[&dyn rusqlite::ToSql],
+) -> Result<Vec<Profile>> {
+    let sql = format!("SELECT {PROFILE_COLS} FROM profiles {filter_order}");
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(args, raw_from_row)?;
+    let mut out = Vec::new();
+    for raw in rows {
+        if let Some(p) = to_profile(raw?) {
+            out.push(p);
+        }
+    }
+    Ok(out)
+}
+
+/// Any row (live or removed) by id.
+fn fetch_any(conn: &Connection, id: &str) -> Result<Profile> {
+    let raw = conn
+        .query_row(
+            &format!("SELECT {PROFILE_COLS} FROM profiles WHERE id = ?1"),
+            [id],
+            raw_from_row,
+        )
+        .optional()?;
+    raw.and_then(to_profile).ok_or(StoreError::NotFound)
+}
+
+fn fetch_live(conn: &Connection, id: &str) -> Result<Profile> {
+    let p = fetch_any(conn, id)?;
+    if p.deleted_at.is_some() {
+        Err(StoreError::NotFound)
+    } else {
+        Ok(p)
+    }
+}
+
+fn next_sort_order(conn: &Connection) -> Result<i64> {
+    let max: Option<i64> = conn.query_row(
+        "SELECT max(sort_order) FROM profiles WHERE deleted_at IS NULL",
+        [],
+        |r| r.get(0),
+    )?;
+    Ok(max.map_or(0, |m| m + 1))
+}
+
+// ───────────────────────── validation ─────────────────────────
+
+/// Normalised, validated profile input.
+fn validate(input: ProfileInput) -> Result<ProfileInput> {
+    let remark = input.remark.trim().to_string();
+    let n = remark.chars().count();
+    if n == 0 {
+        return Err(StoreError::Invalid("备注不能为空".into()));
+    }
+    if n > REMARK_MAX_CHARS {
+        return Err(StoreError::Invalid(format!(
+            "备注最多 {REMARK_MAX_CHARS} 个字"
+        )));
+    }
+    if remark.chars().any(char::is_control) {
+        return Err(StoreError::Invalid("备注不能包含控制字符".into()));
+    }
+    let note = match input.note {
+        None => None,
+        Some(n) => {
+            let n = n.trim().to_string();
+            if n.is_empty() {
+                None
+            } else {
+                if n.chars().count() > NOTE_MAX_CHARS {
+                    return Err(StoreError::Invalid(format!(
+                        "说明最多 {NOTE_MAX_CHARS} 个字"
+                    )));
+                }
+                if n.chars().any(|c| c.is_control() && c != '\n') {
+                    return Err(StoreError::Invalid("说明不能包含控制字符".into()));
+                }
+                Some(n)
+            }
+        }
+    };
+    match (input.mode, input.channel) {
+        (ServerMode::Channel, None) => {
+            return Err(StoreError::Invalid("渠道服档案必须选择渠道".into()))
+        }
+        (ServerMode::Official, Some(_)) => {
+            return Err(StoreError::Invalid("官服档案不能设置渠道".into()))
+        }
+        _ => {}
+    }
+    Ok(ProfileInput {
+        remark,
+        note,
+        mode: input.mode,
+        channel: input.channel,
+        role_platform: input.role_platform,
+        avatar: input.avatar,
+    })
+}
+
+fn check_duplicate(conn: &Connection, input: &ProfileInput, except: Option<&str>) -> Result<()> {
+    let live = query_profiles(conn, "WHERE deleted_at IS NULL", &[])?;
+    let dup = live.iter().any(|p| {
+        Some(p.id.as_str()) != except
+            && p.mode == input.mode
+            && p.channel == input.channel
+            && p.remark == input.remark
+    });
+    if dup {
+        Err(StoreError::Invalid("同一服务器下已有相同备注".into()))
+    } else {
+        Ok(())
+    }
+}
+
+/// Clear `settings.last_*_profile` entries that point at `id`
+/// (optionally only those that no longer match `still_valid_mode`).
+fn clear_last_refs(conn: &Connection, id: &str, keep_mode: Option<ServerMode>) -> Result<()> {
+    let s = kv::load(conn)?;
+    if s.last_official_profile.as_deref() == Some(id) && keep_mode != Some(ServerMode::Official) {
+        kv::put(conn, kv::K_LAST_OFFICIAL_PROFILE, &None::<String>)?;
+    }
+    if s.last_channel_profile.as_deref() == Some(id) && keep_mode != Some(ServerMode::Channel) {
+        kv::put(conn, kv::K_LAST_CHANNEL_PROFILE, &None::<String>)?;
+    }
+    Ok(())
 }
 
 impl Store {
     /// Open or create `<dir>/yehan.db`. Never fails for a corrupt or newer file;
-    /// see `DataHealth`. Fails only if `dir` cannot be created.
+    /// see `DataHealth`. Fails only if `dir` cannot be created, the file is
+    /// locked/unreadable for a non-corruption reason, or a migration step fails
+    /// (rolled back; the previous file is untouched).
     pub fn open(dir: &Path) -> Result<(Store, DataHealth)> {
-        let _ = dir;
-        unimplemented!("A05")
+        fs::create_dir_all(dir).map_err(io)?;
+        let db_path = dir.join(DB_FILE);
+        let backup_dir = dir.join(BACKUP_DIR);
+        let now = now_ms();
+        let mut recovered = None;
+
+        if db_path.exists() {
+            match probe(&db_path)? {
+                Probe::Ok(found) if found > SCHEMA_VERSION => {
+                    tracing::warn!(
+                        found,
+                        supported = SCHEMA_VERSION,
+                        "database is newer, opening read-only"
+                    );
+                    let conn = open_ro(&db_path)?;
+                    let store = Store {
+                        conn,
+                        dir: dir.to_path_buf(),
+                        db_path,
+                        read_only: true,
+                    };
+                    return Ok((
+                        store,
+                        DataHealth::NewerVersion {
+                            found,
+                            supported: SCHEMA_VERSION,
+                        },
+                    ));
+                }
+                Probe::Ok(_) => {}
+                Probe::Corrupt(reason) => {
+                    let preserved = preserve_corrupt(&db_path, now)?;
+                    tracing::error!(%reason, %preserved, "database unreadable; preserved and recreated");
+                    recovered = Some(preserved);
+                }
+            }
+        }
+
+        let mut conn = open_rw(&db_path)?;
+        let outcome = migrate::migrate(&mut conn, &backup_dir, migrate::MIGRATIONS, now)?;
+        if outcome.backup.is_some() {
+            backup::prune(&backup_dir);
+        }
+        conn.execute(
+            "INSERT INTO meta(key, value) VALUES ('app_version', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            [env!("CARGO_PKG_VERSION")],
+        )?;
+        conn.execute(
+            "INSERT OR IGNORE INTO meta(key, value) VALUES ('created_at', ?1)",
+            [now.to_string()],
+        )?;
+
+        let health = match (recovered, outcome.backup) {
+            (Some(preserved), _) => DataHealth::RecoveredFromCorrupt { preserved },
+            (None, Some(backup)) => DataHealth::Migrated {
+                from_version: outcome.from,
+                to_version: outcome.to,
+                backup,
+            },
+            (None, None) => DataHealth::Healthy,
+        };
+        let store = Store {
+            conn,
+            dir: dir.to_path_buf(),
+            db_path,
+            read_only: false,
+        };
+        Ok((store, health))
     }
 
     pub fn path(&self) -> &Path {
-        unimplemented!("A05")
+        &self.db_path
     }
     pub fn is_read_only(&self) -> bool {
-        unimplemented!("A05")
+        self.read_only
+    }
+
+    fn ensure_writable(&self) -> Result<()> {
+        if self.read_only {
+            Err(StoreError::ReadOnly)
+        } else {
+            Ok(())
+        }
     }
 
     // profiles ------------------------------------------------------------
     /// Live profiles ordered by `sort_order`, then `created_at`.
     pub fn list_profiles(&self) -> Result<Vec<Profile>> {
-        unimplemented!("A05")
+        query_profiles(
+            &self.conn,
+            "WHERE deleted_at IS NULL ORDER BY sort_order, created_at, id",
+            &[],
+        )
     }
     /// Soft-deleted profiles (most recently removed first).
     pub fn list_removed(&self) -> Result<Vec<Profile>> {
-        unimplemented!("A05")
+        query_profiles(
+            &self.conn,
+            "WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC, id",
+            &[],
+        )
     }
+    /// A live profile. Removed (soft-deleted) profiles return `NotFound`.
     pub fn get_profile(&self, id: &str) -> Result<Profile> {
-        let _ = id;
-        unimplemented!("A05")
+        fetch_live(&self.conn, id)
     }
     /// Validates input (remark 1..=24 chars trimmed, note <= 200, channel iff mode=Channel).
     pub fn create_profile(&mut self, input: ProfileInput, now: Millis) -> Result<Profile> {
-        let _ = (input, now);
-        unimplemented!("A05")
+        self.ensure_writable()?;
+        let input = validate(input)?;
+        let tx = self.conn.transaction()?;
+        check_duplicate(&tx, &input, None)?;
+        let id = id::new_id(now);
+        let order = next_sort_order(&tx)?;
+        tx.execute(
+            "INSERT INTO profiles (id, remark, note, mode, channel, role_platform, avatar,
+                 sort_order, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)",
+            params![
+                id,
+                input.remark,
+                input.note,
+                enum_text(&input.mode),
+                input.channel.map(ChannelId::as_str),
+                input.role_platform.as_ref().map(enum_text),
+                enum_text(&input.avatar),
+                order,
+                now
+            ],
+        )?;
+        let p = fetch_live(&tx, &id)?;
+        tx.commit()?;
+        Ok(p)
     }
-    pub fn update_profile(&mut self, id: &str, input: ProfileInput, now: Millis) -> Result<Profile> {
-        let _ = (id, input, now);
-        unimplemented!("A05")
+    /// Replace a live profile's editable fields. If its mode changes, a
+    /// `settings.last_*_profile` reference that no longer fits is cleared.
+    pub fn update_profile(
+        &mut self,
+        id: &str,
+        input: ProfileInput,
+        now: Millis,
+    ) -> Result<Profile> {
+        self.ensure_writable()?;
+        let input = validate(input)?;
+        let tx = self.conn.transaction()?;
+        fetch_live(&tx, id)?;
+        check_duplicate(&tx, &input, Some(id))?;
+        tx.execute(
+            "UPDATE profiles SET remark = ?2, note = ?3, mode = ?4, channel = ?5,
+                 role_platform = ?6, avatar = ?7, updated_at = ?8
+             WHERE id = ?1",
+            params![
+                id,
+                input.remark,
+                input.note,
+                enum_text(&input.mode),
+                input.channel.map(ChannelId::as_str),
+                input.role_platform.as_ref().map(enum_text),
+                enum_text(&input.avatar),
+                now
+            ],
+        )?;
+        clear_last_refs(&tx, id, Some(input.mode))?;
+        let p = fetch_live(&tx, id)?;
+        tx.commit()?;
+        Ok(p)
     }
     /// Soft delete; also clears it from settings.last_* if referenced.
     pub fn remove_profile(&mut self, id: &str, now: Millis) -> Result<Profile> {
-        let _ = (id, now);
-        unimplemented!("A05")
+        self.ensure_writable()?;
+        let tx = self.conn.transaction()?;
+        fetch_live(&tx, id)?;
+        tx.execute(
+            "UPDATE profiles SET deleted_at = ?2, updated_at = ?2 WHERE id = ?1",
+            params![id, now],
+        )?;
+        clear_last_refs(&tx, id, None)?;
+        let p = fetch_any(&tx, id)?;
+        tx.commit()?;
+        Ok(p)
     }
+    /// Undo a soft delete; the profile goes to the end of the order.
     pub fn restore_profile(&mut self, id: &str, now: Millis) -> Result<Profile> {
-        let _ = (id, now);
-        unimplemented!("A05")
+        self.ensure_writable()?;
+        let tx = self.conn.transaction()?;
+        let p = fetch_any(&tx, id)?;
+        if p.deleted_at.is_none() {
+            return Err(StoreError::Invalid("该档案未被移除".into()));
+        }
+        let restored = ProfileInput {
+            remark: p.remark.clone(),
+            note: p.note.clone(),
+            mode: p.mode,
+            channel: p.channel,
+            role_platform: p.role_platform,
+            avatar: p.avatar,
+        };
+        check_duplicate(&tx, &restored, Some(id))?;
+        let order = next_sort_order(&tx)?;
+        tx.execute(
+            "UPDATE profiles SET deleted_at = NULL, sort_order = ?2, updated_at = ?3 WHERE id = ?1",
+            params![id, order, now],
+        )?;
+        let p = fetch_live(&tx, id)?;
+        tx.commit()?;
+        Ok(p)
     }
     /// Permanently drop soft-deleted rows older than `before`.
     pub fn purge_removed(&mut self, before: Millis) -> Result<usize> {
-        let _ = before;
-        unimplemented!("A05")
+        self.ensure_writable()?;
+        let n = self.conn.execute(
+            "DELETE FROM profiles WHERE deleted_at IS NOT NULL AND deleted_at < ?1",
+            [before],
+        )?;
+        Ok(n)
     }
     /// `ids` = full ordered list of live profile ids.
     pub fn reorder(&mut self, ids: &[ProfileId]) -> Result<()> {
-        let _ = ids;
-        unimplemented!("A05")
+        self.ensure_writable()?;
+        let tx = self.conn.transaction()?;
+        let mut live: Vec<String> = {
+            let mut stmt = tx.prepare("SELECT id FROM profiles WHERE deleted_at IS NULL")?;
+            let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        let mut given: Vec<String> = ids.to_vec();
+        live.sort();
+        given.sort();
+        if given.windows(2).any(|w| w[0] == w[1]) {
+            return Err(StoreError::Invalid("排序列表含重复档案".into()));
+        }
+        if live != given {
+            return Err(StoreError::Invalid(
+                "排序列表必须恰好包含所有现有档案".into(),
+            ));
+        }
+        for (i, id) in ids.iter().enumerate() {
+            tx.execute(
+                "UPDATE profiles SET sort_order = ?2 WHERE id = ?1",
+                params![id, i as i64],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
     }
+    /// Record that the user confirmed entering the game with this profile.
     pub fn mark_confirmed(&mut self, id: &str, at: Millis) -> Result<()> {
-        let _ = (id, at);
-        unimplemented!("A05")
+        self.ensure_writable()?;
+        let tx = self.conn.transaction()?;
+        fetch_live(&tx, id)?;
+        tx.execute(
+            "UPDATE profiles SET last_confirmed_at = ?2 WHERE id = ?1",
+            params![id, at],
+        )?;
+        tx.commit()?;
+        Ok(())
     }
 
     // selection & settings -------------------------------------------------
     /// Persist the selection atomically: last_mode, last_*_profile / last_channel_guest,
     /// profile.last_selected_at, recent_channels (push front, dedupe, max 6).
+    ///
+    /// The profile (if any) must be live and of the selection's mode. In channel
+    /// mode the channel is taken from the profile; a conflicting
+    /// `selection.channel` is rejected. `selection.channel` is ignored in official mode.
     pub fn record_selection(&mut self, selection: &Selection, now: Millis) -> Result<Settings> {
-        let _ = (selection, now);
-        unimplemented!("A05")
+        self.ensure_writable()?;
+        let tx = self.conn.transaction()?;
+        let profile = match &selection.profile_id {
+            Some(pid) => Some(fetch_live(&tx, pid)?),
+            None => None,
+        };
+        if let Some(p) = &profile {
+            if p.mode != selection.mode {
+                return Err(StoreError::Invalid("档案与所选服务器不一致".into()));
+            }
+        }
+        match selection.mode {
+            ServerMode::Official => {
+                kv::put(&tx, kv::K_LAST_OFFICIAL_PROFILE, &selection.profile_id)?;
+            }
+            ServerMode::Channel => {
+                let channel = match &profile {
+                    Some(p) => {
+                        if selection.channel.is_some() && selection.channel != p.channel {
+                            return Err(StoreError::Invalid("渠道与档案不一致".into()));
+                        }
+                        p.channel
+                    }
+                    None => selection.channel,
+                };
+                kv::put(&tx, kv::K_LAST_CHANNEL_PROFILE, &selection.profile_id)?;
+                if profile.is_none() {
+                    kv::put(&tx, kv::K_LAST_CHANNEL_GUEST, &selection.channel)?;
+                }
+                if let Some(c) = channel {
+                    let mut recent = kv::load(&tx)?.recent_channels;
+                    kv::push_recent(&mut recent, c);
+                    kv::put(&tx, kv::K_RECENT_CHANNELS, &recent)?;
+                }
+            }
+        }
+        kv::put(&tx, kv::K_LAST_MODE, &selection.mode)?;
+        if let Some(p) = &profile {
+            tx.execute(
+                "UPDATE profiles SET last_selected_at = ?2 WHERE id = ?1",
+                params![p.id, now],
+            )?;
+        }
+        let settings = kv::load(&tx)?;
+        tx.commit()?;
+        Ok(settings)
     }
     /// Rebuild the selection to restore on start (validates that referenced profiles still exist).
+    ///
+    /// Official: `last_official_profile` if it is still a live official profile.
+    /// Channel: `last_channel_profile` (channel derived from it) if still a live
+    /// channel profile, otherwise a guest selection with `last_channel_guest`.
     pub fn restore_selection(&self) -> Result<Selection> {
-        unimplemented!("A05")
+        let s = kv::load(&self.conn)?;
+        let live = |id: &Option<String>, mode: ServerMode| -> Option<Profile> {
+            let p = fetch_live(&self.conn, id.as_deref()?).ok()?;
+            (p.mode == mode).then_some(p)
+        };
+        Ok(match s.last_mode {
+            ServerMode::Official => Selection {
+                mode: ServerMode::Official,
+                profile_id: live(&s.last_official_profile, ServerMode::Official).map(|p| p.id),
+                channel: None,
+            },
+            ServerMode::Channel => match live(&s.last_channel_profile, ServerMode::Channel) {
+                Some(p) => Selection {
+                    mode: ServerMode::Channel,
+                    channel: p.channel,
+                    profile_id: Some(p.id),
+                },
+                None => Selection {
+                    mode: ServerMode::Channel,
+                    profile_id: None,
+                    channel: s.last_channel_guest,
+                },
+            },
+        })
     }
     pub fn settings(&self) -> Result<Settings> {
-        unimplemented!("A05")
+        kv::load(&self.conn)
     }
     pub fn update_settings(&mut self, patch: SettingsPatch) -> Result<Settings> {
-        let _ = patch;
-        unimplemented!("A05")
+        self.ensure_writable()?;
+        let tx = self.conn.transaction()?;
+        if let Some(v) = patch.launch_mode {
+            kv::put(&tx, kv::K_LAUNCH_MODE, &v)?;
+        }
+        if let Some(v) = patch.close_behavior {
+            kv::put(&tx, kv::K_CLOSE_BEHAVIOR, &v)?;
+        }
+        if let Some(v) = patch.tray_after_launch {
+            kv::put(&tx, kv::K_TRAY_AFTER_LAUNCH, &v)?;
+        }
+        if let Some(v) = patch.motion {
+            kv::put(&tx, kv::K_MOTION, &v)?;
+        }
+        if let Some(v) = patch.observe_client_log {
+            kv::put(&tx, kv::K_OBSERVE_CLIENT_LOG, &v)?;
+        }
+        if let Some(v) = patch.network_check {
+            kv::put(&tx, kv::K_NETWORK_CHECK, &v)?;
+        }
+        if let Some(v) = patch.first_run_done {
+            kv::put(&tx, kv::K_FIRST_RUN_DONE, &v)?;
+        }
+        let s = kv::load(&tx)?;
+        tx.commit()?;
+        Ok(s)
     }
     /// Save (Some) or clear (None) the user-chosen game directory.
+    /// The value is trimmed; empty clears it.
     pub fn set_game_dir(&mut self, dir: Option<&str>) -> Result<Settings> {
-        let _ = dir;
-        unimplemented!("A05")
+        self.ensure_writable()?;
+        let value = dir
+            .map(str::trim)
+            .filter(|d| !d.is_empty())
+            .map(str::to_string);
+        if let Some(d) = &value {
+            if d.chars().any(char::is_control) || d.chars().count() > 1024 {
+                return Err(StoreError::Invalid("游戏目录无效".into()));
+            }
+        }
+        kv::put(&self.conn, kv::K_GAME_DIR, &value)?;
+        kv::load(&self.conn)
     }
 
     // backups --------------------------------------------------------------
     pub fn backup_dir(&self) -> PathBuf {
-        unimplemented!("A05")
+        self.dir.join(BACKUP_DIR)
     }
     /// Consistent copy via SQLite backup API into `backups/`. Keeps the newest 10.
+    /// `reason` is reduced to `[a-z0-9_]`. Works in read-only mode too.
     pub fn backup_now(&self, reason: &str, now: Millis) -> Result<BackupInfo> {
-        let _ = (reason, now);
-        unimplemented!("A05")
+        let dir = self.backup_dir();
+        fs::create_dir_all(&dir).map_err(io)?;
+        let name = backup::free_name(&dir, reason, now);
+        backup::backup_to(&self.conn, &dir, &name)?;
+        let path = dir.join(&name);
+        let info = BackupInfo {
+            created_at: backup::name_timestamp(&name).unwrap_or(now),
+            schema_version: backup::file_schema_version(&path),
+            size_bytes: fs::metadata(&path).map(|m| m.len()).unwrap_or(0),
+            file_name: name,
+        };
+        backup::prune(&dir);
+        tracing::info!(file = %info.file_name, "backup written");
+        Ok(info)
     }
+    /// Newest first.
     pub fn list_backups(&self) -> Result<Vec<BackupInfo>> {
-        unimplemented!("A05")
+        backup::list(&self.backup_dir())
     }
     /// Replace the live DB with a backup (current file is itself backed up first).
+    ///
+    /// `file_name` must be a plain file name listed in `backups/`. The backup is
+    /// verified before anything is replaced. Allowed in read-only mode (this is
+    /// how a user recovers from `NewerVersion`). Returns the health of the
+    /// reopened database (a backup from before a migration is migrated again).
     pub fn restore_backup(&mut self, file_name: &str, now: Millis) -> Result<DataHealth> {
-        let _ = (file_name, now);
-        unimplemented!("A05")
+        backup::validate_name(file_name)?;
+        let src = self.backup_dir().join(file_name);
+        if !src.is_file() {
+            return Err(StoreError::Invalid(format!("找不到备份：{file_name}")));
+        }
+        // Copy first: the pre-restore backup below may prune `src`.
+        let staged = self.dir.join(format!("{DB_FILE}.restore-{now}"));
+        fs::copy(&src, &staged).map_err(io)?;
+        let staged_ok = matches!(probe(&staged), Ok(Probe::Ok(_)));
+        if !staged_ok {
+            let _ = fs::remove_file(&staged);
+            return Err(StoreError::Invalid(format!("备份文件已损坏：{file_name}")));
+        }
+        if let Err(e) = self.backup_now("pre-restore", now) {
+            let _ = fs::remove_file(&staged);
+            return Err(e);
+        }
+        // Release the file handle before replacing the file (Windows).
+        let old = std::mem::replace(&mut self.conn, Connection::open_in_memory()?);
+        if let Err((_, e)) = old.close() {
+            tracing::warn!(error = %e, "closing database before restore");
+        }
+        if let Err(e) = fs::rename(&staged, &self.db_path) {
+            let _ = fs::remove_file(&staged);
+            let (store, _) = Store::open(&self.dir)?;
+            *self = store;
+            return Err(io(e));
+        }
+        let (store, health) = Store::open(&self.dir)?;
+        *self = store;
+        tracing::info!(file = file_name, "backup restored");
+        Ok(health)
     }
 }
