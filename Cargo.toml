@@ -7,6 +7,8 @@ members = [
   "crates/yehan-platform",
   "src-tauri",
 ]
+# Stand-alone QA tools have their own workspaces.
+exclude = ["tools"]
 
 [workspace.package]
 version = "0.1.0"
