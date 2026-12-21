@@ -11,10 +11,30 @@
 //! - The only URL schemes ever opened: `fevergames://mygame/?gameId=<u32>` and
 //!   `https://` URLs from a compile-time allowlist.
 
+#[cfg(not(windows))]
+compile_error!("yehan-platform only supports Windows");
+
+mod install;
+mod monitor;
+mod net;
+mod process;
+mod shell;
+mod shortcut;
+mod signature;
+mod sysinfo;
+mod util;
+mod window;
+
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use yehan_core::contract::*;
+
+pub use monitor::{EventSink, GameMonitor, LogTailer, MonitorOptions, StageClassifier};
+pub use net::{PROBE_HOST, PROBE_PORT};
+pub use shell::{is_allowed_url, ALLOWED_URLS, WEBVIEW2_DOWNLOAD_URL};
+pub use signature::SignatureVerdict;
+pub use sysinfo::VersionStrings;
 
 #[derive(Debug, thiserror::Error)]
 pub enum PlatformError {
@@ -37,40 +57,49 @@ pub const IDV_GAME_ID: u32 = 73;
 pub const GAME_EXE: &str = "dwrg.exe";
 
 /// Auto-detect, preferring `configured` (validated, never trusted blindly), then
-/// running process, platform record, shortcuts, common paths. Read-only.
+/// running process, shortcuts, common paths. Read-only.
+///
+/// When nothing valid is found, the configured folder (with its issues) is
+/// reported if one was given, else the first invalid candidate, else `Missing`.
 pub fn detect_installation(configured: Option<&Path>) -> InstallationReport {
-    let _ = configured;
-    unimplemented!("A02")
+    install::detect_installation(configured)
 }
 
 /// Validate a user-picked directory (or a picked `dwrg.exe`, normalised to its folder).
 pub fn validate_game_dir(dir: &Path) -> InstallationReport {
-    let _ = dir;
-    unimplemented!("A02")
+    install::validate_game_dir(dir)
 }
 
 /// Inspect 网易发烧游戏平台: protocol handler + signed launcher.
 pub fn detect_platform() -> PlatformReport {
-    unimplemented!("A02")
+    install::detect_platform()
 }
 
 /// Authenticode check via WinVerifyTrust; `true` only when valid AND the signer
-/// subject's O= is "NetEase (Hangzhou) Network Co., Ltd" (or another NetEase entity).
+/// subject's O= / CN= names a NetEase entity. Cached by (path, len, mtime).
 pub fn is_netease_signed(path: &Path) -> bool {
-    let _ = path;
-    unimplemented!("A02")
+    signature::verify(path) == SignatureVerdict::NetEase
+}
+
+/// Full verdict (NetEase / other signer / invalid), cached like `is_netease_signed`.
+pub fn signature_verdict(path: &Path) -> SignatureVerdict {
+    signature::verify(path)
 }
 
 /// Open `fevergames://mygame/?gameId=<game_id>` via ShellExecuteExW (no console).
+/// Only when the platform is detected as `Ready`.
 pub fn launch_via_platform(game_id: u32) -> Result<()> {
-    let _ = game_id;
-    unimplemented!("A02")
+    if detect_platform().status != PlatformStatus::Ready {
+        return Err(PlatformError::PlatformMissing);
+    }
+    shell::shell_open(std::ffi::OsStr::new(&shell::platform_url(game_id)))
+        .map_err(|e| PlatformError::Launch(e.to_string()))
 }
 
-/// Start the validated `dwrg.exe` with its folder as working dir. Returns the pid.
+/// Start the validated, NetEase-signed `dwrg.exe` with its folder as working dir.
+/// Returns the pid.
 pub fn launch_direct(exe: &Path) -> Result<u32> {
-    let _ = exe;
-    unimplemented!("A02")
+    process::launch_direct(exe)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -81,89 +110,92 @@ pub struct ProcInfo {
 }
 
 /// Running processes whose image path equals `exe` (case-insensitive, normalised).
-/// When `exe` is `None`, any process named `dwrg.exe`.
+/// When `exe` is `None`, any process named `dwrg.exe`. Oldest first.
 pub fn find_game_processes(exe: Option<&Path>) -> Vec<ProcInfo> {
-    let _ = exe;
-    unimplemented!("A02")
+    process::find_game_processes(exe)
 }
 
-/// Does `pid` own a visible top-level window?
+/// Does `pid` own a visible, unowned, non-tool top-level window?
 pub fn has_visible_window(pid: u32) -> bool {
-    let _ = pid;
-    unimplemented!("A02")
+    window::has_visible_window(pid)
 }
 
-/// Restore and bring to front the main window of `pid`. Returns false if none found.
-/// Only called in direct response to a user click.
+/// Restore and bring to front the main window of `pid`. Returns false if none found
+/// (or Windows refused the foreground change). Only call in response to a user click.
 pub fn focus_process_window(pid: u32) -> bool {
-    let _ = pid;
-    unimplemented!("A02")
+    window::focus_first(&[pid])
 }
 
-/// Focus the platform's window (any process whose image lives under the platform dir).
+/// Focus the platform's window (any process whose image lives under the folder of
+/// the platform launcher, e.g. `<root>\1.18.47.10\FeverGamesInstaller.exe`).
 pub fn focus_platform_window(platform: &PlatformReport) -> bool {
-    let _ = platform;
-    unimplemented!("A02")
+    let Some(root) = platform
+        .launcher_path
+        .as_deref()
+        .map(Path::new)
+        .and_then(Path::parent)
+        .filter(|r| r.is_dir())
+    else {
+        return false;
+    };
+    let pids = process::pids_under(root);
+    window::focus_first(&pids)
 }
 
-/// Open a folder in Explorer (ShellExecuteExW "open"); the folder must exist.
+/// Open a folder in Explorer (ShellExecuteExW "open"); a file path opens its folder.
 pub fn reveal_in_explorer(path: &Path) -> Result<()> {
-    let _ = path;
-    unimplemented!("A02")
+    shell::reveal_in_explorer(path)
 }
 
-/// Open an allow-listed https URL in the default browser.
+/// Open an allow-listed https URL in the default browser; anything else → `UrlNotAllowed`.
 pub fn open_allowed_url(url: &str) -> Result<()> {
-    let _ = url;
-    unimplemented!("A02")
+    shell::open_allowed_url(url)
 }
 
-/// DNS + TCP connect to the NetEase update host within `timeout`.
+/// Start a user-picked GUI installer (`.exe`) via ShellExecuteExW "open", no
+/// arguments. Returns once it has been started. The caller validates it first
+/// (e.g. `exe_version_strings(..).product_name == "夜函"`).
+pub fn launch_installer(path: &Path) -> Result<()> {
+    shell::launch_installer(path)
+}
+
+/// `StringFileInfo` values (ProductName, CompanyName, FileDescription,
+/// ProductVersion) of an executable. `None` when it has no version resource.
+pub fn exe_version_strings(path: &Path) -> Option<VersionStrings> {
+    sysinfo::exe_version_strings(path)
+}
+
+/// DNS + TCP connect to the NetEase update host, all within `timeout`.
 pub fn probe_network(timeout: Duration) -> NetworkState {
-    let _ = timeout;
-    unimplemented!("A02")
+    net::probe(PROBE_HOST, PROBE_PORT, timeout)
+}
+
+/// Same as `probe_network` against an arbitrary host (tests / diagnostics).
+pub fn probe_host(host: &str, port: u16, timeout: Duration) -> NetworkState {
+    net::probe(host, port, timeout)
 }
 
 /// Installed Evergreen WebView2 runtime version, if any (registry, both hives).
 pub fn webview2_version() -> Option<String> {
-    unimplemented!("A02")
+    sysinfo::webview2_version()
 }
 
-/// e.g. "Windows 10 Pro 22H2 (19045.xxxx)".
+/// e.g. "Windows 10 Pro 22H2 (19045.6466)".
 pub fn os_description() -> String {
-    unimplemented!("A02")
+    sysinfo::os_description()
 }
 
 /// Show a native Win32 message box (used when WebView2 is missing, before any webview exists).
 pub fn native_error_box(title: &str, text: &str) {
-    let _ = (title, text);
-    unimplemented!("A02")
+    sysinfo::error_box(title, text)
+}
+
+/// Native Yes/No warning box; `true` when the user chose 「是」.
+pub fn native_confirm_box(title: &str, text: &str) -> bool {
+    sysinfo::yes_no_box(title, text)
 }
 
 /// Path of the game's own log file for an install (read-only use).
 pub fn client_log_path(game_dir: &Path) -> PathBuf {
     game_dir.join("log.txt")
-}
-
-/// Background monitor: polls processes about once per second and tails the
-/// client log (if enabled), invoking `sink` for every `GameEvent`. Stops when dropped.
-pub struct GameMonitor {
-    // A02
-}
-
-impl GameMonitor {
-    pub fn start(
-        exe: Option<PathBuf>,
-        observe_log: bool,
-        sink: Box<dyn Fn(GameEvent) + Send + Sync + 'static>,
-    ) -> GameMonitor {
-        let _ = (exe, observe_log, sink);
-        unimplemented!("A02")
-    }
-    /// Retarget after the install changed.
-    pub fn set_target(&self, exe: Option<PathBuf>, observe_log: bool) {
-        let _ = (exe, observe_log);
-        unimplemented!("A02")
-    }
-    pub fn stop(self) {}
 }

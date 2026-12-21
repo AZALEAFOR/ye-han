@@ -1,0 +1,270 @@
+//! Small Win32 helpers shared by the platform modules: wide strings, RAII handles,
+//! registry reads, time conversion, path comparison and a COM helper thread.
+
+use std::ffi::{OsStr, OsString};
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use windows_sys::Win32::Foundation::{
+    CloseHandle, ERROR_MORE_DATA, ERROR_SUCCESS, FILETIME, HANDLE, INVALID_HANDLE_VALUE,
+};
+use windows_sys::Win32::System::Com::{
+    CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+};
+use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY, RRF_RT_REG_DWORD, RRF_RT_REG_SZ};
+
+use yehan_core::contract::Millis;
+
+/// NUL-terminated UTF-16 copy of `s` for wide Win32 APIs.
+pub(crate) fn wide(s: impl AsRef<OsStr>) -> Vec<u16> {
+    s.as_ref().encode_wide().chain(std::iter::once(0)).collect()
+}
+
+/// UTF-16 buffer (optionally NUL-terminated) → `OsString`, stopping at the first NUL.
+pub(crate) fn from_wide(buf: &[u16]) -> OsString {
+    let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    OsString::from_wide(&buf[..end])
+}
+
+/// Read a NUL-terminated wide string from a raw pointer.
+///
+/// # Safety
+/// `p` must be null or point to a readable, NUL-terminated UTF-16 string.
+pub(crate) unsafe fn from_wide_ptr(p: *const u16) -> Option<OsString> {
+    if p.is_null() {
+        return None;
+    }
+    let mut len = 0usize;
+    // SAFETY: caller guarantees NUL termination, so every read up to and including
+    // the terminator is in bounds.
+    unsafe {
+        while *p.add(len) != 0 {
+            len += 1;
+        }
+        Some(OsString::from_wide(std::slice::from_raw_parts(p, len)))
+    }
+}
+
+/// Owned kernel handle closed on drop.
+pub(crate) struct OwnedHandle(HANDLE);
+
+impl OwnedHandle {
+    /// Wrap `h`; returns `None` for null / `INVALID_HANDLE_VALUE`.
+    pub(crate) fn new(h: HANDLE) -> Option<OwnedHandle> {
+        if h.is_null() || h == INVALID_HANDLE_VALUE {
+            None
+        } else {
+            Some(OwnedHandle(h))
+        }
+    }
+    pub(crate) fn raw(&self) -> HANDLE {
+        self.0
+    }
+}
+
+impl Drop for OwnedHandle {
+    fn drop(&mut self) {
+        // SAFETY: the handle is valid (checked in `new`) and exclusively owned here,
+        // so it is closed exactly once.
+        unsafe {
+            CloseHandle(self.0);
+        }
+    }
+}
+
+/// Read a `REG_SZ` / `REG_EXPAND_SZ` (expanded) value. `value = None` reads the default value.
+pub(crate) fn reg_string(root: HKEY, subkey: &str, value: Option<&str>) -> Option<String> {
+    let sub = wide(subkey);
+    let val = value.map(wide);
+    let val_ptr = val.as_ref().map_or(std::ptr::null(), |v| v.as_ptr());
+    let mut size: u32 = 0;
+    // SAFETY: all pointers are valid NUL-terminated strings or null; a null data
+    // pointer asks only for the size.
+    let rc = unsafe {
+        RegGetValueW(
+            root,
+            sub.as_ptr(),
+            val_ptr,
+            RRF_RT_REG_SZ,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut size,
+        )
+    };
+    if rc != ERROR_SUCCESS && rc != ERROR_MORE_DATA {
+        return None;
+    }
+    for _ in 0..3 {
+        let mut buf: Vec<u16> = vec![0; (size as usize).div_ceil(2) + 1];
+        let mut bytes = (buf.len() * 2) as u32;
+        // SAFETY: `buf` holds `bytes` writable bytes; RegGetValueW writes at most that.
+        let rc = unsafe {
+            RegGetValueW(
+                root,
+                sub.as_ptr(),
+                val_ptr,
+                RRF_RT_REG_SZ,
+                std::ptr::null_mut(),
+                buf.as_mut_ptr().cast(),
+                &mut bytes,
+            )
+        };
+        if rc == ERROR_SUCCESS {
+            let s = from_wide(&buf).to_string_lossy().trim().to_string();
+            return Some(s);
+        }
+        if rc != ERROR_MORE_DATA {
+            return None;
+        }
+        size = bytes;
+    }
+    None
+}
+
+/// Read a `REG_DWORD` value.
+pub(crate) fn reg_dword(root: HKEY, subkey: &str, value: &str) -> Option<u32> {
+    let sub = wide(subkey);
+    let val = wide(value);
+    let mut data: u32 = 0;
+    let mut size = std::mem::size_of::<u32>() as u32;
+    // SAFETY: `data` is a 4-byte writable buffer and `size` says so.
+    let rc = unsafe {
+        RegGetValueW(
+            root,
+            sub.as_ptr(),
+            val.as_ptr(),
+            RRF_RT_REG_DWORD,
+            std::ptr::null_mut(),
+            (&mut data as *mut u32).cast(),
+            &mut size,
+        )
+    };
+    (rc == ERROR_SUCCESS).then_some(data)
+}
+
+/// 100-ns intervals between 1601-01-01 and 1970-01-01.
+const EPOCH_DIFF_100NS: u64 = 116_444_736_000_000_000;
+
+pub(crate) fn filetime_to_millis(ft: &FILETIME) -> Option<Millis> {
+    let t = ((ft.dwHighDateTime as u64) << 32) | ft.dwLowDateTime as u64;
+    if t < EPOCH_DIFF_100NS {
+        return None;
+    }
+    Some(((t - EPOCH_DIFF_100NS) / 10_000) as Millis)
+}
+
+pub(crate) fn now_millis() -> Millis {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as Millis)
+        .unwrap_or(0)
+}
+
+/// Case-insensitive, separator-insensitive comparison key for a path
+/// (strips the `\\?\` verbatim prefix).
+pub(crate) fn path_key(p: &Path) -> String {
+    let s = p.as_os_str().to_string_lossy().replace('/', "\\");
+    let s = s.strip_prefix(r"\\?\").unwrap_or(&s);
+    s.trim_end_matches('\\').to_lowercase()
+}
+
+pub(crate) fn same_path(a: &Path, b: &Path) -> bool {
+    path_key(a) == path_key(b)
+}
+
+/// Is `child` inside (or equal to) `root`? Component-wise, case-insensitive.
+pub(crate) fn is_under(child: &Path, root: &Path) -> bool {
+    let c = path_key(child);
+    let r = path_key(root);
+    !r.is_empty() && (c == r || c.starts_with(&format!("{r}\\")))
+}
+
+pub(crate) fn file_name_is(p: &Path, name: &str) -> bool {
+    p.file_name()
+        .map(|n| n.to_string_lossy().eq_ignore_ascii_case(name))
+        .unwrap_or(false)
+}
+
+/// Strip a `\\?\` prefix so paths display normally.
+pub(crate) fn display_path(p: &Path) -> String {
+    let s = p.as_os_str().to_string_lossy();
+    s.strip_prefix(r"\\?\").unwrap_or(&s).to_string()
+}
+
+pub(crate) fn pathbuf_from_wide(buf: &[u16]) -> PathBuf {
+    PathBuf::from(from_wide(buf))
+}
+
+/// Run `f` on a fresh thread that owns its own single-threaded COM apartment, so the
+/// caller's apartment (e.g. Tauri's main thread) is never changed. Blocks until done.
+pub(crate) fn with_com_thread<T: Send + 'static>(
+    f: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    std::thread::Builder::new()
+        .name("yehan-com".into())
+        .spawn(move || {
+            // SAFETY: initialising COM on a thread we own; balanced below only when it succeeded.
+            let hr = unsafe {
+                CoInitializeEx(
+                    std::ptr::null(),
+                    (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
+                )
+            };
+            let out = f();
+            if hr >= 0 {
+                // SAFETY: matches the successful CoInitializeEx on this same thread.
+                unsafe { CoUninitialize() };
+            }
+            out
+        })
+        .ok()?
+        .join()
+        .ok()
+}
+
+/// Last Win32 error as a short Chinese-prefixed message.
+pub(crate) fn last_error_text(what: &str) -> String {
+    let e = std::io::Error::last_os_error();
+    format!("{what}（错误码 {}）", e.raw_os_error().unwrap_or(0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn path_helpers() {
+        assert!(same_path(
+            Path::new(r"D:\A\b.exe"),
+            Path::new(r"\\?\d:/a/B.EXE")
+        ));
+        assert!(is_under(
+            Path::new(r"D:\Games\Fever\1.2\x.exe"),
+            Path::new(r"d:\games\fever")
+        ));
+        assert!(!is_under(
+            Path::new(r"D:\Games\FeverX\x.exe"),
+            Path::new(r"d:\games\fever")
+        ));
+        assert!(file_name_is(Path::new(r"C:\x\DWRG.exe"), "dwrg.exe"));
+        assert_eq!(
+            display_path(Path::new(r"\\?\C:\测试 目录")),
+            r"C:\测试 目录"
+        );
+    }
+
+    #[test]
+    fn filetime_conversion() {
+        let ft = FILETIME {
+            dwLowDateTime: 0xD53E_8000,
+            dwHighDateTime: 0x019D_B1DE,
+        };
+        assert_eq!(filetime_to_millis(&ft), Some(0));
+        let zero = FILETIME {
+            dwLowDateTime: 0,
+            dwHighDateTime: 0,
+        };
+        assert_eq!(filetime_to_millis(&zero), None);
+    }
+}

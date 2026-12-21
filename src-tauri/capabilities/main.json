@@ -1,17 +1,12 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "Least privilege for the main window: app commands + window controls only.",
+  "description": "Least privilege for the main window. Window show/hide/close/minimize/maximize go through the app's own Rust commands; the webview only needs event listening and the drag region (title-bar drag + double-click maximize).",
   "windows": ["main"],
   "permissions": [
-    "core:event:default",
-    "core:window:allow-minimize",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
     "core:window:allow-start-dragging",
-    "core:window:allow-toggle-maximize",
-    "core:window:allow-is-maximized",
-    "core:window:allow-show",
-    "core:window:allow-set-focus",
-    "core:window:allow-scale-factor",
-    "core:window:allow-inner-size"
+    "core:window:allow-internal-toggle-maximize"
   ]
 }
