@@ -48,7 +48,7 @@
     "copyright": "© 2026 夜函 contributors",
     "category": "Utility",
     "shortDescription": "第五人格登录器",
-    "longDescription": "夜函：独立的第五人格 Windows 登录器，管理本地账号档案并通过官方客户端完成登录。",
+    "longDescription": "夜函：独立的第五人格 Windows 登录器，官服与渠道服登录、多账号管理和多开。",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -64,7 +64,12 @@
         "languages": [
           "SimpChinese"
         ],
-        "displayLanguageSelector": false
+        "displayLanguageSelector": false,
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "sidebarImage": "installer/sidebar.bmp",
+        "headerImage": "installer/header.bmp",
+        "uninstallerHeaderImage": "installer/header.bmp"
       }
     },
     "license": "GPL-3.0-or-later",

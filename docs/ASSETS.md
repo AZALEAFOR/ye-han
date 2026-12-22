@@ -10,6 +10,7 @@
 | 徽章、罗盘、羽毛、火漆信封、渠道印记 | `src/ui/icons/Brass.tsx`、`src/ui/icons/engraving/` | 原创矢量，参照 `02-components.png` 的雕版风格。渠道只用文字印记，不使用任何第三方商标图形 |
 | 线性图标 | `src/ui/icons/Icon.tsx` | 原创矢量 |
 | 应用图标 | `scripts/assets/app-icon.svg` → `src-tauri/icons/` | 原创矢量，`npm run icon` 生成 |
+| 安装向导画面 | `src-tauri/installer/*.bmp` | `scripts/build-installer-art.py` 从夜景插画裁切 |
 | 宋体 | `src/assets/fonts/yehan-serif-*.woff2` | Noto Serif SC（思源宋体），SIL OFL 1.1，`npm run fonts` 子集化。许可全文在同目录 |
 | 边框、角花 | `src/styles/tokens.css` | 原创 SVG 九宫格 |
 

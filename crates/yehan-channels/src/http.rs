@@ -383,6 +383,7 @@ mod win {
             );
             let r = Request::post(&format!("{base}/p/a%2Fb?x=%7E&y=1|2#frag"))
                 .header("X-Sign", "s+/=")
+                .header("X-Empty", "")
                 .header("User-Agent", "Phone 1")
                 .body("名=1")
                 .no_redirects();
@@ -397,6 +398,8 @@ mod win {
                 "{asked}"
             );
             assert!(asked.contains("X-Sign: s+/=\r\n"));
+            let empty = asked.lines().find(|l| l.starts_with("X-Empty:")).unwrap();
+            assert_eq!(empty.trim_end(), "X-Empty:");
             assert!(asked.contains("User-Agent: Phone 1\r\n"));
             assert!(asked.ends_with("\r\n\r\n名=1"));
         }

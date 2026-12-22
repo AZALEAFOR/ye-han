@@ -14,7 +14,6 @@ use serde_json::{json, Value};
 
 use crate::codec::{b64, md5_hex, py_json, py_str};
 use crate::host::{choose, Choice, View};
-use crate::http::Request;
 use crate::sauth::{self, Session};
 use crate::{Adapter, Cx, Error, Obj, Packet, Result};
 use game_sdk::{Account, GameSdk, UserLogin, SDK_VERSION};
@@ -164,12 +163,6 @@ fn pick(cx: &Cx, accounts: Vec<Account>, saved: &mut Value) -> Result<String> {
         saved["accountId"] = id.clone().into();
     }
     Ok(id)
-}
-
-/// Both services get some headers without a value. WinHTTP fails with error 12150 on an
-/// empty one; a blank arrives as the same thing.
-fn header(request: Request, name: &str, value: &str) -> Request {
-    request.header(name, if value.is_empty() { " " } else { value })
 }
 
 fn keep_device_id(saved: &mut Value, data: &Obj) {

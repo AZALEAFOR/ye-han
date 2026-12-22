@@ -3,7 +3,6 @@
 
 use std::cell::Cell;
 
-use super::header;
 use crate::codec::{form, md5_hex, quote};
 use crate::http::Request;
 use crate::params::oppo::PACKAGE_NAME;
@@ -140,7 +139,7 @@ impl<'a> GameSdk<'a> {
             ("extOriginalUrl", &url),
         ];
         let request = headers.iter().fold(Request::get(&url), |r, (name, value)| {
-            header(r, name, value)
+            r.header(name, *value)
         });
         let answer = self.cx.http.send(&request).map_err(|e| e.at(step))?;
         if !answer.ok() {

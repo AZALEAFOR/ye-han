@@ -4,7 +4,7 @@
 use super::*;
 use crate::codec::{sha256_hex, unhex};
 use crate::host::{Event, PageId, MAIN};
-use crate::http::Response;
+use crate::http::{Request, Response};
 use crate::testing::{Bench, FakeHttp, Shown};
 
 const PAGE: &str = "https://muc.heytap.com/account-external-sdk/login?x=1";
@@ -64,7 +64,6 @@ fn headers_digest(r: &Request) -> String {
     let mut lines: Vec<String> = r
         .headers
         .iter()
-        .inspect(|(name, value)| assert!(!value.is_empty(), "{name}"))
         .map(|(k, v)| format!("{}: {}\n", k.to_lowercase(), v.trim()))
         .collect();
     lines.sort();

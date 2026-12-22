@@ -3,7 +3,6 @@
 
 use serde_json::{json, Value};
 
-use super::header;
 use crate::codec::{b64, md5_hex, py_str, quote};
 use crate::http::Request;
 use crate::{Cx, Error, Obj, Result};
@@ -160,7 +159,7 @@ impl Phone {
         for (name, value) in self.headers() {
             // These two belong to the encrypted transport.
             if !matches!(name, "X-Safety" | "X-Security") {
-                request = header(request, name, &value);
+                request = request.header(name, value);
             }
         }
         for (name, value) in [
@@ -173,7 +172,7 @@ impl Phone {
         .iter()
         .chain(special)
         {
-            request = header(request, name, value);
+            request = request.header(name, *value);
         }
         let answer = cx.http.send(&request).map_err(|e| e.at(step))?;
         match answer.json() {
