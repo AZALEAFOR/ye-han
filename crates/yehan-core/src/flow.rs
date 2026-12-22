@@ -934,7 +934,7 @@ fn failure_text(reason: FailureReason) -> (&'static str, Option<&'static str>) {
         ),
         FailureReason::ChannelRefused => (
             "渠道账号没有通过确认。",
-            Some("请用该渠道的手机客户端重新扫码，并在手机上点确认。"),
+            Some("请重试并重新登录；一直不行，可在登录窗口改用手机上的游戏扫码。"),
         ),
         FailureReason::LaunchFailed => ("没能打开游戏。", Some("可以重试，或检查游戏的安装位置。")),
         FailureReason::NotAccepted => ("游戏没有接受这次登录。", Some("请重新登录一次。")),
@@ -949,9 +949,9 @@ fn failure_text(reason: FailureReason) -> (&'static str, Option<&'static str>) {
 
 /// Second line while the login window is open.
 fn sign_in_hint(provider: ProviderRef) -> String {
-    match providers::scan_with(provider) {
+    match providers::account_name(provider) {
         None => "可用手机号、邮箱或扫码。勾选「记住账号」后，下次不用再输入。".to_string(),
-        Some(scan_with) => format!("用{scan_with}扫描窗口里的二维码。"),
+        Some(account) => format!("在窗口里登录你的{account}，下次不用再输入。"),
     }
 }
 

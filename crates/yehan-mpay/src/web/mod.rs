@@ -43,6 +43,8 @@ pub enum Order {
 pub enum Message {
     /// The number tells which `show`/`browse` it belongs to.
     Event(u32, Event),
+    /// The player closed the window; nothing follows.
+    Closed,
     Broken(i32),
 }
 
@@ -119,6 +121,7 @@ impl Host for WebHost {
                     return Ok(Some(event))
                 }
                 Ok(Message::Event(..)) => {}
+                Ok(Message::Closed) => return Err(Error::Cancelled),
                 Ok(Message::Broken(code)) => return Err(Error::Window(code)),
                 Err(RecvTimeoutError::Timeout) => return Ok(None),
                 Err(RecvTimeoutError::Disconnected) => return Err(Error::Cancelled),

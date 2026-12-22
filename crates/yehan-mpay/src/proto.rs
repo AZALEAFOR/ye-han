@@ -6,19 +6,20 @@ use serde::{Deserialize, Serialize};
 /// One "enter the game with this profile" from click to game exit.
 pub type SessionId = u64;
 
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum Kind {
-    /// NetEase account: phone, e-mail or QR.
-    Official,
-    /// Channel account: QR scanned with the channel's own mobile client.
-    Channel,
+/// Which channel (渠道服) an account belongs to.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct ChannelRef {
+    /// As in `yehan_core::ChannelId::as_str`.
+    pub id: String,
+    /// What the player calls it.
+    pub name: String,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct Enter {
     pub session: SessionId,
-    pub kind: Kind,
+    /// `None`: a NetEase account (官服).
+    pub channel: Option<ChannelRef>,
     /// Validated again by the courier before use.
     pub exe: String,
     /// Where the login component keeps this profile's account.
@@ -61,6 +62,8 @@ pub enum Trouble {
     Launch,
     /// The channel account could not be confirmed.
     Channel,
+    /// The channel or NetEase could not be reached.
+    Network,
     /// The game did not accept the ticket.
     NotAccepted,
 }
@@ -110,6 +113,8 @@ pub enum Event {
         session: SessionId,
         trouble: Trouble,
         code: i32,
+        /// Where a channel login got stuck, e.g. `xiaomi.token`. For the log.
+        step: Option<String>,
     },
     /// Nothing more will follow for this session.
     Ended {
@@ -141,6 +146,7 @@ pub enum SignInEvent {
     Failed {
         trouble: Trouble,
         code: i32,
+        step: Option<String>,
     },
 }
 
@@ -151,7 +157,11 @@ impl std::fmt::Debug for SignInEvent {
             Self::SignedIn { login_channel } => write!(f, "SignedIn({login_channel})"),
             Self::Dismissed => f.write_str("Dismissed"),
             Self::Ticket { login_channel, .. } => write!(f, "Ticket({login_channel})"),
-            Self::Failed { trouble, code } => write!(f, "Failed({trouble:?}, {code})"),
+            Self::Failed {
+                trouble,
+                code,
+                step,
+            } => write!(f, "Failed({trouble:?}, {code}, {step:?})"),
         }
     }
 }
@@ -159,7 +169,7 @@ impl std::fmt::Debug for SignInEvent {
 /// Start options of a sign-in process, passed as one JSON argument.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct SignInOptions {
-    pub kind: Kind,
+    pub channel: Option<ChannelRef>,
     pub dll: String,
     pub data_dir: String,
     pub remember: bool,
@@ -180,7 +190,10 @@ mod tests {
     fn messages_survive_the_wire() {
         let enter = Command::Enter(Enter {
             session: 7,
-            kind: Kind::Channel,
+            channel: Some(ChannelRef {
+                id: "xiaomi".into(),
+                name: "小米".into(),
+            }),
             exe: r"D:\游戏 目录\dwrg.exe".into(),
             data_dir: r"C:\数据\accounts\x".into(),
             remember: true,
@@ -194,6 +207,7 @@ mod tests {
             session: 1,
             trouble: Trouble::PlatformRunning,
             code: 0,
+            step: None,
         };
         assert_eq!(serde_json::from_slice::<Event>(&to_line(&ev)).unwrap(), ev);
     }

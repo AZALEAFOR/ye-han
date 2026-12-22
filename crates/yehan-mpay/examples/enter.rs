@@ -6,7 +6,12 @@ use std::sync::{Arc, Mutex};
 use yehan_mpay::{link::Link, proto::*};
 
 fn main() {
-    if yehan_mpay::run_helper_process() {
+    // The header of the channel login window comes from the built frontend (`npm run build`).
+    let dist = |path: &str| {
+        let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../dist"));
+        std::fs::read(root.join(path)).ok()
+    };
+    if yehan_mpay::run_helper_process(dist) {
         return;
     }
     let a: Vec<String> = std::env::args().collect();
@@ -32,11 +37,10 @@ fn main() {
         let (name, mode) = profile.split_once(':').unwrap_or((profile, ""));
         link.send(&Command::Enter(Enter {
             session: i as u64 + 1,
-            kind: if mode == "channel" {
-                Kind::Channel
-            } else {
-                Kind::Official
-            },
+            channel: (!mode.is_empty()).then(|| ChannelRef {
+                id: mode.into(),
+                name: mode.into(),
+            }),
             exe: a[1].clone(),
             data_dir: format!(r"{}\{name}", a[2]),
             remember: true,

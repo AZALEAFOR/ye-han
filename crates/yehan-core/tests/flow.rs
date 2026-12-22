@@ -339,7 +339,7 @@ fn signing_out_inside_the_game() {
     );
     h.ev(id, EntryEvent::AskedAgain { pid: 7 });
     let reopen = show(id, ProviderRef::Official, Some("a"), Some(7));
-    assert_eq!(h.click(A::Relogin), [reopen.clone()]);
+    assert_eq!(h.click(A::Relogin), std::slice::from_ref(&reopen));
     assert_eq!(h.begin(), [reopen]);
     h.ev(id, EntryEvent::SignInShown);
     assert_eq!(h.phase(), P::SigningIn);

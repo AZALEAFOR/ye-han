@@ -203,7 +203,8 @@ fn read_proof(url: &str, state: Option<&str>, qq: bool) -> Option<Proof> {
 }
 
 fn has(o: &Obj, key: &str) -> bool {
-    o.get(key).is_some_and(|v| !v.is_null() && py_str(v) != "")
+    o.get(key)
+        .is_some_and(|v| !v.is_null() && !py_str(v).is_empty())
 }
 
 fn headers(r: Request) -> Request {

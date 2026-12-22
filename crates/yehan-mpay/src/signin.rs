@@ -5,6 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::io::{BufRead, Write};
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -16,14 +17,15 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use yehan_channels::confirm::Handover;
 
-use crate::channel;
 use crate::component::{Component, Events, SignIn, GAME_ID, LAUNCHER_ID};
 use crate::proto::*;
 use crate::pump::{Mailbox, Pump};
+use crate::web::Assets;
+use crate::{channel, direct};
 
 enum Input {
     Command(SignInCommand),
-    InputClosed,
+    Closed,
     LoggedIn(SignIn),
     Ticket(i32, String),
     ChannelTicket(yehan_channels::Result<Handover>),
@@ -42,7 +44,7 @@ impl Events for Relay {
     fn other(&self, _index: usize, _arg: isize) {}
 }
 
-fn say(event: &SignInEvent) {
+pub(crate) fn say(event: &SignInEvent) {
     let mut out = std::io::stdout().lock();
     let _ = out.write_all(&to_line(event)).and_then(|_| out.flush());
 }
@@ -122,38 +124,69 @@ fn focus() -> bool {
     !windows.is_empty()
 }
 
+type Sink = Box<dyn Fn(Option<SignInCommand>) -> bool + Send>;
+
+/// Standard input, read for the whole life of the process and handed to whichever way
+/// of signing in is under way. `None`: it was closed.
+pub(crate) struct Commands(Arc<Mutex<Sink>>);
+
+impl Commands {
+    fn listen() -> Self {
+        let sink: Arc<Mutex<Sink>> = Arc::new(Mutex::new(Box::new(|_| true)));
+        std::thread::spawn({
+            let sink = sink.clone();
+            let give = move |c| sink.lock().unwrap_or_else(PoisonError::into_inner)(c);
+            move || {
+                for line in std::io::stdin().lock().lines() {
+                    let Ok(line) = line else { break };
+                    if let Ok(command) = serde_json::from_str(&line) {
+                        give(Some(command));
+                    }
+                }
+                give(None);
+                // Whatever still hangs after this is not worth waiting for.
+                std::thread::sleep(std::time::Duration::from_secs(2));
+                std::process::exit(0);
+            }
+        });
+        Commands(sink)
+    }
+
+    pub fn deliver_to(&self, sink: impl Fn(Option<SignInCommand>) -> bool + Send + 'static) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Box::new(sink);
+    }
+}
+
 /// Entry point of the process. Never returns normally: the component cannot be torn
 /// down safely, so the process simply ends.
-pub fn run(options: &SignInOptions) -> ! {
-    let code = i32::from(host(options).is_none());
+pub fn run(options: &SignInOptions, assets: Assets) -> ! {
+    let commands = Commands::listen();
+    if let Some(channel) = options.channel.as_ref().filter(|_| direct::wanted(options)) {
+        match direct::host(options, channel, &commands, assets) {
+            direct::Outcome::Over => std::process::exit(0),
+            direct::Outcome::Scan => {}
+        }
+    }
+    let code = i32::from(host(options, &commands).is_none());
     std::process::exit(code)
 }
 
-fn host(options: &SignInOptions) -> Option<()> {
+fn host(options: &SignInOptions, commands: &Commands) -> Option<()> {
     // The component draws for 96 DPI; let Windows scale it like the game's own window.
     unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_UNAWARE_GDISCALED) };
     let fail = |code| {
         say(&SignInEvent::Failed {
             trouble: Trouble::SignIn,
             code,
+            step: None,
         })
     };
 
     let pump = Pump::new();
     let mailbox = pump.mailbox();
-    std::thread::spawn({
+    commands.deliver_to({
         let mailbox = mailbox.clone();
-        move || {
-            for line in std::io::stdin().lock().lines() {
-                let Ok(line) = line else { break };
-                if let Ok(command) = serde_json::from_str(&line) {
-                    mailbox.send(Input::Command(command));
-                }
-            }
-            if !mailbox.send(Input::InputClosed) {
-                std::process::exit(0);
-            }
-        }
+        move |c| mailbox.send(c.map_or(Input::Closed, Input::Command))
     });
 
     let _ = std::fs::create_dir_all(&options.data_dir);
@@ -177,9 +210,9 @@ fn host(options: &SignInOptions) -> Option<()> {
             if options.remember { 2 } else { 0 },
         )?;
         component.set_parent(host_window(options.center))?;
-        component.init(match options.kind {
-            Kind::Official => LAUNCHER_ID,
-            Kind::Channel => GAME_ID,
+        component.init(match options.channel {
+            None => LAUNCHER_ID,
+            Some(_) => GAME_ID,
         })?;
         component.login()
     })();
@@ -200,7 +233,7 @@ fn host(options: &SignInOptions) -> Option<()> {
     });
     pump.run(|input| {
         match input {
-            Input::InputClosed => return false,
+            Input::Closed => return false,
             Input::WindowCheck => {
                 if !window_seen.get() && signed.borrow().is_none() && focus() {
                     window_seen.set(true);
@@ -254,6 +287,7 @@ fn host(options: &SignInOptions) -> Option<()> {
                 say(&SignInEvent::Failed {
                     trouble: Trouble::Channel,
                     code: e.code(),
+                    step: Some(e.step().to_owned()),
                 });
             }
         }

@@ -34,10 +34,14 @@ pub type Assets = fn(&str) -> Option<Vec<u8>>;
 /// Only `Assets` answer below this address; it never reaches the network.
 const ORIGIN: &str = "https://login.yehan.invalid/";
 const PAGE_CSP: &str = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'";
-/// Height of the header drawn by `login.html`, in CSS pixels (`--head` there).
+/// Heights of the header and footer drawn by `login.html`, in CSS pixels (`--head` and
+/// `--foot` in `login.css`).
 const HEAD: u32 = 48;
+const FOOT: u32 = 40;
+/// Narrower than this the header and footer do not fit.
+const MIN_WIDTH: u32 = 370;
 /// Size of 夜函's own views.
-const VIEW_SIZE: (u32, u32) = (460, 560);
+const VIEW_SIZE: (u32, u32) = (460, 520);
 /// Pages the site opens itself get ids above this.
 const POPUPS: u32 = 1000;
 /// `--ink`.
@@ -344,10 +348,13 @@ impl Inner {
             if let Some(shell) = self.shell.borrow().as_ref() {
                 let _ = shell.controller.SetBounds(area);
             }
-            let head = (f64::from(HEAD) * self.scale()).round() as i32;
+            let px = |css: u32| (f64::from(css) * self.scale()).round() as i32;
+            // One pixel of the frame stays visible around the page.
             let below = RECT {
-                top: area.top + head,
-                ..area
+                left: area.left + 1,
+                top: area.top + px(HEAD),
+                right: area.right - 1,
+                bottom: area.bottom - px(FOOT),
             };
             for page in self.pages.borrow().iter() {
                 let _ = page.controller.SetBounds(below);
@@ -454,6 +461,7 @@ impl Inner {
     fn create(&self, id: PageId, private: bool, back: (u8, u8, u8)) -> Result<Web> {
         let env = self.environment()?;
         let hwnd = self.hwnd.get();
+        let before = children(hwnd);
         let controller = wait(|tx| {
             let done = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(
                 move |code, controller| {
@@ -490,6 +498,13 @@ impl Inner {
                     B: b,
                 })?;
             }
+            // The browser puts new views behind the older ones and, as long as the parent is
+            // hidden, does not show them.
+            controller.SetIsVisible(true)?;
+            let window = children(hwnd).into_iter().find(|w| !before.contains(w));
+            let window = window.ok_or(E_UNEXPECTED)?;
+            let keep = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+            SetWindowPos(window, Some(HWND_TOP), 0, 0, 0, 0, keep)?;
             Ok(Web {
                 id,
                 controller,
@@ -564,9 +579,7 @@ impl Inner {
         }
         *self.shell.borrow_mut() = Some(shell.clone());
         self.layout();
-        go(&shell.view, &format!("{ORIGIN}login.html"))?;
-        // SAFETY: live controller.
-        unsafe { shell.controller.SetIsVisible(true) }
+        go(&shell.view, &format!("{ORIGIN}login.html"))
     }
 
     fn watch_process(self: &Rc<Self>, web: &Web) -> Result<()> {
@@ -633,6 +646,7 @@ impl Inner {
     /// The player is done with this window.
     fn leave(&self, why: Signal) {
         self.finish();
+        let _ = self.events.send(Message::Closed);
         (self.signal)(why);
     }
 
@@ -705,6 +719,13 @@ impl Inner {
         self.focus();
     }
 
+    /// The line below the header; pages inside a page do not count.
+    fn loading(&self, top: bool, on: bool) {
+        if top {
+            self.tell(json!({ "t": "loading", "on": on }));
+        }
+    }
+
     /// Tell the header which site is on top.
     fn announce(&self) {
         let top = self.pages.borrow().last().cloned();
@@ -759,7 +780,7 @@ impl Inner {
         let (id, view) = (web.id, &web.view);
         let mut token = 0i64;
 
-        let gate = |me: std::rc::Weak<Inner>, schemes: Rc<Vec<&'static str>>| {
+        let gate = |me: std::rc::Weak<Inner>, schemes: Rc<Vec<&'static str>>, top: bool| {
             NavigationStartingEventHandler::create(Box::new(move |_, args| {
                 let (Some(me), Some(args)) = (me.upgrade(), args) else {
                     return Ok(());
@@ -767,7 +788,7 @@ impl Inner {
                 let mut uri = PWSTR::null();
                 args.Uri(&mut uri)?;
                 match judge(&take(uri), &schemes) {
-                    Verdict::Allow => {}
+                    Verdict::Allow => me.loading(top, true),
                     Verdict::Block => args.SetCancel(true)?,
                     Verdict::App(url) => {
                         args.SetCancel(true)?;
@@ -778,8 +799,8 @@ impl Inner {
             }))
         };
         let me = || Rc::downgrade(self);
-        view.add_NavigationStarting(&gate(me(), schemes.clone()), &mut token)?;
-        view.add_FrameNavigationStarting(&gate(me(), schemes), &mut token)?;
+        view.add_NavigationStarting(&gate(me(), schemes.clone(), true), &mut token)?;
+        view.add_FrameNavigationStarting(&gate(me(), schemes, false), &mut token)?;
 
         let weak = me();
         view.add_SourceChanged(
@@ -804,6 +825,7 @@ impl Inner {
                         url: address(&view),
                         ok: ok.as_bool(),
                     });
+                    me.loading(true, false);
                     me.announce();
                 }
                 Ok(())
@@ -947,12 +969,21 @@ impl Inner {
     }
 }
 
+fn children(parent: HWND) -> Vec<HWND> {
+    // SAFETY: walks the direct children of our own window.
+    unsafe {
+        let first = GetWindow(parent, GW_CHILD).ok();
+        std::iter::successors(first, |w| GetWindow(*w, GW_HWNDNEXT).ok()).collect()
+    }
+}
+
 /// Position and size in physical pixels: centred, but always inside the work area.
 fn placed(middle: (i32, i32), size: (u32, u32), dpi: u32, work: RECT) -> (i32, i32, i32, i32) {
     let px = |css: u32| (f64::from(css) * f64::from(dpi) / 96.0).round() as i32;
     let (max_w, max_h) = (work.right - work.left, work.bottom - work.top);
-    let width = px(size.0).min(max_w);
-    let height = px(size.1 + HEAD).min(max_h);
+    // Two pixels more for the frame left and right of the page.
+    let width = (px(size.0.max(MIN_WIDTH)) + 2).min(max_w);
+    let height = px(HEAD + size.1 + FOOT).min(max_h);
     let x = (middle.0 - width / 2).clamp(work.left, work.right - width);
     let y = (middle.1 - height / 2).clamp(work.top, work.bottom - height);
     (x, y, width, height)
@@ -1132,13 +1163,13 @@ mod tests {
         };
         assert_eq!(
             placed((960, 520), (480, 680), 96, work),
-            (720, 156, 480, 728)
+            (719, 136, 482, 768)
         );
-        assert_eq!(placed((0, 0), (480, 680), 96, work), (0, 0, 480, 728));
+        assert_eq!(placed((0, 0), (480, 680), 96, work), (0, 0, 482, 768));
         // 150 %: too high for the screen, so it gets what there is.
         assert_eq!(
             placed((1900, 900), (480, 680), 144, work),
-            (1200, 0, 720, 1040)
+            (1198, 0, 722, 1040)
         );
     }
 }

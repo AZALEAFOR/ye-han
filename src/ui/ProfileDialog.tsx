@@ -151,7 +151,10 @@ export function ProfileDialog({
           void submit();
         }}
       >
-        <p className="form__lead">备注只保存在本机。账号密码在网易的登录窗口里输入，夜函不接触。官服的安卓与 iOS 角色互不相通。</p>
+        <p className="form__lead">
+          备注只保存在本机。
+          {mode === "channel" ? "渠道账号在该渠道自己的登录页里登录，夜函不保存密码。" : "账号密码在网易的登录窗口里输入，夜函不接触。官服的安卓与 iOS 角色互不相通。"}
+        </p>
         <Field label="备注名" htmlFor={remarkId} error={errors.remark}>
           <input
             ref={remarkRef}
@@ -261,7 +264,9 @@ export function ProfileDialog({
           <div className="savedlogin">
             <span className="savedlogin__text">
               <span className="savedlogin__label">保存的登录</span>
-              <span className="savedlogin__hint">登录窗口勾选「记住账号」后，由网易的组件保存在本机。</span>
+              <span className="savedlogin__hint">
+                {editing.mode === "channel" ? "渠道登录成功后得到的凭据，加密保存在本机。" : "登录窗口勾选「记住账号」后，由网易的组件保存在本机。"}
+              </span>
             </span>
             <button type="button" className="quiet" onClick={() => void forget()}>
               清除

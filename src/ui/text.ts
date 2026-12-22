@@ -97,7 +97,7 @@ export function applicabilityText(a: Applicability): string {
 
 export const ROUTE_LABEL = {
   client_account: "在网易的登录窗口里用手机号、邮箱或扫码登录",
-  mobile_scan: "登录窗口显示二维码，用渠道版手机客户端扫码确认",
+  channel_account: "在渠道自己的登录页里登录一次，之后免登录；也可以改用手机扫码",
 } as const;
 
 export const INSTALL_STATUS: Record<InstallStatus, { label: string; tone: "ok" | "busy" | "warn" | "error" }> = {

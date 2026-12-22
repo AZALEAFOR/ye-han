@@ -8,7 +8,7 @@ mod runtime;
 
 pub fn run() {
     // The same program file also runs as the courier and as the login window's process.
-    if yehan_mpay::run_helper_process() {
+    if yehan_mpay::run_helper_process(runtime::frontend_file) {
         return;
     }
     if !desktop::preflight() {

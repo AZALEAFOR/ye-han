@@ -69,6 +69,7 @@ fn prove(cx: &Cx) -> Result<Proof> {
     let mut page = Page::new(format!("https://openmobile.qq.com/oauth2.0/m_authorize?client_id={APP_ID}&scope=all&redirect_uri=auth://tauth.qq.com/&style=qr&response_type=code"));
     page.schemes = vec!["auth"];
     page.keep_cookies = false;
+    page.size = (520, 740);
     cx.host.browse(page);
     loop {
         if let Some(Event::Url { url, .. } | Event::Scheme { url, .. }) = cx.host.next(None)? {

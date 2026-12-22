@@ -26,7 +26,7 @@ export type ChannelId =
 export type ProviderRef = { kind: "official" } | { kind: "channel"; channel: ChannelId };
 
 export type ProviderCategory = "official_server" | "publisher" | "login_method";
-export type LoginRoute = "client_account" | "mobile_scan";
+export type LoginRoute = "client_account" | "channel_account";
 export type CapabilityLevel = "direct" | "user_action" | "unverified" | "unavailable";
 export type CapabilityKind =
   | "select_channel"

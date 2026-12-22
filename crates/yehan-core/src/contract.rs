@@ -144,9 +144,9 @@ pub enum ProviderCategory {
 pub enum LoginRoute {
     /// NetEase's login window: phone, e-mail or QR with a NetEase account.
     ClientAccount,
-    /// NetEase's login window shows a QR code; the user scans it with this channel's
-    /// mobile game client that is signed in to the wanted account.
-    MobileScan,
+    /// 渠道服: the channel's own login page or form; scanning with its mobile client is
+    /// the other way.
+    ChannelAccount,
 }
 
 /// Capability levels. Only these four values exist (方案 §4 能力约定).

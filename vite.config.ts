@@ -17,6 +17,8 @@ export default defineConfig({
     outDir: "dist",
     assetsInlineLimit: 0,
     sourcemap: false,
+    // login.html is drawn by the channel login window (crates/yehan-mpay/src/web).
+    rollupOptions: { input: { main: "index.html", login: "login.html" } },
   },
   test: {
     environment: "jsdom",

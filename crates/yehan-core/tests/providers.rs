@@ -1,7 +1,7 @@
 //! Provider catalog invariants.
 
 use std::collections::HashSet;
-use yehan_core::providers::{catalog, find, scan_with};
+use yehan_core::providers::{account_name, catalog, find};
 use yehan_core::*;
 
 const ALL_KINDS: [CapabilityKind; 6] = [
@@ -128,7 +128,7 @@ fn routes_categories_and_applicability() {
                     .any(|l| l == "选择安卓或 iOS 角色在游戏内完成"));
             }
             ProviderRef::Channel { channel } => {
-                assert_eq!(p.route, LoginRoute::MobileScan, "{}", p.id);
+                assert_eq!(p.route, LoginRoute::ChannelAccount, "{}", p.id);
                 let expected_category = match channel {
                     ChannelId::Qq | ChannelId::Wechat => ProviderCategory::LoginMethod,
                     _ => ProviderCategory::Publisher,
@@ -146,6 +146,9 @@ fn routes_categories_and_applicability() {
                     }
                     other => panic!("{} not confirmed: {other:?}", p.id),
                 }
+                let yyb = matches!(channel, ChannelId::Qq | ChannelId::Wechat);
+                let only_yyb = "只用于应用宝渠道服的角色；官服不支持 QQ 或微信登录";
+                assert_eq!(p.limitations.iter().any(|l| l == only_yyb), yyb);
                 if channel == ChannelId::Wechat {
                     assert!(p
                         .limitations
@@ -153,7 +156,7 @@ fn routes_categories_and_applicability() {
                         .any(|l| l == "微信登录在多设备上可能互相顶号"));
                 }
                 for l in [
-                    "首次登录需要手机上的渠道版客户端扫码，电脑端不能代替",
+                    "渠道改动登录方式后，需要更新夜函才能继续登录",
                     "社区资料称部分渠道可能无法登录 PC 版（未经官方证实）",
                 ] {
                     assert!(p.limitations.iter().any(|x| x == l), "{} {l}", p.id);
@@ -177,15 +180,15 @@ fn guides_have_three_to_five_specific_steps() {
         );
         assert!(!p.limitations.is_empty(), "{}", p.id);
         if let ProviderRef::Channel { .. } = p.provider {
-            let scan = scan_with(p.provider).unwrap();
+            let account = account_name(p.provider).unwrap();
             assert!(
-                p.guide.iter().any(|s| s.detail.contains(&scan)),
-                "{} guide must name what to scan with",
+                p.guide.iter().any(|s| s.detail.contains(account)),
+                "{} guide must name the account",
                 p.id
             );
         }
     }
-    assert_eq!(scan_with(ProviderRef::Official), None);
+    assert_eq!(account_name(ProviderRef::Official), None);
 }
 
 #[test]
@@ -198,7 +201,7 @@ fn provider_info_serializes_snake_case() {
     for needle in [
         "\"id\":\"channel:qq\"",
         "\"category\":\"login_method\"",
-        "\"route\":\"mobile_scan\"",
+        "\"route\":\"channel_account\"",
         "\"kind\":\"select_channel\"",
         "\"level\":\"user_action\"",
         "\"level\":\"unverified\"",

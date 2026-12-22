@@ -295,7 +295,7 @@ mod win {
                         request.0,
                         headers.as_ptr(),
                         u32::MAX,
-                        WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE,
+                        WINHTTP_ADDREQ_FLAG_ADD,
                     ))?;
                 }
                 check(WinHttpSendRequest(

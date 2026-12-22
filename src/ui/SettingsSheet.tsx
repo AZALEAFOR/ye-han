@@ -323,7 +323,7 @@ export function SettingsSheet({
               {app?.name ?? "夜函"} {app?.version ?? ""}
             </span>
           </div>
-          <p className="sset__hint">独立的第五人格 Windows 登录器。登录由网易自己的登录组件完成，夜函不接触密码；勾选「记住账号」后，登录状态由该组件保存在本机。与网易无隶属关系。</p>
+          <p className="sset__hint">独立的第五人格 Windows 登录器。官服在网易自己的登录窗口里登录，夜函不接触密码；渠道服在各渠道的登录页里登录，密码不保存，登录凭据加密存在本机。与网易及各渠道无隶属关系。</p>
           <button type="button" className="quiet" aria-expanded={licences} onClick={() => setLicences((v) => !v)}>
             开源许可
             <Icon name={licences ? "chevron-up" : "chevron-down"} size={14} />

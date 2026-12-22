@@ -78,8 +78,10 @@ impl Cx<'_> {
         let alphabet = alphabet.as_bytes();
         let mut raw = vec![0u8; len * 2];
         (self.random)(&mut raw);
-        raw.chunks_exact(2)
-            .map(|b| alphabet[u16::from_le_bytes([b[0], b[1]]) as usize % alphabet.len()] as char)
+        let (pairs, _) = raw.as_chunks::<2>();
+        pairs
+            .iter()
+            .map(|b| alphabet[u16::from_le_bytes(*b) as usize % alphabet.len()] as char)
             .collect()
     }
 

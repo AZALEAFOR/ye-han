@@ -1,5 +1,5 @@
 //! 夜函's side of the login host: the connection to the courier process, the folders
-//! NetEase's component keeps the accounts in, and clients left over from an earlier run.
+//! accounts are kept in, and clients left over from an earlier run.
 //! OWNER: lead.
 
 use std::collections::HashSet;
@@ -11,7 +11,7 @@ use tauri::{AppHandle, Manager};
 use yehan_core::contract::*;
 use yehan_core::flow::{EntryEvent, FlowInput};
 use yehan_mpay::link::{Link, LinkError};
-use yehan_mpay::proto::{Command, Enter, Event, Kind, Trouble};
+use yehan_mpay::proto::{ChannelRef, Command, Enter, Event, Trouble};
 use yehan_store::RunningClient;
 
 use crate::desktop;
@@ -109,9 +109,13 @@ fn try_open(app: &AppHandle, order: Order) -> Result<(), FailureReason> {
         let data_dir = account_dir(app, order.profile_id.as_deref(), order.provider);
         let enter = Command::Enter(Enter {
             session: id,
-            kind: match order.provider {
-                ProviderRef::Official => Kind::Official,
-                ProviderRef::Channel { .. } => Kind::Channel,
+            channel: match order.provider {
+                ProviderRef::Official => None,
+                ProviderRef::Channel { channel } => Some(ChannelRef {
+                    id: channel.as_str().to_owned(),
+                    name: yehan_core::providers::find(order.provider)
+                        .map_or_else(String::new, |p| p.display_name),
+                }),
             },
             exe: exe.ok_or(FailureReason::GameNotFound)?,
             data_dir: data_dir.display().to_string(),
@@ -192,9 +196,7 @@ fn on_event(app: &AppHandle, event: Option<Event>) {
             (session, EntryEvent::GameExited { pid, ran_for_ms })
         }
         Event::Trouble {
-            session,
-            trouble,
-            code: _,
+            session, trouble, ..
         } => (session, EntryEvent::Failed(reason(trouble))),
         Event::Ended { session } => {
             state.courier.sessions().remove(&session);
@@ -211,13 +213,14 @@ fn reason(trouble: Trouble) -> FailureReason {
         Trouble::SignIn => FailureReason::SignInUnavailable,
         Trouble::Launch => FailureReason::LaunchFailed,
         Trouble::Channel => FailureReason::ChannelRefused,
+        Trouble::Network => FailureReason::NetworkUnavailable,
         Trouble::NotAccepted => FailureReason::NotAccepted,
     }
 }
 
 // ───────────────────────────── stored accounts ─────────────────────────────
 
-/// Remove the accounts NetEase's component remembers: of one profile, or (`None`) of all
+/// Remove the logins that are remembered: of one profile, or (`None`) of all
 /// logins without a profile. The caller has made sure they are not in use. Blocking.
 pub fn forget(accounts: &std::path::Path, profile_id: Option<&str>) -> std::io::Result<()> {
     let dirs: Vec<PathBuf> = match profile_id {

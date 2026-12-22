@@ -234,7 +234,7 @@ mod tests {
         let body = body(&cx, &S, json!({"realname": "x", "is_unisdk_guest": 1}));
         assert_eq!(body["ip"], "1.2.3.4");
         assert_eq!(body["is_unisdk_guest"], 1);
-        assert_eq!(body.keys().last().unwrap(), "realname");
+        assert_eq!(body.keys().next_back().unwrap(), "realname");
         let login = exchange(&cx, &body, true).unwrap();
         assert_eq!(login["username"], "u@xiaomi");
         let sent = http.requests().pop().unwrap();

@@ -748,6 +748,27 @@ fn setup(app: &mut tauri::App) -> Result<(), String> {
 
 const REINSTALL_HINT: &str = "如果问题持续，请重新安装夜函或 Microsoft Edge WebView2 运行时。";
 
+/// The one place that embeds the built frontend; a second one would double the program.
+fn context() -> tauri::Context<tauri::Wry> {
+    tauri::generate_context!()
+}
+
+/// A file of the built frontend for the channel login window, which runs in a process of
+/// its own without Tauri.
+pub fn frontend_file(path: &str) -> Option<Vec<u8>> {
+    thread_local! {
+        static CONTEXT: tauri::Context<tauri::Wry> = context();
+    }
+    let embedded = CONTEXT.with(|c| c.assets().get(&path.into()).map(|f| f.into_owned()));
+    // Debug builds take the frontend from the development server and embed nothing.
+    #[cfg(debug_assertions)]
+    let embedded = embedded.or_else(|| {
+        let dist = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../dist"));
+        std::fs::read(dist.join(path)).ok()
+    });
+    embedded
+}
+
 pub fn run_app() {
     let builder = desktop::register_single_instance(tauri::Builder::default());
     let built = builder
@@ -764,7 +785,7 @@ pub fn run_app() {
             }
             Ok(())
         })
-        .build(tauri::generate_context!());
+        .build(context());
 
     match built {
         Ok(app) => app.run(|handle, event| {

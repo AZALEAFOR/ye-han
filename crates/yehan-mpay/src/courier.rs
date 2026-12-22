@@ -8,16 +8,15 @@
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
-use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Stdio};
+use std::process::Stdio;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 use windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
 
 use crate::gate::{self, Gate, GateEvent, Request};
+use crate::helper::Helper;
 use crate::proto::*;
 use crate::pump::{Mailbox, Pump};
 
@@ -49,7 +48,7 @@ struct Game {
 struct Session {
     spec: Enter,
     exe: PathBuf,
-    child: Option<(Child, ChildStdin)>,
+    child: Option<Helper>,
     signed_in: bool,
     game: Option<Game>,
     request: Option<Request>,
@@ -74,33 +73,18 @@ impl Session {
     }
 
     fn child_id(&self) -> u32 {
-        self.child.as_ref().map_or(0, |(c, _)| c.id())
+        self.child.as_ref().map_or(0, |c| c.id)
     }
 
     fn tell(&mut self, command: &SignInCommand) -> bool {
-        self.child.as_mut().is_some_and(|(_, stdin)| {
-            stdin
-                .write_all(&to_line(command))
-                .and_then(|_| stdin.flush())
-                .is_ok()
-        })
+        let line = to_line(command);
+        self.child.as_mut().is_some_and(|c| c.send(&line))
     }
 
     fn end_sign_in(&mut self) {
         self.signed_in = false;
-        if let Some((mut child, stdin)) = self.child.take() {
-            drop(stdin); // the process ends when its input closes
-            std::thread::spawn(move || {
-                let deadline = Instant::now() + Duration::from_secs(3);
-                while Instant::now() < deadline {
-                    if !matches!(child.try_wait(), Ok(None)) {
-                        return;
-                    }
-                    std::thread::sleep(Duration::from_millis(50));
-                }
-                let _ = child.kill();
-                let _ = child.wait();
-            });
+        if let Some(child) = self.child.take() {
+            std::thread::spawn(move || child.finish(Duration::from_secs(3)));
         }
     }
 }
@@ -167,6 +151,7 @@ impl<W: Write> Courier<W> {
             session,
             trouble,
             code,
+            step: None,
         });
     }
 
@@ -355,7 +340,7 @@ impl<W: Write> Courier<W> {
         s.end_sign_in();
         s.handed_over = None;
         let options = SignInOptions {
-            kind: s.spec.kind,
+            channel: s.spec.channel.clone(),
             dll: component_of(&s.exe)
                 .unwrap_or_default()
                 .display()
@@ -366,7 +351,7 @@ impl<W: Write> Courier<W> {
         };
         match spawn_sign_in(id, &options, &self.mailbox) {
             Ok(child) => {
-                allow_foreground(child.0.id());
+                allow_foreground(child.id);
                 s.child = Some(child);
             }
             Err(code) => {
@@ -432,9 +417,18 @@ impl<W: Write> Courier<W> {
                     None => {}
                 }
             }
-            SignInEvent::Failed { trouble, code } => {
+            SignInEvent::Failed {
+                trouble,
+                code,
+                step,
+            } => {
                 let playing = s.game.is_some();
-                self.trouble(id, trouble, code);
+                self.emit(Event::Trouble {
+                    session: id,
+                    trouble,
+                    code,
+                    step,
+                });
                 if !playing {
                     self.end(id);
                 }
@@ -558,24 +552,14 @@ fn spawn_sign_in(
     id: SessionId,
     options: &SignInOptions,
     mailbox: &Mailbox<Input>,
-) -> Result<(Child, ChildStdin), i32> {
-    let code = |e: std::io::Error| e.raw_os_error().unwrap_or(-1);
-    let mut child = std::process::Command::new(std::env::current_exe().map_err(code)?)
-        .arg(crate::SIGN_IN_ARG)
-        .arg(String::from_utf8_lossy(&to_line(options)).trim_end())
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn()
-        .map_err(code)?;
-    let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
-        let _ = child.kill();
-        return Err(-1);
-    };
-    let (mailbox, pid) = (mailbox.clone(), child.id());
+) -> Result<Helper, i32> {
+    let json = to_line(options);
+    let json = String::from_utf8_lossy(&json);
+    let args = [crate::SIGN_IN_ARG, json.trim_end()];
+    let (child, output) = Helper::start(args, crate::direct::wanted(options))?;
+    let (mailbox, pid) = (mailbox.clone(), child.id);
     std::thread::spawn(move || {
-        for line in BufReader::new(stdout).lines() {
+        for line in BufReader::new(output).lines() {
             let Ok(line) = line else { break };
             if let Ok(event) = serde_json::from_str(&line) {
                 mailbox.send(Input::SignIn(id, pid, event));
@@ -583,7 +567,7 @@ fn spawn_sign_in(
         }
         mailbox.send(Input::SignInGone(id, pid));
     });
-    Ok((child, stdin))
+    Ok(child)
 }
 
 #[cfg(test)]
