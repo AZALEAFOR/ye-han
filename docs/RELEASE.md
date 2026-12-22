@@ -30,7 +30,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\release.ps1
 
 3. 若 `docs\THIRD-PARTY-NOTICES.md` 因依赖变化而更新，提交后用 `-Force` 重新运行，使提交号与内容一致。
 4. 手工编写 `release\<版本>\NOTES.md`：新增、修复、已知问题、数据库版本。
-5. 在 Gitee 和 GitHub 各建一个发布，标签都是 `v<版本>`，说明用 `NOTES.md` 的内容（夜函里按纯文本显示，前 2000 字）。两边都上传同一批文件：`yehan_<版本>_x64-setup.exe`、`build-info.json`、`SHA256SUMS.txt`、`LICENSE`、`THIRD-PARTY-NOTICES.md`。
+5. 在 Gitee 和 GitHub 各建一个发布，标签都是 `v<版本>`，说明用 `NOTES.md` 的内容（夜函里按纯文本显示，前 2000 字）。GitHub 发布后要过一会儿，“最新版”地址才指向新版本。两边都上传同一批文件：`yehan_<版本>_x64-setup.exe`、`build-info.json`、`SHA256SUMS.txt`、`LICENSE`、`THIRD-PARTY-NOTICES.md`。
 
 夜函的自动更新依赖第 5 步，注意：
 
@@ -83,7 +83,7 @@ Get-Content -Encoding UTF8 SHA256SUMS.txt | ForEach-Object {
 5. 启动安装包，然后自己退出。
 6. 安装包只显示进度窗口，直接覆盖已安装的版本，完成后重新打开夜函。
 
-实测（2026-12-22）：0.1.0 → 0.1.1。选择安装包约 4 秒后新版自己打开。自动更新用本机的两个假发布页试过：第一个下载到一半断开，自动换到第二个，点击后 5.6 秒新版打开。档案和设置都保留。真实的 Gitee 和 GitHub 发布页要等首次发布后再试。
+实测（2026-12-22）：0.1.0 → 0.1.1。选择安装包约 4 秒后新版自己打开。自动更新用本机的两个假发布页试过：第一个下载到一半断开，自动换到第二个，点击后 5.6 秒新版打开。档案和设置都保留。0.1.0 发布后又用版本号改成 0.0.9 的试验程序对真实发布页各试一次：从 Gitee 更新，点击后 10.8 秒新版打开；把 Gitee 地址改错后从 GitHub 更新，也成功，当时 GitHub 的查询接口正好拒绝回答。
 
 也可以退出夜函后双击新安装包，默认选项是「直接覆盖安装」。这种方式没有更新前备份，可先在「设置 → 数据」点「立即备份」。向导升级 0.0.9 → 0.1.0 已实测。
 
