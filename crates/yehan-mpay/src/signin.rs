@@ -244,12 +244,14 @@ fn host(options: &SignInOptions, commands: &Commands) -> Option<()> {
                 focus();
             }
             Input::LoggedIn(result) if result.code == 0 => {
+                direct::prefer_scan(options, true);
                 say(&SignInEvent::SignedIn {
                     login_channel: result.login_channel(),
                 });
                 *signed.borrow_mut() = Some(result);
             }
             Input::LoggedIn(_) => {
+                direct::prefer_scan(options, false);
                 *signed.borrow_mut() = None;
                 say(&SignInEvent::Dismissed);
             }

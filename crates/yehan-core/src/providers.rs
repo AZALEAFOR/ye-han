@@ -211,7 +211,7 @@ const CHANNELS: [ChannelRow; 14] = [
     ChannelRow {
         channel: ChannelId::Qq,
         display: "应用宝 · QQ",
-        account: "QQ",
+        account: "QQ 账号",
         sign_in: "QQ 的授权页：用手机 QQ 扫码",
         scan_with: "以 QQ 登录的应用宝版第五人格手机客户端",
         monogram: "Q",
@@ -231,7 +231,7 @@ const CHANNELS: [ChannelRow; 14] = [
     ChannelRow {
         channel: ChannelId::Wechat,
         display: "应用宝 · 微信",
-        account: "微信",
+        account: "微信账号",
         sign_in: "微信的二维码：用手机微信扫码",
         scan_with: "以微信登录的应用宝版第五人格手机客户端",
         monogram: "微",

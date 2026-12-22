@@ -1,119 +1,91 @@
-# 夜函 · 工程架构与接口约定
+# 夜函 · 工程架构
 
-> 本文是所有开发者（含子代理）的共同约定。方案原文见 `docs/superpowers/plans/`，本文不替代它们，只把方案落成可执行的模块边界与接口。
+> 本文描述代码现在的样子。最初的方案在 `docs/superpowers/plans/`，与本文不同之处以本文为准（原因见 §8）。
 
-## 1. 模块与所有权
+## 1. 模块
 
 ```text
-Cargo.toml                    workspace（lead）
-crates/yehan-core/            纯逻辑，无 I/O
-  src/contract.rs             共享数据契约（lead，只增不改，需同步 src/bridge/types.ts）
-  src/flow.rs                 登录工作流状态机（A04）
-  src/providers.rs            官服 + 14 个渠道目录、能力与证据（A04，证据来自 A01）
-  src/search.rs               渠道/档案搜索（A04）
-  src/clientlog.rs            游戏自身 log.txt 的阶段识别（A04）
-crates/yehan-store/           SQLite 档案、设置、迁移、备份（A05）
-crates/yehan-diag/            脱敏日志、轮换、诊断导出（A05）
-crates/yehan-platform/        Windows 层：安装识别、签名、启动、进程监视、聚焦、网络探测、WebView2（A02）
-src-tauri/
-  src/main.rs                 GUI 子系统入口（lead）
-  src/lib.rs                  组装（lead）
-  src/desktop.rs              单实例、托盘、窗口、关闭行为、WebView2 预检（A02）
-  src/runtime.rs              工作流驱动：执行 Effect、推送快照（lead）
-  src/commands.rs             Tauri 命令层（lead）
-  tauri.conf.json, capabilities/  （A02）
-src/                          React 界面（A03）
-  bridge/types.ts, bridge/api.ts  （lead）
-  dev/mockBackend.ts          仅开发模式的界面预览数据源（A03；生产包不可达）
-tests/ui/                     前端测试（A03/A06）
-tools/                        验收工具，如无黑窗监视器（A06）
-docs/qa/                      验收记录（A01/A06）
+crates/yehan-core/       纯逻辑，无 I/O：数据契约、登录状态机、渠道目录、搜索、客户端日志阶段识别
+crates/yehan-channels/   14 个渠道的登录协议（不画界面，可离线测试），以及向网易确认登录的最后一步
+crates/yehan-mpay/       登录宿主：信使进程、登录进程、票据交接、网易登录组件绑定、渠道登录窗口
+crates/yehan-platform/   Windows 层：安装识别、签名校验、进程与窗口、网络探测、WebView2
+crates/yehan-store/      SQLite 档案与设置、迁移、备份
+crates/yehan-diag/       脱敏日志、轮换、诊断导出
+src-tauri/               主程序：窗口、托盘、单实例、命令层、状态机驱动（runtime.rs）、登录宿主接线（entry.rs）
+src/                     React 界面；src/login/ 是渠道登录窗口的界面（login.html）
+tests/ui/                界面测试
+tools/                   无黑窗监视器等验收工具
 ```
 
-**写入纪律**：每个代理只写自己的目录。需要改别人的文件时，在最终报告里写明需求，由 lead 统一修改。`contract.rs` 与 `bridge/*` 只由 lead 修改。
+`crates/yehan-core/src/contract.rs` 与 `src/bridge/types.ts` 是同一份契约，必须一起改。渠道目录改动后要重新生成界面预览数据：`$env:YEHAN_BLESS=1; cargo test -p yehan-core --test providers`。
 
-## 2. 登录的真实含义（必须统一口径）
+## 2. 进程
 
-本项目只走受支持的官方流程，不修改 hosts、不安装证书、不做代理拦截、不模拟手机端扫码、不调用未公开接口、不读取或复制任何凭据与会话缓存。参考原版依赖的 `hostmgr/certmgr/mitm_proxy` 路线全部不采用。
+同一个 `yehan.exe` 有三种身份：
 
-| 提供方 | Windows 上的官方路径 | 夜函负责的部分 |
-|---|---|---|
-| 网易官服（安卓/iOS 角色） | 在 PC 客户端内用网易账号登录；客户端可能沿用其保留的登录状态 | 档案与备注、选择记忆、直接启动游戏程序、检测进程与客户端阶段、引导、取消/超时/恢复、用户确认 |
-| 渠道服（14 个候选） | PC 客户端显示二维码，用对应渠道版手机客户端扫码确认 | 同上，并给出该渠道专属步骤；不能在电脑端代替扫码 |
-
-- 「已登录」永远不由夜函自行断定。唯一的成功态 `Confirmed` 来源为 `ResultSource::User`（用户点击「我已进入游戏」），界面须标注「由你确认」。
-- 游戏日志只读，仅用于阶段提示（启动中 / 更新资源 / 已可登录 / 正在退出）。不提取任何标识。
-- 无法自动完成的能力，在 `ProviderInfo.capabilities` 中如实标为 `user_action / unverified / unavailable`，并在 `limitations` 写明。
-
-## 3. 状态与工作流（A04 实现，lead 驱动）
-
-`LoginFlow::handle(input, now) -> Vec<Effect>` 是唯一改变登录状态的入口。运行时把下列来源统一转成 `FlowInput`：界面命令、启动结果、网络探测、`GameMonitor` 事件、1 秒节拍。
-
-不变量：
-1. 同时最多一个活动请求；同一选择重复 `Begin` 不产生新的 Effect（连点十次只启动一次）。
-2. `SelectionChanged` 让活动请求失效；之后带旧 `request_id` 的输入一律丢弃。
-3. `GameEvent` 是全局事实，总是更新 `GameSnapshot`，只推进当前请求的阶段。
-4. 游戏在运行时选择另一档案 → `GameBusy`「游戏已运行，尚未确认当前角色。」，不杀游戏、不重复启动。
-5. 进程在 `EARLY_EXIT_MS` 内退出 → `Failed(ExitedEarly)`「游戏未能保持运行。」，不算登录失败。
-6. `StartingGame` 超过 `STALL_AFTER_MS` 无进展 → `stalled = true`，提示「没有看到登录窗口？」，提供返回、重新检测、取消；绝不在后台重复发起。
-7. 退出应用后重开只恢复选择（存储层），不恢复请求、不自动登录。
-
-### 阶段 → 文案 → 动作
-
-| 阶段 | message | primary | actions |
+| 进程 | 权限 | 数量 | 职责 |
 |---|---|---|---|
-| Idle（就绪） | （状态行「已找到游戏」） | `continue_login`（渠道模式未选渠道时 `pick_channel`） | — |
-| Idle（未找到游戏） | 没有找到第五人格，请选择安装位置。 | `choose_install` | `redetect` |
-| Idle（游戏运行中，非本次请求） | 游戏运行中。 | `return_to_game` | `continue_login` |
-| Preparing | 正在检查游戏与网络… | — | `cancel` |
-| StartingGame | 正在启动第五人格… | — | `cancel` |
-| （stalled） | 没有看到登录窗口？ | `focus_client` | `redetect`, `cancel` |
-| AwaitingClient | 请在客户端确认登录。 | `focus_client` | `confirm_in_game`, `show_steps`, `report_expired`, `cancel` |
-| AwaitingClient（客户端仍在更新资源） | 游戏正在更新资源… | `focus_client` | `confirm_in_game`, `show_steps`, `cancel` |
-| Confirmed | 已进入游戏（由你确认）。 | `return_to_game` | `switch_account` |
-| Expired | 登录已过期，请在客户端重新确认。 | `relogin` | `cancel` |
-| Cancelled | 已取消登录。 | `continue_login` | `switch_account` |
-| Failed(network_unavailable) | 暂时连不上服务，已保留你的选择。 | `retry` | `view_details` |
-| Failed(exited_early) | 游戏未能保持运行。 | `retry` | `view_details` |
-| Failed(client_closed) | 客户端已关闭，登录结果未知。 | `retry` | `cancel` |
-| Failed(launch_failed) | 没能打开游戏。 | `retry` | `view_details`, `choose_install` |
-| Failed(game_not_found / install_invalid) | 没有找到第五人格，请选择安装位置。 | `choose_install` | `redetect` |
-| GameBusy | 游戏已运行，尚未确认当前角色。 | `show_steps` | `return_to_game`, `confirm_in_game`（你在客户端切换后自行确认） |
+| 主程序 | 普通 | 1 | 界面、档案、状态机 |
+| 信使 `--courier <管道名>` | 管理员（游戏本身要求） | 0–1，用到时才启动 | 占用平台登录通道、启动游戏、接收游戏的登录请求、交付票据 |
+| 登录进程 `--sign-in <选项>` | 官服随信使；渠道登录降为普通权限 | 每次登录 1 个 | 官服：承载网易登录组件 `mpay.dll`。渠道：承载渠道登录页（WebView2） |
 
-### 界面按钮文案（A03）
+- 主程序与信使之间是两条随机命名的单向管道，双方互验对方进程。信使与登录进程之间用标准输入输出，每行一个 JSON（`proto.rs`）。
+- 信使不信任收到的内容：游戏程序和登录组件每次都重新校验网易签名。
+- 票据只从登录进程到信使再到游戏，不写日志、不落盘、不经过主程序。
+- 渠道登录要打开第三方网页，因此不能带管理员权限：`helper.rs` 用去掉管理员组、完整性降为“中”的令牌启动它。
+- 登录组件无法安全卸载，所以每次登录一个进程，用完即结束。游戏拿到票据 30 秒后登录进程退出，不影响游戏。
 
-`continue_login` 继续登录（官服且无档案：使用官服登录）· `pick_channel` 选择渠道 · `choose_install` 选择安装位置 · `redetect` 重新检测 · `cancel` 取消等待/取消 · `focus_client` 返回登录窗口 · `show_steps` 登录步骤（GameBusy：查看切换步骤）· `confirm_in_game` 我已进入游戏 · `report_expired` 提示已过期（悬停说明全文） · `relogin` 重新登录 · `retry` 重试 · `switch_account` 切换账号 · `return_to_game` 返回游戏 · `view_details` 查看详情。等待中的主按钮文字为「正在打开…」，宽度不变。
+## 3. 登录流程
 
-## 4. Tauri 命令（lead 实现，`src/bridge/api.ts` 为准）
+游戏由平台启动时，会向窗口类 `LHMW_FG_Main` 发消息索取登录票据。夜函占用这个名字并应答。做法最早由 GPL-3.0 项目 idv-login 摸清，夜函是独立的 Rust 实现，不修改 hosts、不装证书、不做网络代理。
 
-全部命令 `rename_all = "snake_case"`，错误统一为 `CommandError { code, message }`。界面从不传路径或可执行文件；目录、安装包、导出位置都由 Rust 打开原生对话框。事件：`yehan://state`（AppSnapshot）、`yehan://ui`（UiEffect）、`yehan://profiles`、`yehan://settings`、`yehan://visibility`（`{visible}`，隐藏到托盘或最小化时停掉动效）。
+**官服**：网易自己的登录窗口（手机号、邮箱、扫码）→ 组件给出票据 → 交给游戏。“记住账号”由网易组件保存在该档案的目录里。
 
-## 5. Windows 纪律（全体）
+**渠道服**（`direct.rs`）：
 
-- 发布 EXE 为 GUI 子系统；任何子进程不得是控制台程序；禁止 `cmd`/`powershell`/BAT/VBS；`std::process::Command` 必须带 `CREATE_NO_WINDOW`。
-- 游戏只直接启动 `dwrg.exe`（工作目录为游戏目录，不附加参数）。它的清单要求管理员权限：`CreateProcessW` 返回 740 时改用 `ShellExecuteExW`，由 Windows 自己弹出权限提示。
-- 打开网址只用 `ShellExecuteExW`，走白名单。
-- 只读访问游戏、平台、原版目录；不读 `*mpay*.db` 等凭据库。
-- 路径一律宽字符 API；中文与空格路径必须有测试。
+1. 有已保存的凭据：不开窗口，直接向渠道换取新的确认数据。
+2. 没有，或渠道说已失效：打开该渠道自己的登录页；没有网页登录的渠道（九游、联想、果盘）用夜函的表单。
+3. 用确认数据替网易的扫码登录点“确认”（`confirm.rs`），得到游戏要的一次性票据。
+4. 断网不会丢掉已保存的登录；窗口开着时的错误在窗口里说明并可重试。
+5. 备选：窗口右下角“用手机上的游戏扫码”，改走网易窗口的二维码。扫码登录成功后按档案记住；关掉二维码窗口或清除保存的登录就恢复成登录页。
 
-## 6. 数据（A05）
+**多开**：每个档案一个会话。同一档案不会重复启动，不同档案各开一个客户端。
 
-数据目录：`%LOCALAPPDATA%\com.yehan.launcher\`（Tauri `app_local_data_dir`；档案含本机游戏路径，不随漫游配置同步）。`yehan.db`、`backups/`、`logs/`。只存档案备注与路由元数据、设置。日志写盘前脱敏。导出诊断由用户触发，不含数据库。
+**夜函关闭或重启**：游戏继续运行。重新打开时按进程号和启动时间认回仍在运行的客户端。
 
-## 7. 构建与检查
+## 4. 状态机（`yehan-core/src/flow.rs`）
 
-```powershell
-$rustBin = Join-Path $env:LOCALAPPDATA 'Programs\Rust\1.100.1-x86_64-pc-windows-msvc\bin'
-$env:Path = "$rustBin;$env:Path"
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-npm.cmd run typecheck
-npm.cmd run test:ui
-npm.cmd run tauri -- build
-```
+- 输入是用户动作和外部事实，输出是 `Effect`；`runtime.rs` 只负责执行，不自己判断。
+- 每次进入游戏是一个 `RequestId`，迟到的事件按编号丢弃。
+- 阶段：`Idle → Preparing → SigningIn → StartingGame → Entering → InGame`，以及 `SignedOut`（游戏在等登录）、`Cancelled`、`Failed(原因)`。
+- “已登录”只由游戏自己的日志或票据被接受来判断，不会因为窗口关闭就宣称成功。
+- 登录窗口 15 秒没出现、游戏 60 秒没进展时提示并给出操作，绝不在后台重复发起。
 
-并行开发时每个代理使用独立的 `CARGO_TARGET_DIR`（如 `target/a04`），只测试自己的 crate：`cargo test -p yehan-core`。
+## 5. Tauri 命令与事件
+
+命令以 `src/bridge/api.ts` 为准，`rename_all = "snake_case"`，错误统一为 `CommandError { code, message }`。界面从不传路径或可执行文件；目录、安装包、导出位置都由 Rust 打开系统对话框。事件：`yehan://state`、`yehan://ui`、`yehan://profiles`、`yehan://settings`、`yehan://visibility`（隐藏时停掉动效）。
+
+## 6. 数据
+
+数据目录 `%LOCALAPPDATA%\com.yehan.launcher\`：
+
+| 位置 | 内容 |
+|---|---|
+| `yehan.db`、`backups/` | 档案备注、设置、正在运行的客户端；不含任何凭据 |
+| `accounts/<档案>/` | 该档案的登录。官服：网易组件自己的文件。渠道：`channel.bin`（DPAPI 加密，换电脑或换用户即失效）和 `web/`（该档案专用的浏览器数据） |
+| `accounts/guest-*` | 没有档案时的登录 |
+| `logs/` | 脱敏日志；渠道登录只记步骤名和错误码 |
+
+渠道表单里输入的密码和验证码只用于当次请求，不保存。清除保存的登录会删除整个档案目录。
+
+## 7. Windows 纪律
+
+- 发布版是 GUI 子系统；不启动任何控制台程序；`std::process::Command` 必须带 `CREATE_NO_WINDOW`。
+- 只读访问游戏、平台和参考登录器的目录。
+- 打开网址只用 `ShellExecuteExW`，走白名单。登录窗口里的网页不能启动外部程序、不能下载、拿不到权限（摄像头、位置等）。
+- 路径一律宽字符；中文和空格路径有测试。
+
+检查与构建命令见 [BUILD.md](BUILD.md)。
 
 ## 8. 对原方案的升级
 
@@ -122,6 +94,8 @@ npm.cmd run tauri -- build
 | 原方案 | 现在 | 原因 |
 |---|---|---|
 | 有发烧游戏平台时经平台启动 | 只直接启动游戏程序 | 产品负责人决定：夜函本身就是启动器。发烧平台只剩「安装记录」用于定位游戏目录（只读） |
+| 不碰登录，由用户在客户端里自己登录并点“我已进入游戏” | 夜函承载登录并把票据交给游戏，免登录、可多开 | 产品负责人决定：以功能为主，参照 idv-login |
+| 渠道服只能用手机扫码 | 打开各渠道自己的登录页，登录一次后免登录；扫码作为备选 | 同上 |
 | 960 × 600，固定像素布局 | 默认 1120 × 700，整幅构图按 `rem` 等比缩放（960 × 600 为 1 倍），最小 720 × 450 | 大窗口下原布局缩在左侧，偏离设计稿比例 |
 | 首版插画静止 | WebGL 单四边形，按深度图分层：视差、雾、窗灯、火漆飘带。30 fps，失焦、隐藏、减少动画时停在静帧；无 GPU 加速时退回静态图 | 设计稿的氛围来自雾与光，静图表现不出来 |
 | 小字号改黑体，宋体只收录界面字 | 全界面宋体，覆盖 GB2312 与常用繁体，按字频切片加载；只有长说明用系统黑体 | 昵称是自由文本，收录不全会掉回黑体，与设计稿不符 |

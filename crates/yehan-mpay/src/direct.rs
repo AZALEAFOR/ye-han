@@ -63,6 +63,18 @@ pub fn wanted(options: &SignInOptions) -> bool {
     })
 }
 
+/// Remember whether this account signs in by scanning. Only a scan that worked counts:
+/// who opens the QR code and closes it again gets the login page next time.
+pub fn prefer_scan(options: &SignInOptions, scan: bool) {
+    if let Some(channel) = &options.channel {
+        let mut account = Account::load(Path::new(&options.data_dir), &channel.id);
+        if account.scan != scan {
+            account.scan = scan;
+            let _ = account.store();
+        }
+    }
+}
+
 pub fn host(
     options: &SignInOptions,
     channel_ref: &ChannelRef,
@@ -149,9 +161,6 @@ pub fn host(
             }
             Input::Signal(Signal::Scan) => {
                 over.store(true, Ordering::Relaxed);
-                let mut account = Account::load(dir, &channel_ref.id);
-                account.scan = true;
-                let _ = account.store();
                 outcome = Outcome::Scan;
                 return false;
             }
@@ -625,6 +634,33 @@ mod tests {
         assert_eq!(case.run(1), DONE);
         let stored = Account::load(&case.dir, "c").computer;
         assert_eq!(stored.as_deref(), Some("PC0"));
+    }
+
+    #[test]
+    fn scanning_is_remembered_only_after_it_worked() {
+        let case = Case::new("scan");
+        let options = SignInOptions {
+            channel: Some(ChannelRef {
+                id: "xiaomi".into(),
+                name: "小米".into(),
+            }),
+            dll: String::new(),
+            data_dir: case.dir.display().to_string(),
+            remember: true,
+            center: (0, 0),
+        };
+        assert!(wanted(&options));
+        prefer_scan(&options, false);
+        assert!(!case.dir.exists(), "nothing to write down");
+        prefer_scan(&options, true);
+        assert!(!wanted(&options));
+        prefer_scan(&options, false);
+        assert!(wanted(&options));
+        let official = SignInOptions {
+            channel: None,
+            ..options
+        };
+        assert!(!wanted(&official));
     }
 
     #[test]

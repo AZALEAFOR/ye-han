@@ -1,5 +1,7 @@
 # 官服与渠道服适用性核查
 
+> **2026-12-22 更新**：本文是开工前的只读研究，“触犯的约束”一列依据的是最初的方案。产品负责人之后决定以功能为主、参照 idv-login 实现，夜函现在打开各渠道自己的登录页登录。现状见 [login-results.md](login-results.md) 和 [../ARCHITECTURE.md](../ARCHITECTURE.md)；本文关于各渠道是否适用第五人格的核查仍然有效。
+
 **A01 · 2026-12-22 · 只读研究**
 
 - 上游基线：[KKeygen/idv-login @ ac3c3c9](https://github.com/KKeygen/idv-login/tree/ac3c3c91072fdb007472766c7bae2afc8f4bd2f2)（`v6.3.4-stable`）。下文 `S/` 指 `src/`，`C#Lx` 指 [`assets/cloudRes.json`](https://github.com/KKeygen/idv-login/blob/ac3c3c91072fdb007472766c7bae2afc8f4bd2f2/assets/cloudRes.json) 的行号；表内均给完整链接。
