@@ -13,5 +13,5 @@
 Thumbs.db
 # scratch
 /.scratch/
-# agents' working copies
-/.claude/worktrees/
+# settings of local tools
+/.claude/
