@@ -13,6 +13,7 @@
 compile_error!("yehan-platform only supports Windows");
 
 mod install;
+mod installer;
 mod monitor;
 mod net;
 mod process;
@@ -36,6 +37,7 @@ pub use net::{PROBE_HOST, PROBE_PORT};
 pub use shell::{is_allowed_url, ElevateError, ALLOWED_URLS, WEBVIEW2_DOWNLOAD_URL};
 pub use signature::SignatureVerdict;
 pub use sysinfo::VersionStrings;
+pub use webview::WebViewFailure;
 pub use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Controller;
 
 #[derive(Debug, thiserror::Error)]
@@ -79,6 +81,22 @@ pub fn signature_verdict(path: &Path) -> SignatureVerdict {
     signature::verify(path)
 }
 
+/// Open `path` so that nobody can change, replace or delete it while the returned handle
+/// lives, then check its signature afresh; `None` unless it is NetEase's.
+///
+/// Call it immediately before starting or loading the file with administrator rights and
+/// drop the handle afterwards: a check without the hold would leave a gap in which any
+/// program of the user could swap the file. Reads the whole file, so not on the UI thread.
+pub fn hold_netease_signed(path: &Path) -> Option<std::fs::File> {
+    signature::hold_netease_signed(path)
+}
+
+/// Whether two paths lead to the same file or folder: equal once normalised, or both exist
+/// and are one on disk (folder junctions, `subst` drives, 8.3 names, hard links).
+pub fn same_file(a: &Path, b: &Path) -> bool {
+    util::same_file(a, b)
+}
+
 /// Start 夜函's own program file with administrator rights (Windows shows its prompt).
 /// Returns the process id. Worker threads only.
 pub fn start_self_elevated(exe: &Path, args: &str) -> std::result::Result<u32, ElevateError> {
@@ -93,6 +111,19 @@ pub fn process_image(pid: u32) -> Option<PathBuf> {
 /// Block until `pid` has ended (immediately when it cannot be opened).
 pub fn wait_for_exit(pid: u32) {
     process::wait_for_exit(pid)
+}
+
+/// Does process `pid` run as the same Windows user as this one? `None` when it cannot be
+/// told (the process has ended, or Windows does not let us look at it).
+pub fn same_user(pid: u32) -> Option<bool> {
+    process::same_user(pid)
+}
+
+/// Wait until no other process runs this process's own program file. `true` when none is
+/// left, `false` after `timeout`. One of our session that Windows does not let us look at
+/// (e.g. with administrator rights) counts as ours when its file name is the same.
+pub fn wait_for_helpers(timeout: Duration) -> bool {
+    process::wait_for_helpers(timeout)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -117,6 +148,13 @@ pub fn focus_process_window(pid: u32) -> bool {
     window::focus_first(&[pid])
 }
 
+/// Point the user to our own top-level window through its taskbar button, never taking the
+/// focus. A window hidden to the tray has no button, so it is shown minimised first (the
+/// caller restores it when the user comes). Does nothing for the foreground window.
+pub fn call_attention(window: isize) {
+    window::call_attention(window)
+}
+
 /// Open a folder in Explorer (ShellExecuteExW "open"); a file path opens its folder.
 pub fn reveal_in_explorer(path: &Path) -> Result<()> {
     shell::reveal_in_explorer(path)
@@ -127,9 +165,15 @@ pub fn open_allowed_url(url: &str) -> Result<()> {
     shell::open_allowed_url(url)
 }
 
-/// Start a user-picked GUI installer (`.exe`) via ShellExecuteExW "open", no
-/// arguments. Returns once it has been started. The caller validates it first
-/// (e.g. `exe_version_strings(..).product_name == "夜函"`).
+/// Is this program file an NSIS installer? (Its uninstaller is not.) Judged by content.
+pub fn is_installer(path: &Path) -> bool {
+    installer::is_installer(path)
+}
+
+/// Start a user-picked installer of 夜函 (`.exe`) via ShellExecuteExW "open" with
+/// `/P /UPDATE /R`: only a progress window, over the installed version, and 夜函 starts
+/// again afterwards. Returns once it has been started. The caller validates it first
+/// (`is_installer` and `exe_version_strings(..).product_name == "夜函"`).
 pub fn launch_installer(path: &Path) -> Result<()> {
     shell::launch_installer(path)
 }
@@ -160,6 +204,15 @@ pub fn harden_webview(controller: &ICoreWebView2Controller) -> Result<()> {
 /// becomes true and the memory target is lowered. Same thread rule as above.
 pub fn set_webview_visible(controller: &ICoreWebView2Controller, visible: bool) -> Result<()> {
     webview::set_visible(controller, visible).map_err(PlatformError::Os)
+}
+
+/// Have `report` called whenever the page or the whole browser of a WebView has died. It
+/// runs on the WebView's thread, inside the event. Same thread rule as above.
+pub fn on_webview_failed(
+    controller: &ICoreWebView2Controller,
+    report: impl Fn(WebViewFailure) + 'static,
+) -> Result<()> {
+    webview::on_failed(controller, report).map_err(PlatformError::Os)
 }
 
 /// Installed Evergreen WebView2 runtime version, if any (registry, both hives).

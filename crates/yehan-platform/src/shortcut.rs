@@ -172,7 +172,7 @@ pub(crate) fn shortcut_targets(exe_name: &'static str) -> Vec<PathBuf> {
         let mut out: Vec<PathBuf> = Vec::new();
         for lnk in lnks {
             if let Some(t) = link_target(&lnk) {
-                if file_name_is(&t, exe_name) && !out.iter().any(|o| crate::util::same_path(o, &t))
+                if file_name_is(&t, exe_name) && !out.iter().any(|o| crate::util::same_file(o, &t))
                 {
                     out.push(t);
                 }
@@ -256,7 +256,7 @@ mod tests {
         })
         .flatten()
         .expect("resolved target");
-        assert!(crate::util::same_path(&target, &exe), "{target:?}");
+        assert!(crate::util::same_file(&target, &exe), "{target:?}");
         assert!(lnk.is_file());
     }
 }

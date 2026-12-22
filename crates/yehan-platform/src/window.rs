@@ -3,9 +3,10 @@
 use windows_sys::core::BOOL;
 use windows_sys::Win32::Foundation::{HWND, LPARAM};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, FindWindowExW, GetClassNameW, GetWindow, GetWindowLongW, GetWindowThreadProcessId,
-    IsIconic, IsWindowVisible, SetForegroundWindow, ShowWindowAsync, GWL_EXSTYLE, GW_OWNER,
-    HWND_MESSAGE, SW_RESTORE, WS_EX_TOOLWINDOW,
+    EnumWindows, FindWindowExW, FlashWindowEx, GetClassNameW, GetForegroundWindow, GetWindow,
+    GetWindowLongW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
+    SetForegroundWindow, ShowWindow, ShowWindowAsync, FLASHWINFO, FLASHW_TRAY, GWL_EXSTYLE,
+    GW_OWNER, HWND_MESSAGE, SW_RESTORE, SW_SHOWMINNOACTIVE, WS_EX_TOOLWINDOW,
 };
 
 struct EnumCtx<'a> {
@@ -107,6 +108,32 @@ pub(crate) fn focus_first(pids: &[u32]) -> bool {
     }
 }
 
+pub(crate) fn call_attention(window: isize) {
+    let hwnd = window as HWND;
+    // SAFETY: every call tolerates a handle whose window is gone (it simply fails), and
+    // `info` is a filled-in local.
+    unsafe {
+        if IsWindow(hwnd) == 0 {
+            return;
+        }
+        if IsWindowVisible(hwnd) == 0 {
+            ShowWindow(hwnd, SW_SHOWMINNOACTIVE);
+        }
+        if GetForegroundWindow() == hwnd {
+            return;
+        }
+        // A few flashes, not FLASHW_TIMERNOFG: that one would blink until the user comes.
+        let info = FLASHWINFO {
+            cbSize: std::mem::size_of::<FLASHWINFO>() as u32,
+            hwnd,
+            dwFlags: FLASHW_TRAY,
+            uCount: 3,
+            dwTimeout: 0,
+        };
+        FlashWindowEx(&info);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -116,5 +143,6 @@ mod tests {
         assert!(main_windows(&[0xFFFF_FFF0]).is_empty());
         assert_eq!(client_instance(0xFFFF_FFF0), None);
         assert!(!focus_first(&[]));
+        call_attention(0);
     }
 }

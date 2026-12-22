@@ -9,7 +9,7 @@ use yehan_core::contract::*;
 
 use crate::signature::{verify, SignatureVerdict};
 use crate::util::{
-    display_path, file_name_is, now_millis, reg_string, reg_subkeys, same_path, wide,
+    display_path, file_name_is, now_millis, reg_string, reg_subkeys, same_file, wide,
 };
 use crate::GAME_EXE;
 
@@ -177,7 +177,7 @@ pub(crate) fn detect_installation(configured: Option<&Path>) -> InstallationRepo
     let mut tried: Vec<PathBuf> = configured_report.iter().map(|c| c.dir.clone()).collect();
     let mut first_invalid: Option<(Candidate, InstallSource)> = None;
     let mut try_dir = |dir: PathBuf, source: InstallSource| -> Option<Candidate> {
-        if tried.iter().any(|t| same_path(t, &dir)) {
+        if tried.iter().any(|t| same_file(t, &dir)) {
             return None;
         }
         tried.push(dir.clone());

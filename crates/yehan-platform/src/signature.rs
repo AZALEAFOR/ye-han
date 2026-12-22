@@ -7,11 +7,14 @@
 
 use std::collections::HashMap;
 use std::ffi::c_void;
+use std::fs::File;
+use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::io::AsRawHandle;
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 use std::time::UNIX_EPOCH;
 
-use windows_sys::Win32::Foundation::{GENERIC_READ, HWND};
+use windows_sys::Win32::Foundation::{GENERIC_READ, HANDLE, HWND};
 use windows_sys::Win32::Security::Cryptography::Catalog::{
     CryptCATAdminAcquireContext2, CryptCATAdminCalcHashFromFileHandle2,
     CryptCATAdminEnumCatalogFromHash, CryptCATAdminReleaseCatalogContext,
@@ -84,7 +87,7 @@ pub fn verify(path: &Path) -> SignatureVerdict {
 
 fn verify_uncached(path: &Path) -> SignatureVerdict {
     let file = wide(path);
-    match verify_embedded(&file) {
+    match verify_embedded(&file, std::ptr::null_mut()) {
         Ok(signer) => classify_signer(signer.as_deref()),
         Err(hr) if hr == TRUST_E_NOSIGNATURE => match verify_catalog(path, &file) {
             Some(signer) => classify_signer(signer.as_deref()),
@@ -92,6 +95,18 @@ fn verify_uncached(path: &Path) -> SignatureVerdict {
         },
         Err(_) => SignatureVerdict::Invalid,
     }
+}
+
+pub(crate) fn hold_netease_signed(path: &Path) -> Option<File> {
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .open(path)
+        .ok()?;
+    // Through the handle, so what is checked is the very file being held. NetEase signs
+    // its files themselves; the system catalogs need no look.
+    let signer = verify_embedded(&wide(path), held.as_raw_handle()).ok()?;
+    (classify_signer(signer.as_deref()) == SignatureVerdict::NetEase).then_some(held)
 }
 
 /// `true` when the signer organisation / common name names NetEase.
@@ -195,11 +210,12 @@ unsafe fn cert_name(cert: *const CERT_CONTEXT, kind: u32, para: *const c_void) -
     (!s.is_empty()).then_some(s)
 }
 
-fn verify_embedded(file: &[u16]) -> Result<Option<String>, i32> {
+/// `handle`: `file` opened for reading, or null to let Windows open it.
+fn verify_embedded(file: &[u16], handle: HANDLE) -> Result<Option<String>, i32> {
     let mut info = WINTRUST_FILE_INFO {
         cbStruct: std::mem::size_of::<WINTRUST_FILE_INFO>() as u32,
         pcwszFilePath: file.as_ptr(),
-        hFile: std::ptr::null_mut(),
+        hFile: handle,
         pgKnownSubject: std::ptr::null_mut(),
     };
     let mut data = base_trust_data();

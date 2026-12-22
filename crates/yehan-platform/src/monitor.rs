@@ -6,7 +6,6 @@
 use std::collections::BTreeMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::os::windows::fs::OpenOptionsExt;
-use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -14,14 +13,13 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
 use windows_sys::Win32::Storage::FileSystem::{
-    GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_SHARE_DELETE, FILE_SHARE_READ,
-    FILE_SHARE_WRITE,
+    FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
 };
 
 use yehan_core::contract::{ClientStage, Millis};
 use yehan_core::flow::ClientEvent;
 
-use crate::util::now_millis;
+use crate::util::{file_identity, now_millis};
 use crate::ProcInfo;
 
 /// Maps one log line to a stage. Production: `yehan_core::clientlog::classify_line`.
@@ -182,22 +180,15 @@ impl LogTailer {
     }
 }
 
-fn file_identity(f: &std::fs::File) -> Option<(u32, u64)> {
-    // SAFETY: zeroed POD out struct.
-    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
-    // SAFETY: `f` owns a valid file handle for the duration of the call.
-    let ok = unsafe { GetFileInformationByHandle(f.as_raw_handle(), &mut info) };
-    let index = ((info.nFileIndexHigh as u64) << 32) | info.nFileIndexLow as u64;
-    (ok != 0).then_some((info.dwVolumeSerialNumber, index))
-}
-
 // ───────────────────────────── process tracker ─────────────────────────────
 
 struct Tracked {
     exe: PathBuf,
-    started_at: Millis,
-    /// Was running before the monitor's first look (夜函 did not see it start).
-    preexisting: bool,
+    /// When known; tells the client from a later process with the same id.
+    started_at: Option<Millis>,
+    /// What the log holds when it is opened is the past: the client was running before the
+    /// monitor's first look, or log reading was off for a while.
+    skip_old_log: bool,
     log: Option<LogTailer>,
 }
 
@@ -210,10 +201,19 @@ struct Tracker {
 }
 
 impl Tracker {
-    fn step(&mut self, procs: &[ProcInfo], now: Millis, emit: &mut dyn FnMut(ClientEvent)) {
-        let preexisting = !std::mem::replace(&mut self.looked, true);
-        self.clients.retain(|pid, _| {
-            let alive = procs.iter().any(|p| p.pid == *pid);
+    /// `procs`: clients of the current target. `runs(pid, started_at)`: whether a known
+    /// client still runs. That is asked separately because a client keeps its account in
+    /// use wherever its folder is, so a changed target must not make 夜函 forget it.
+    fn step(
+        &mut self,
+        procs: &[ProcInfo],
+        runs: &dyn Fn(u32, Option<Millis>) -> bool,
+        now: Millis,
+        emit: &mut dyn FnMut(ClientEvent),
+    ) {
+        let first_look = !std::mem::replace(&mut self.looked, true);
+        self.clients.retain(|pid, client| {
+            let alive = runs(*pid, client.started_at);
             if !alive {
                 emit(ClientEvent::Gone { pid: *pid });
             }
@@ -221,15 +221,14 @@ impl Tracker {
         });
         for p in procs {
             self.clients.entry(p.pid).or_insert_with(|| {
-                let started_at = p.started_at.unwrap_or(now);
                 emit(ClientEvent::Appeared {
                     pid: p.pid,
-                    since: started_at,
+                    since: p.started_at.unwrap_or(now),
                 });
                 Tracked {
                     exe: p.exe.clone(),
-                    started_at,
-                    preexisting,
+                    started_at: p.started_at,
+                    skip_old_log: first_look,
                     log: None,
                 }
             });
@@ -241,15 +240,34 @@ impl Tracker {
 fn log_of(client: &Tracked, instance: u32, classifier: &StageClassifier) -> Option<LogTailer> {
     let path = crate::client_log_path(client.exe.parent()?, instance);
     let mut log = LogTailer::new(path, classifier.clone());
-    if client.preexisting {
+    if client.skip_old_log {
         log.restart_at_end();
     } else {
-        let not_before = client.started_at.saturating_sub(2_000).max(0) as u64;
+        let started_at = client.started_at.unwrap_or_else(now_millis);
+        let not_before = started_at.saturating_sub(2_000).max(0) as u64;
         log.restart(Some(
             SystemTime::UNIX_EPOCH + Duration::from_millis(not_before),
         ));
     }
     Some(log)
+}
+
+/// New stages in the client's log; `instance` is asked for only until the log is known.
+fn read_log(
+    client: &mut Tracked,
+    observe_log: bool,
+    instance: impl FnOnce() -> Option<u32>,
+    classifier: &StageClassifier,
+) -> Vec<ClientStage> {
+    if !observe_log {
+        client.log = None;
+        client.skip_old_log = true;
+        return Vec::new();
+    }
+    if client.log.is_none() {
+        client.log = instance().and_then(|n| log_of(client, n, classifier));
+    }
+    client.log.as_mut().map(LogTailer::poll).unwrap_or_default()
 }
 
 // ───────────────────────────── monitor thread ─────────────────────────────
@@ -322,7 +340,7 @@ impl GameMonitor {
     }
 
     /// Retarget after the install changed (takes effect on the next poll, which
-    /// happens immediately).
+    /// happens immediately). Clients already reported stay tracked until they end.
     pub fn set_target(&self, exe: Option<PathBuf>, observe_log: bool) {
         {
             let mut t = lock(&self.shared.target);
@@ -427,23 +445,24 @@ fn run(shared: Arc<Shared>, sink: EventSink, options: MonitorOptions) {
             let gen = shared.target_gen.load(Ordering::SeqCst);
             (t.exe.clone(), t.observe_log, gen)
         };
-        let procs = crate::process::find_game_processes(exe.as_deref());
-        tracker.step(&procs, now_millis(), &mut |e| deliver(&sink, e));
+        let listing = crate::process::snapshot();
+        // Empty only when Windows failed to list (we run ourselves): no client has ended.
+        if !listing.is_empty() {
+            tracker.step(
+                &crate::process::pick_games(&listing, exe.as_deref()),
+                &|pid, started_at| crate::process::still_runs(&listing, pid, started_at),
+                now_millis(),
+                &mut |e| deliver(&sink, e),
+            );
+            shared.polled_gen.fetch_max(gen, Ordering::SeqCst);
+        }
         for (pid, client) in &mut tracker.clients {
-            if !observe_log {
-                client.log = None;
-                continue;
-            }
-            if client.log.is_none() {
-                // Known as soon as the client has opened its message window.
-                client.log = crate::window::client_instance(*pid)
-                    .and_then(|instance| log_of(client, instance, &options.classifier));
-            }
-            for stage in client.log.iter_mut().flat_map(LogTailer::poll) {
+            // Known as soon as the client has opened its message window.
+            let instance = || crate::window::client_instance(*pid);
+            for stage in read_log(client, observe_log, instance, &options.classifier) {
                 deliver(&sink, ClientEvent::Stage { pid: *pid, stage });
             }
         }
-        shared.polled_gen.fetch_max(gen, Ordering::SeqCst);
         // Sleep until the next poll, a retarget or stop.
         let mut woke = lock(&shared.wake_lock);
         if !*woke && !shared.stop.load(Ordering::SeqCst) {
@@ -473,7 +492,8 @@ mod tests {
         let mut t = Tracker::default();
         let mut look = |procs: &[ProcInfo], now| {
             let mut ev = Vec::new();
-            t.step(procs, now, &mut |e| ev.push(e));
+            let runs = |pid, _| procs.iter().any(|p| p.pid == pid);
+            t.step(procs, &runs, now, &mut |e| ev.push(e));
             ev
         };
         assert!(look(&[], 1_000).is_empty());
@@ -499,10 +519,10 @@ mod tests {
     #[test]
     fn each_client_has_its_own_log() {
         let c: StageClassifier = Arc::new(|_: &str| None);
-        let client = |preexisting| Tracked {
+        let client = |skip_old_log| Tracked {
             exe: PathBuf::from(r"D:\游戏 目录\dwrg.exe"),
-            started_at: 5_000,
-            preexisting,
+            started_at: Some(5_000),
+            skip_old_log,
             log: None,
         };
         let name = |i| log_of(&client(false), i, &c).unwrap().path().to_path_buf();
@@ -513,6 +533,101 @@ mod tests {
             log_of(&client(true), 0, &c).unwrap().skip_existing,
             "old lines are the past"
         );
+    }
+
+    #[test]
+    fn a_reused_pid_is_a_new_client() {
+        let mut t = Tracker::default();
+        t.step(&[proc(7, 900)], &|_, _| true, 1_000, &mut |_| {});
+        let mut ev = Vec::new();
+        let runs = |_, started_at| started_at == Some(5_000);
+        t.step(&[proc(7, 5_000)], &runs, 6_000, &mut |e| ev.push(e));
+        assert_eq!(
+            ev,
+            [
+                ClientEvent::Gone { pid: 7 },
+                ClientEvent::Appeared {
+                    pid: 7,
+                    since: 5_000
+                }
+            ]
+        );
+    }
+
+    #[test]
+    fn log_switched_on_again_starts_at_the_end() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("游戏 目录");
+        std::fs::create_dir(&dir).unwrap();
+        let log = dir.join("log.txt");
+        let append = |line: &str| {
+            let mut f = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&log)
+                .unwrap();
+            std::io::Write::write_all(&mut f, line.as_bytes()).unwrap();
+        };
+        let c: StageClassifier = Arc::new(|line: &str| match line {
+            "boot" => Some(ClientStage::Booting),
+            "patch" => Some(ClientStage::Patching),
+            "login" => Some(ClientStage::LoginPage),
+            _ => None,
+        });
+        let client = || Tracked {
+            exe: dir.join("dwrg.exe"),
+            started_at: Some(now_millis()),
+            skip_old_log: false,
+            log: None,
+        };
+        append("boot\n");
+
+        let mut seen = client();
+        let mut look = |observe| read_log(&mut seen, observe, || Some(0), &c);
+        assert_eq!(look(true), [ClientStage::Booting], "read from its start");
+        assert!(look(false).is_empty());
+        append("patch\n");
+        assert!(look(true).is_empty(), "written meanwhile, no news");
+        append("login\n");
+        assert_eq!(look(true), [ClientStage::LoginPage]);
+
+        let mut late = client();
+        assert!(read_log(&mut late, false, || Some(0), &c).is_empty());
+        assert!(read_log(&mut late, true, || Some(0), &c).is_empty());
+    }
+
+    #[test]
+    fn a_client_stays_tracked_when_the_target_changes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("游戏 目录");
+        std::fs::create_dir(&dir).unwrap();
+        let exe = dir.join(crate::GAME_EXE);
+        std::fs::copy(std::env::current_exe().unwrap(), &exe).unwrap();
+        let mut child = crate::process::helper::start(&exe);
+        let pid = child.id();
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        // Only our own process: a real game may be running on this computer.
+        let sink: EventSink = Box::new(move |e| match e {
+            ClientEvent::Appeared { pid: p, .. } if p == pid => tx.send("appeared").unwrap(),
+            ClientEvent::Gone { pid: p } if p == pid => tx.send("gone").unwrap(),
+            _ => {}
+        });
+        let m = GameMonitor::start(Some(exe), false, sink);
+        let polled = |m: &GameMonitor| assert!(m.waiter().wait(Duration::from_secs(10)));
+        polled(&m);
+        assert_eq!(rx.try_recv(), Ok("appeared"));
+        for target in [Some(PathBuf::from(r"Z:\不存在\dwrg.exe")), None] {
+            m.set_target(target, false);
+            polled(&m);
+            assert!(rx.try_recv().is_err(), "neither gone nor news");
+        }
+        m.set_target(Some(PathBuf::from(r"Z:\不存在\dwrg.exe")), false);
+        polled(&m);
+        crate::process::helper::end(&mut child);
+        assert_eq!(rx.recv_timeout(Duration::from_secs(10)), Ok("gone"));
+        drop(m);
+        tmp.close().unwrap();
     }
 
     #[test]

@@ -2,12 +2,19 @@
 //! registry reads, time conversion, path comparison and a COM helper thread.
 
 use std::ffi::{OsStr, OsString};
+use std::fs::File;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_MORE_DATA, ERROR_SUCCESS, FILETIME, HANDLE, INVALID_HANDLE_VALUE,
+};
+use windows_sys::Win32::Storage::FileSystem::{
+    GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS,
+    FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
 };
 use windows_sys::Win32::System::Com::{
     CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
@@ -209,8 +216,40 @@ pub(crate) fn path_key(p: &Path) -> String {
     s.trim_end_matches('\\').to_lowercase()
 }
 
-pub(crate) fn same_path(a: &Path, b: &Path) -> bool {
-    path_key(a) == path_key(b)
+/// (volume serial number, file index) of an open file or folder.
+pub(crate) fn file_identity(f: &File) -> Option<(u32, u64)> {
+    // SAFETY: zeroed POD out struct.
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: `f` owns a valid file handle for the duration of the call.
+    let ok = unsafe { GetFileInformationByHandle(f.as_raw_handle(), &mut info) };
+    let index = ((info.nFileIndexHigh as u64) << 32) | info.nFileIndexLow as u64;
+    (ok != 0).then_some((info.dwVolumeSerialNumber, index))
+}
+
+/// Equal paths, or two names of one existing file or folder.
+pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
+    if path_key(a) == path_key(b) {
+        return true;
+    }
+    // No access rights are requested, so files in use or protected can be compared too;
+    // the flag is what allows folders to be opened.
+    let open = |p: &Path| {
+        std::fs::OpenOptions::new()
+            .access_mode(0)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(p)
+            .ok()
+    };
+    // Both stay open while comparing: an index is only unique among existing files.
+    let (Some(a), Some(b)) = (open(a), open(b)) else {
+        return false;
+    };
+    match (file_identity(&a), file_identity(&b)) {
+        // Some network drives report index 0 for everything.
+        (Some(a), Some(b)) => a == b && a.1 != 0,
+        _ => false,
+    }
 }
 
 pub(crate) fn file_name_is(p: &Path, name: &str) -> bool {
@@ -268,7 +307,7 @@ mod tests {
 
     #[test]
     fn path_helpers() {
-        assert!(same_path(
+        assert!(same_file(
             Path::new(r"D:\A\b.exe"),
             Path::new(r"\\?\d:/a/B.EXE")
         ));
@@ -277,6 +316,30 @@ mod tests {
             display_path(Path::new(r"\\?\C:\测试 目录")),
             r"C:\测试 目录"
         );
+    }
+
+    #[test]
+    fn same_file_sees_through_other_names() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("游戏 目录");
+        std::fs::create_dir(&dir).unwrap();
+        let (a, link, copy) = (dir.join("A.exe"), dir.join("别名.exe"), dir.join("c.exe"));
+        std::fs::write(&a, b"x").unwrap();
+        std::fs::hard_link(&a, &link).unwrap();
+        std::fs::copy(&a, &copy).unwrap();
+        assert!(same_file(&a, &dir.join("a.EXE")));
+        assert!(same_file(&a, &link));
+        assert!(!same_file(&a, &copy), "equal content is not the same file");
+        assert!(!same_file(&a, &dir.join("missing.exe")));
+        assert!(same_file(&dir, &dir.join(".")), "folders");
+        assert!(!same_file(&dir, tmp.path()));
+        // Also while someone else has the file open for himself alone.
+        let _locked = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&a)
+            .unwrap();
+        assert!(same_file(&a, &link));
     }
 
     #[test]
