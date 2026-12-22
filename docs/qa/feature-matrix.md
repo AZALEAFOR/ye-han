@@ -55,14 +55,14 @@
 | 减少动画 | 未核实 | 已实现且实测通过 | 正式程序实测：主视觉静止显示，设置重开后保留 |
 | 界面进程崩溃后恢复 | 未核实 | 已实现且实测通过 | 分别结束页面进程和浏览器进程，窗口自动恢复，主程序不受影响 |
 | 100 % 以上缩放 | 未核实 | 部分实现 | 界面按比例缩放，在预览里看过 125 %、150 %、200 %；没有在真实的 Windows 高缩放下测过，登录窗口也没有 |
-| 全程无命令行窗口 | 无，启动经批处理 | 待填：按 [windows.md](windows.md) 记录 | `tools/window-sentinel` |
+| 全程无命令行窗口 | 无，启动经批处理 | 部分实现 | 已测的场景全部为 0；实号登录进游戏、断网等还没有录制，见 [windows.md](windows.md) |
 
 ## 数据与诊断
 
 | 功能 | idv-login | 状态 | 依据 |
 |---|---|---|---|
 | 备份与恢复 | 未核实 | 已实现且实测通过 | 正式程序实测：备份、改动、恢复后账号、设置和选择都回到备份时；路径穿越被拒绝；`crates/yehan-store/tests/store.rs` |
-| 数据来自新版时只读 | 未核实 | 已实现且实测通过 | 存储层测试（只读、可恢复旧备份）；界面在只读时也能恢复，`tests/ui/app.spec.tsx` |
+| 数据来自新版时只读 | 未核实 | 已实现且实测通过 | 正式程序实测：把数据标成更新的版本后只读并提示，在界面里恢复备份后恢复正常，重开仍正常；存储层测试 |
 | 日志脱敏 | 未核实 | 已实现且实测通过 | 正式程序的日志和诊断包里查不到账号备注、Windows 用户名、票据；`crates/yehan-diag/tests/redact.rs` |
 | 导出诊断包 | 能导出日志 | 已实现且实测通过 | 正式程序实测：内容为 `report.json` 和日志，查不到账号备注和用户名；`crates/yehan-diag/tests/export.rs` |
 | 启动前检查网络 | 未核实 | 部分实现 | 联网时实测通过；断网只有自动测试，没有真的断网试过；`crates/yehan-platform/tests/misc.rs` |
@@ -76,9 +76,21 @@
 | 重复安装同一版本 | 未核实 | 已实现且实测通过 | 默认“重新安装（保留账号和设置）” |
 | 取消安装 | 未核实 | 已实现且实测通过 | 取消安装实测 |
 | 用安装向导升级 | 未核实 | 已实现且实测通过 | 0.0.9 → 0.1.0 实测 |
-| 自动检查更新、一键更新 | 有联网更新提示 | 部分实现 | 已写好，用本机的假发布页实测通过（含断线后换源）；真实的 Gitee 和 GitHub 发布页要等首次发布后再试；`src-tauri/src/update.rs` 内测试 |
+| 自动检查更新、一键更新 | 有联网更新提示 | 部分实现 | 已写好，用本机的假发布页实测通过（含断线后换源）；正式包已向两个真实地址查询过，现在还没有发布，返回“已是最新”；真实下载要等首次发布后再试；`src-tauri/src/update.rs` 内测试 |
 | 自己选择安装包更新 | 未核实 | 已实现且实测通过 | 实测 0.1.0 → 0.1.1：约 4 秒后新版自己打开，更新前自动备份；免安装 EXE 被拒绝；有账号正在登录时被拒绝 |
 | 换回旧版本 | 未核实 | 已实现且实测通过 | 实测 0.1.1 → 0.1.0：默认“直接覆盖安装”，档案保留 |
 | 卸载，可选保留数据 | 未核实 | 已实现且实测通过 | 实测两种：保留数据、勾选“同时删除本机数据”；程序、快捷方式、注册表项都清干净，夜函运行时会先询问并关闭它 |
 | 热更新（运行中换代码） | 有 | 尚未实现 | 有意不做 |
 | 代码签名 | 未核实 | 尚未实现 | 见 [known-issues.md](known-issues.md) |
+
+## 截图
+
+正式程序 0.1.0，1120×700，100 % 缩放。账号都是测试用的假档案。
+
+| 画面 | 文件 |
+|---|---|
+| 首页 | [home.jpg](screens/home.jpg) |
+| 切换账号、管理账号、添加账号 | [switch-account.jpg](screens/switch-account.jpg)、[manage-accounts.jpg](screens/manage-accounts.jpg)、[add-account.jpg](screens/add-account.jpg) |
+| 渠道服、等待登录、设置 | [channel.jpg](screens/channel.jpg)、[signing-in.jpg](screens/signing-in.jpg)、[settings.jpg](screens/settings.jpg) |
+| 渠道登录窗口：网页、表单 | [login-bilibili.jpg](screens/login-bilibili.jpg)、[login-lenovo.jpg](screens/login-lenovo.jpg) |
+| 发烧平台占用、数据只读、有新版本 | [platform-running.jpg](screens/platform-running.jpg)、[read-only-data.jpg](screens/read-only-data.jpg)、[new-version.jpg](screens/new-version.jpg) |
