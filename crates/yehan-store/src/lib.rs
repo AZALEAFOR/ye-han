@@ -32,7 +32,12 @@
 //!   pre-migration backup is kept.
 //! - `restore_backup` and `backup_now` also work in read-only mode: restoring a
 //!   backup is the documented way out of `DataHealth::NewerVersion`.
+//! - A restore first makes the backup ready in a file of its own, then swaps the
+//!   files. The replaced file waits as `yehan.db.replaced` until the restored one is
+//!   open. While it exists the restore is not finished, and whoever opens the
+//!   database next (this process or the next start) puts it back first.
 
+use std::cell::OnceCell;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -95,6 +100,10 @@ pub const REMARK_MAX_CHARS: usize = 24;
 pub const NOTE_MAX_CHARS: usize = 200;
 
 const BUSY_TIMEOUT: Duration = Duration::from_secs(3);
+/// Virus scanners hold a file for a moment after it was written.
+const FILE_TRIES: u32 = 10;
+const FILE_PAUSE: Duration = Duration::from_millis(100);
+const SIDE_FILES: [&str; 3] = ["-journal", "-wal", "-shm"];
 const PROFILE_COLS: &str = "id, remark, note, mode, channel, role_platform, avatar, sort_order, \
      created_at, updated_at, last_selected_at, last_confirmed_at, deleted_at";
 
@@ -108,7 +117,10 @@ pub struct RunningClient {
 }
 
 pub struct Store {
-    conn: Connection,
+    /// Empty only after a failed restore whose old file could not be opened again at
+    /// once; `conn()` then tries again. Never filled with a stand-in database: that
+    /// would look as if all profiles were gone.
+    conn: OnceCell<Connection>,
     dir: PathBuf,
     db_path: PathBuf,
     read_only: bool,
@@ -126,30 +138,26 @@ fn io(e: std::io::Error) -> StoreError {
 }
 
 enum Probe {
-    Ok(i64),
+    Ok,
     Corrupt(String),
 }
 
 /// Open an existing file and check it. `Err` only for non-corruption errors
 /// (e.g. locked by another process) — those must never trigger a rename.
 fn probe(path: &Path) -> Result<Probe> {
-    let check = || -> rusqlite::Result<std::result::Result<i64, String>> {
+    let check = || -> rusqlite::Result<Option<String>> {
         let conn = Connection::open_with_flags(
             path,
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
         conn.busy_timeout(BUSY_TIMEOUT)?;
-        let version = migrate::user_version(&conn)?;
+        migrate::user_version(&conn)?;
         let result: String = conn.query_row("PRAGMA quick_check", [], |r| r.get(0))?;
-        Ok(if result == "ok" {
-            Ok(version)
-        } else {
-            Err(result)
-        })
+        Ok((result != "ok").then_some(result))
     };
     match check() {
-        Ok(Ok(v)) => Ok(Probe::Ok(v)),
-        Ok(Err(msg)) => Ok(Probe::Corrupt(msg)),
+        Ok(None) => Ok(Probe::Ok),
+        Ok(Some(msg)) => Ok(Probe::Corrupt(msg)),
         Err(e) => match e.sqlite_error_code() {
             Some(ErrorCode::NotADatabase) | Some(ErrorCode::DatabaseCorrupt) => {
                 Ok(Probe::Corrupt(e.to_string()))
@@ -169,7 +177,7 @@ fn preserve_corrupt(db_path: &Path, now: i64) -> Result<String> {
         k += 1;
     }
     fs::rename(db_path, dir.join(&name)).map_err(io)?;
-    for suffix in ["-journal", "-wal", "-shm"] {
+    for suffix in SIDE_FILES {
         let side = dir.join(format!("{DB_FILE}{suffix}"));
         if side.exists() {
             if let Err(e) = fs::rename(&side, dir.join(format!("{name}{suffix}"))) {
@@ -180,12 +188,10 @@ fn preserve_corrupt(db_path: &Path, now: i64) -> Result<String> {
     Ok(name)
 }
 
-fn open_rw(path: &Path) -> Result<Connection> {
+fn open_rw(path: &Path, extra: OpenFlags) -> Result<Connection> {
     let conn = Connection::open_with_flags(
         path,
-        OpenFlags::SQLITE_OPEN_READ_WRITE
-            | OpenFlags::SQLITE_OPEN_CREATE
-            | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX | extra,
     )?;
     conn.busy_timeout(BUSY_TIMEOUT)?;
     // journal_mode returns a row, so query rather than update.
@@ -202,6 +208,116 @@ fn open_ro(path: &Path) -> Result<Connection> {
     conn.busy_timeout(BUSY_TIMEOUT)?;
     conn.pragma_update(None, "foreign_keys", true)?;
     Ok(conn)
+}
+
+/// Open a database that was already checked and migrated. Never creates one.
+fn reopen(path: &Path, read_only: bool) -> Result<Connection> {
+    let conn = if read_only {
+        open_ro(path)?
+    } else {
+        open_rw(path, OpenFlags::empty())?
+    };
+    // SQLite quietly falls back to reading when another program blocks writing.
+    if !read_only && conn.is_readonly(rusqlite::MAIN_DB)? {
+        return Err(StoreError::Io("数据文件正被其他程序占用".into()));
+    }
+    // Opening alone does not read the file.
+    migrate::user_version(&conn)?;
+    Ok(conn)
+}
+
+/// Open the file at `path`, which passed `probe` or does not exist yet, and bring it
+/// to this build's version. A newer one is opened read-only.
+fn connect(path: &Path, backup_dir: &Path, now: i64) -> Result<(Connection, DataHealth)> {
+    if path.exists() {
+        let conn = open_ro(path)?;
+        let found = migrate::user_version(&conn)?;
+        if found > SCHEMA_VERSION {
+            tracing::warn!(
+                found,
+                supported = SCHEMA_VERSION,
+                "database is newer, opening read-only"
+            );
+            let health = DataHealth::NewerVersion {
+                found,
+                supported: SCHEMA_VERSION,
+            };
+            return Ok((conn, health));
+        }
+    }
+    let mut conn = open_rw(path, OpenFlags::SQLITE_OPEN_CREATE)?;
+    let outcome = migrate::migrate(&mut conn, backup_dir, migrate::MIGRATIONS, now)?;
+    if outcome.backup.is_some() {
+        backup::prune(backup_dir);
+    }
+    conn.execute(
+        "INSERT INTO meta(key, value) VALUES ('app_version', ?1)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        [env!("CARGO_PKG_VERSION")],
+    )?;
+    conn.execute(
+        "INSERT OR IGNORE INTO meta(key, value) VALUES ('created_at', ?1)",
+        [now.to_string()],
+    )?;
+    let health = match outcome.backup {
+        Some(backup) => DataHealth::Migrated {
+            from_version: outcome.from,
+            to_version: outcome.to,
+            backup,
+        },
+        None => DataHealth::Healthy,
+    };
+    Ok((conn, health))
+}
+
+// ───────────────────────── files of a restore ─────────────────────────
+
+fn patiently<T>(mut step: impl FnMut() -> Result<T>) -> Result<T> {
+    for _ in 1..FILE_TRIES {
+        if let Ok(done) = step() {
+            return Ok(done);
+        }
+        std::thread::sleep(FILE_PAUSE);
+    }
+    step()
+}
+
+fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    name.into()
+}
+
+/// Where the previous database waits until a restore is finished.
+fn replaced_path(db_path: &Path) -> PathBuf {
+    with_suffix(db_path, ".replaced")
+}
+
+fn remove_if_there(path: &Path) -> Result<()> {
+    match fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(io(e)),
+        _ => Ok(()),
+    }
+}
+
+/// SQLite would play a left-over journal into whatever file has the name next.
+fn remove_side_files(db_path: &Path) -> Result<()> {
+    SIDE_FILES
+        .iter()
+        .try_for_each(|suffix| remove_if_there(&with_suffix(db_path, suffix)))
+}
+
+/// Undo a restore that was not finished; nothing to do otherwise.
+fn put_back(db_path: &Path) -> Result<()> {
+    let replaced = replaced_path(db_path);
+    if !replaced.try_exists().map_err(io)? {
+        return Ok(());
+    }
+    // They belong to the restored file.
+    remove_side_files(db_path)?;
+    fs::rename(&replaced, db_path).map_err(io)?;
+    tracing::warn!("unfinished restore undone");
+    Ok(())
 }
 
 // ───────────────────────── enum <-> text ─────────────────────────
@@ -439,69 +555,26 @@ impl Store {
         let db_path = dir.join(DB_FILE);
         let backup_dir = dir.join(BACKUP_DIR);
         let now = now_ms();
-        let mut recovered = None;
+        patiently(|| put_back(&db_path))?;
 
+        let mut recovered = None;
         if db_path.exists() {
-            match probe(&db_path)? {
-                Probe::Ok(found) if found > SCHEMA_VERSION => {
-                    tracing::warn!(
-                        found,
-                        supported = SCHEMA_VERSION,
-                        "database is newer, opening read-only"
-                    );
-                    let conn = open_ro(&db_path)?;
-                    let store = Store {
-                        conn,
-                        dir: dir.to_path_buf(),
-                        db_path,
-                        read_only: true,
-                    };
-                    return Ok((
-                        store,
-                        DataHealth::NewerVersion {
-                            found,
-                            supported: SCHEMA_VERSION,
-                        },
-                    ));
-                }
-                Probe::Ok(_) => {}
-                Probe::Corrupt(reason) => {
-                    let preserved = preserve_corrupt(&db_path, now)?;
-                    tracing::error!(%reason, %preserved, "database unreadable; preserved and recreated");
-                    recovered = Some(preserved);
-                }
+            if let Probe::Corrupt(reason) = probe(&db_path)? {
+                let preserved = preserve_corrupt(&db_path, now)?;
+                tracing::error!(%reason, %preserved, "database unreadable; preserved and recreated");
+                recovered = Some(preserved);
             }
         }
-
-        let mut conn = open_rw(&db_path)?;
-        let outcome = migrate::migrate(&mut conn, &backup_dir, migrate::MIGRATIONS, now)?;
-        if outcome.backup.is_some() {
-            backup::prune(&backup_dir);
-        }
-        conn.execute(
-            "INSERT INTO meta(key, value) VALUES ('app_version', ?1)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            [env!("CARGO_PKG_VERSION")],
-        )?;
-        conn.execute(
-            "INSERT OR IGNORE INTO meta(key, value) VALUES ('created_at', ?1)",
-            [now.to_string()],
-        )?;
-
-        let health = match (recovered, outcome.backup) {
-            (Some(preserved), _) => DataHealth::RecoveredFromCorrupt { preserved },
-            (None, Some(backup)) => DataHealth::Migrated {
-                from_version: outcome.from,
-                to_version: outcome.to,
-                backup,
-            },
-            (None, None) => DataHealth::Healthy,
-        };
+        let (conn, health) = connect(&db_path, &backup_dir, now)?;
         let store = Store {
-            conn,
+            conn: OnceCell::from(conn),
             dir: dir.to_path_buf(),
             db_path,
-            read_only: false,
+            read_only: matches!(health, DataHealth::NewerVersion { .. }),
+        };
+        let health = match recovered {
+            Some(preserved) => DataHealth::RecoveredFromCorrupt { preserved },
+            None => health,
         };
         Ok((store, health))
     }
@@ -511,6 +584,21 @@ impl Store {
     }
     pub fn is_read_only(&self) -> bool {
         self.read_only
+    }
+
+    fn conn(&self) -> Result<&Connection> {
+        if let Some(conn) = self.conn.get() {
+            return Ok(conn);
+        }
+        put_back(&self.db_path)?;
+        let conn = reopen(&self.db_path, self.read_only)?;
+        Ok(self.conn.get_or_init(|| conn))
+    }
+
+    fn conn_mut(&mut self) -> Result<&mut Connection> {
+        self.conn()?;
+        let closed = || StoreError::Db("数据库未打开".into());
+        self.conn.get_mut().ok_or_else(closed)
     }
 
     fn ensure_writable(&self) -> Result<()> {
@@ -525,7 +613,7 @@ impl Store {
     /// Live profiles ordered by `sort_order`, then `created_at`.
     pub fn list_profiles(&self) -> Result<Vec<Profile>> {
         query_profiles(
-            &self.conn,
+            self.conn()?,
             "WHERE deleted_at IS NULL ORDER BY sort_order, created_at, id",
             &[],
         )
@@ -533,20 +621,25 @@ impl Store {
     /// Soft-deleted profiles (most recently removed first).
     pub fn list_removed(&self) -> Result<Vec<Profile>> {
         query_profiles(
-            &self.conn,
+            self.conn()?,
             "WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC, id",
             &[],
         )
     }
     /// A live profile. Removed (soft-deleted) profiles return `NotFound`.
     pub fn get_profile(&self, id: &str) -> Result<Profile> {
-        fetch_live(&self.conn, id)
+        fetch_live(self.conn()?, id)
+    }
+    /// Whether any profile, live or removed, has this id, also one this build cannot show.
+    pub fn knows(&self, id: &str) -> Result<bool> {
+        let sql = "SELECT EXISTS (SELECT 1 FROM profiles WHERE id = ?1)";
+        Ok(self.conn()?.query_row(sql, [id], |r| r.get(0))?)
     }
     /// Validates input (remark 1..=24 chars trimmed, note <= 200, channel iff mode=Channel).
     pub fn create_profile(&mut self, input: ProfileInput, now: Millis) -> Result<Profile> {
         self.ensure_writable()?;
         let input = validate(input)?;
-        let tx = self.conn.transaction()?;
+        let tx = self.conn_mut()?.transaction()?;
         check_duplicate(&tx, &input, None)?;
         let id = id::new_id(now);
         let order = next_sort_order(&tx)?;
@@ -580,7 +673,7 @@ impl Store {
     ) -> Result<Profile> {
         self.ensure_writable()?;
         let input = validate(input)?;
-        let tx = self.conn.transaction()?;
+        let tx = self.conn_mut()?.transaction()?;
         fetch_live(&tx, id)?;
         check_duplicate(&tx, &input, Some(id))?;
         tx.execute(
@@ -607,7 +700,7 @@ impl Store {
     /// Soft delete; also clears it from settings.last_* if referenced.
     pub fn remove_profile(&mut self, id: &str, now: Millis) -> Result<Profile> {
         self.ensure_writable()?;
-        let tx = self.conn.transaction()?;
+        let tx = self.conn_mut()?.transaction()?;
         fetch_live(&tx, id)?;
         tx.execute(
             "UPDATE profiles SET deleted_at = ?2, updated_at = ?2 WHERE id = ?1",
@@ -621,7 +714,7 @@ impl Store {
     /// Undo a soft delete; the profile goes to the end of the order.
     pub fn restore_profile(&mut self, id: &str, now: Millis) -> Result<Profile> {
         self.ensure_writable()?;
-        let tx = self.conn.transaction()?;
+        let tx = self.conn_mut()?.transaction()?;
         let p = fetch_any(&tx, id)?;
         if p.deleted_at.is_none() {
             return Err(StoreError::Invalid("该档案未被移除".into()));
@@ -648,7 +741,7 @@ impl Store {
     /// the caller can remove what else belongs to them.
     pub fn purge_removed(&mut self, before: Millis) -> Result<Vec<ProfileId>> {
         self.ensure_writable()?;
-        let mut stmt = self.conn.prepare(
+        let mut stmt = self.conn()?.prepare(
             "DELETE FROM profiles WHERE deleted_at IS NOT NULL AND deleted_at < ?1 RETURNING id",
         )?;
         let ids = stmt.query_map([before], |r| r.get(0))?;
@@ -657,7 +750,7 @@ impl Store {
     /// `ids` = full ordered list of live profile ids.
     pub fn reorder(&mut self, ids: &[ProfileId]) -> Result<()> {
         self.ensure_writable()?;
-        let tx = self.conn.transaction()?;
+        let tx = self.conn_mut()?.transaction()?;
         let mut live: Vec<String> = {
             let mut stmt = tx.prepare("SELECT id FROM profiles WHERE deleted_at IS NULL")?;
             let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
@@ -687,7 +780,7 @@ impl Store {
     pub fn set_running(&mut self, clients: &[RunningClient]) -> Result<()> {
         self.ensure_writable()?;
         let json = serde_json::to_string(clients).map_err(|e| StoreError::Db(e.to_string()))?;
-        self.conn.execute(
+        self.conn()?.execute(
             "INSERT INTO meta(key, value) VALUES ('running_clients', ?1)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             [json],
@@ -697,13 +790,10 @@ impl Store {
 
     /// Unreadable data counts as "none".
     pub fn running(&self) -> Vec<RunningClient> {
-        self.conn
-            .query_row(
-                "SELECT value FROM meta WHERE key = 'running_clients'",
-                [],
-                |r| r.get::<_, String>(0),
-            )
+        let sql = "SELECT value FROM meta WHERE key = 'running_clients'";
+        self.conn()
             .ok()
+            .and_then(|conn| conn.query_row(sql, [], |r| r.get::<_, String>(0)).ok())
             .and_then(|json| serde_json::from_str(&json).ok())
             .unwrap_or_default()
     }
@@ -711,7 +801,7 @@ impl Store {
     /// Record that the game reported a sign-in for this profile.
     pub fn mark_confirmed(&mut self, id: &str, at: Millis) -> Result<()> {
         self.ensure_writable()?;
-        let tx = self.conn.transaction()?;
+        let tx = self.conn_mut()?.transaction()?;
         fetch_live(&tx, id)?;
         tx.execute(
             "UPDATE profiles SET last_confirmed_at = ?2 WHERE id = ?1",
@@ -730,7 +820,7 @@ impl Store {
     /// `selection.channel` is rejected. `selection.channel` is ignored in official mode.
     pub fn record_selection(&mut self, selection: &Selection, now: Millis) -> Result<Settings> {
         self.ensure_writable()?;
-        let tx = self.conn.transaction()?;
+        let tx = self.conn_mut()?.transaction()?;
         let profile = match &selection.profile_id {
             Some(pid) => Some(fetch_live(&tx, pid)?),
             None => None,
@@ -782,9 +872,10 @@ impl Store {
     /// Channel: `last_channel_profile` (channel derived from it) if still a live
     /// channel profile, otherwise a guest selection with `last_channel_guest`.
     pub fn restore_selection(&self) -> Result<Selection> {
-        let s = kv::load(&self.conn)?;
+        let conn = self.conn()?;
+        let s = kv::load(conn)?;
         let live = |id: &Option<String>, mode: ServerMode| -> Option<Profile> {
-            let p = fetch_live(&self.conn, id.as_deref()?).ok()?;
+            let p = fetch_live(conn, id.as_deref()?).ok()?;
             (p.mode == mode).then_some(p)
         };
         Ok(match s.last_mode {
@@ -808,11 +899,11 @@ impl Store {
         })
     }
     pub fn settings(&self) -> Result<Settings> {
-        kv::load(&self.conn)
+        kv::load(self.conn()?)
     }
     pub fn update_settings(&mut self, patch: SettingsPatch) -> Result<Settings> {
         self.ensure_writable()?;
-        let tx = self.conn.transaction()?;
+        let tx = self.conn_mut()?.transaction()?;
         if let Some(v) = patch.close_behavior {
             kv::put(&tx, kv::K_CLOSE_BEHAVIOR, &v)?;
         }
@@ -848,8 +939,9 @@ impl Store {
                 return Err(StoreError::Invalid("游戏目录无效".into()));
             }
         }
-        kv::put(&self.conn, kv::K_GAME_DIR, &value)?;
-        kv::load(&self.conn)
+        let conn = self.conn()?;
+        kv::put(conn, kv::K_GAME_DIR, &value)?;
+        kv::load(conn)
     }
 
     // backups --------------------------------------------------------------
@@ -862,7 +954,7 @@ impl Store {
         let dir = self.backup_dir();
         fs::create_dir_all(&dir).map_err(io)?;
         let name = backup::free_name(&dir, reason, now);
-        backup::backup_to(&self.conn, &dir, &name)?;
+        backup::backup_to(self.conn()?, &dir, &name)?;
         let path = dir.join(&name);
         let info = BackupInfo {
             created_at: backup::name_timestamp(&name).unwrap_or(now),
@@ -882,40 +974,180 @@ impl Store {
     ///
     /// `file_name` must be a plain file name listed in `backups/`. The backup is
     /// verified before anything is replaced. Allowed in read-only mode (this is
-    /// how a user recovers from `NewerVersion`). Returns the health of the
-    /// reopened database (a backup from before a migration is migrated again).
+    /// how a user recovers from `NewerVersion`). Returns the health of the restored
+    /// database (a backup from before a migration is migrated again).
+    ///
+    /// After an error the store works on the previous data again. If another program
+    /// keeps even that file blocked, every call fails until it can be opened.
     pub fn restore_backup(&mut self, file_name: &str, now: Millis) -> Result<DataHealth> {
         backup::validate_name(file_name)?;
         let src = self.backup_dir().join(file_name);
         if !src.is_file() {
             return Err(StoreError::Invalid(format!("找不到备份：{file_name}")));
         }
-        // Copy first: the pre-restore backup below may prune `src`.
         let staged = self.dir.join(format!("{DB_FILE}.restore-{now}"));
-        fs::copy(&src, &staged).map_err(io)?;
-        let staged_ok = matches!(probe(&staged), Ok(Probe::Ok(_)));
-        if !staged_ok {
-            let _ = fs::remove_file(&staged);
+        let restored = self
+            .prepare_restore(&src, &staged, file_name, now)
+            .and_then(|health| {
+                let read_only = matches!(health, DataHealth::NewerVersion { .. });
+                self.swap_in(&staged, read_only)?;
+                Ok(health)
+            });
+        match &restored {
+            Ok(_) => tracing::info!(file = file_name, "backup restored"),
+            Err(e) => {
+                tracing::warn!(file = file_name, error = %e, "restore failed");
+                let cleaned = remove_if_there(&staged).and_then(|()| remove_side_files(&staged));
+                if let Err(e) = cleaned {
+                    tracing::warn!(error = %e, "could not remove the copy of the backup");
+                }
+            }
+        }
+        restored
+    }
+
+    /// Make a checked and migrated copy of the backup, and back up the current data.
+    fn prepare_restore(
+        &self,
+        src: &Path,
+        staged: &Path,
+        file_name: &str,
+        now: Millis,
+    ) -> Result<DataHealth> {
+        // Copy first: the pre-restore backup below may prune `src`.
+        fs::copy(src, staged).map_err(io)?;
+        if !matches!(probe(staged), Ok(Probe::Ok)) {
             return Err(StoreError::Invalid(format!("备份文件已损坏：{file_name}")));
         }
-        if let Err(e) = self.backup_now("pre-restore", now) {
-            let _ = fs::remove_file(&staged);
-            return Err(e);
-        }
-        // Release the file handle before replacing the file (Windows).
-        let old = std::mem::replace(&mut self.conn, Connection::open_in_memory()?);
-        if let Err((_, e)) = old.close() {
-            tracing::warn!(error = %e, "closing database before restore");
-        }
-        if let Err(e) = fs::rename(&staged, &self.db_path) {
-            let _ = fs::remove_file(&staged);
-            let (store, _) = Store::open(&self.dir)?;
-            *self = store;
-            return Err(io(e));
-        }
-        let (store, health) = Store::open(&self.dir)?;
-        *self = store;
-        tracing::info!(file = file_name, "backup restored");
+        self.backup_now("pre-restore", now)?;
+        let (conn, health) = connect(staged, &self.backup_dir(), now_ms())?;
+        conn.close().map_err(|(_, e)| e)?;
         Ok(health)
+    }
+
+    /// Put the prepared file in the place of the current one and open it.
+    fn swap_in(&mut self, staged: &Path, read_only: bool) -> Result<()> {
+        // Windows does not rename open files.
+        if let Some(Err((old, e))) = self.conn.take().map(Connection::close) {
+            self.conn = OnceCell::from(old);
+            return Err(e.into());
+        }
+        let replaced = replaced_path(&self.db_path);
+        let swap = || {
+            // The old file was just read completely, so none of them is still needed.
+            patiently(|| remove_side_files(&self.db_path))?;
+            patiently(|| fs::rename(&self.db_path, &replaced).map_err(io))?;
+            patiently(|| fs::rename(staged, &self.db_path).map_err(io))?;
+            // SQLite itself waits for a file that is briefly in use.
+            let conn = reopen(&self.db_path, read_only)?;
+            // From here on the restore counts.
+            patiently(|| fs::remove_file(&replaced).map_err(io))?;
+            Ok(conn)
+        };
+        match swap() {
+            Ok(conn) => {
+                self.conn = OnceCell::from(conn);
+                self.read_only = read_only;
+                Ok(())
+            }
+            Err(e) => {
+                if let Err(again) = patiently(|| self.conn().map(drop)) {
+                    tracing::error!(error = %again, "previous database not open yet, will try again");
+                }
+                Err(e)
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn store_with(dir: &Path, remark: &str) -> Store {
+        let (mut store, _) = Store::open(dir).unwrap();
+        store.create_profile(named(remark), 1).unwrap();
+        store
+    }
+
+    fn named(remark: &str) -> ProfileInput {
+        ProfileInput {
+            remark: remark.into(),
+            note: None,
+            mode: ServerMode::Official,
+            channel: None,
+            role_platform: None,
+            avatar: AvatarKind::Moon,
+        }
+    }
+
+    fn remarks(store: &Store) -> Vec<String> {
+        let all = store.list_profiles().unwrap();
+        all.into_iter().map(|p| p.remark).collect()
+    }
+
+    #[test]
+    fn a_restored_file_that_does_not_open_is_swapped_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut store = store_with(tmp.path(), "原来");
+        let staged = tmp.path().join("staged");
+        fs::write(
+            &staged,
+            "not a database, but long enough to be read".repeat(50),
+        )
+        .unwrap();
+        assert!(store.swap_in(&staged, false).is_err());
+        assert!(store.conn.get().is_some(), "open again at once");
+        assert_eq!(remarks(&store), ["原来"]);
+        store.create_profile(named("新的"), 2).unwrap();
+        assert!(!replaced_path(&store.db_path).exists());
+    }
+
+    #[test]
+    fn an_unfinished_restore_is_undone_at_the_next_start() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = store_with(tmp.path(), "原来");
+        let db = store.db_path.clone();
+        drop(store);
+        // Stopped before, then after the restored file got its place.
+        for restored in [false, true] {
+            fs::rename(&db, replaced_path(&db)).unwrap();
+            if restored {
+                let other = tempfile::tempdir().unwrap();
+                drop(store_with(other.path(), "备份"));
+                fs::copy(other.path().join(DB_FILE), &db).unwrap();
+            }
+            let (store, health) = Store::open(tmp.path()).unwrap();
+            assert_eq!(health, DataHealth::Healthy);
+            assert_eq!(remarks(&store), ["原来"]);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_blocked_old_file_is_an_error_and_not_an_empty_list() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let mut store = store_with(tmp.path(), "原来");
+        // As left behind when neither swapping back nor opening worked.
+        drop(store.conn.take());
+        let replaced = replaced_path(&store.db_path);
+        fs::rename(&store.db_path, &replaced).unwrap();
+        let block = |path: &Path| {
+            let mut options = fs::OpenOptions::new();
+            options.read(true).share_mode(0).open(path).unwrap()
+        };
+        let holder = block(&replaced);
+        assert!(store.list_profiles().is_err());
+        assert!(store.create_profile(named("新的"), 2).is_err());
+        assert!(!store.db_path.exists(), "no new database in its place");
+        drop(holder);
+
+        put_back(&store.db_path).unwrap();
+        let holder = block(&store.db_path);
+        assert!(store.list_profiles().is_err());
+        drop(holder);
+        assert_eq!(remarks(&store), ["原来"]);
+        store.create_profile(named("新的"), 2).unwrap();
     }
 }

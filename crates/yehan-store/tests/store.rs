@@ -831,3 +831,111 @@ fn running_clients_survive_a_restart() {
     let (s, _) = Store::open(tmp.path()).unwrap();
     assert_eq!(s.running(), clients);
 }
+
+/// Nothing of a failed restore stays behind, and the store still works on `remark`.
+fn assert_unharmed(s: &mut Store, dir: &Path, remark: &str) {
+    let list = s.list_profiles().unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].remark, remark);
+    let p = s.create_profile(official("之后"), T0 + 50).unwrap();
+    s.remove_profile(&p.id, T0 + 51).unwrap();
+    let mut names: Vec<_> = fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["backups", "yehan.db"]);
+}
+
+#[test]
+fn a_backup_that_cannot_be_migrated_changes_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut s, _) = open(tmp.path());
+    s.create_profile(official("原来"), T0).unwrap();
+    s.backup_now("manual", T0).unwrap();
+    let name = format!("yehan-old-{T0}.db");
+    let conn = Connection::open(s.backup_dir().join(&name)).unwrap();
+    // A conflicting table makes step 0→1 fail midway.
+    conn.execute_batch("CREATE TABLE meta(k TEXT);").unwrap();
+    drop(conn);
+    let failed = s.restore_backup(&name, T0 + 1);
+    assert!(matches!(failed, Err(StoreError::Db(_))), "{failed:?}");
+    assert_unharmed(&mut s, tmp.path(), "原来");
+}
+
+#[test]
+fn a_failed_restore_stays_read_only() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut s, _) = open(tmp.path());
+    s.create_profile(official("原来"), T0).unwrap();
+    let name = format!("yehan-old-{T0}.db");
+    fs::create_dir_all(s.backup_dir()).unwrap();
+    let conn = Connection::open(s.backup_dir().join(&name)).unwrap();
+    conn.execute_batch("CREATE TABLE meta(k TEXT);").unwrap();
+    drop((s, conn));
+    let conn = Connection::open(tmp.path().join("yehan.db")).unwrap();
+    conn.pragma_update(None, "user_version", 99).unwrap();
+    drop(conn);
+    let (mut s, _) = open(tmp.path());
+    assert!(s.restore_backup(&name, T0 + 1).is_err());
+    assert!(s.is_read_only());
+    assert_eq!(s.list_profiles().unwrap().len(), 1);
+}
+
+#[test]
+fn a_newer_backup_is_restored_read_only() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut s, _) = open(tmp.path());
+    s.create_profile(official("较新"), T0).unwrap();
+    let b = s.backup_now("manual", T0).unwrap();
+    let conn = Connection::open(s.backup_dir().join(&b.file_name)).unwrap();
+    conn.pragma_update(None, "user_version", 99).unwrap();
+    drop(conn);
+    let health = s.restore_backup(&b.file_name, T0 + 1).unwrap();
+    assert!(matches!(health, DataHealth::NewerVersion { found: 99, .. }));
+    assert!(s.is_read_only());
+    assert_eq!(s.list_profiles().unwrap().len(), 1);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_database_file_in_use_elsewhere_fails_the_restore_only() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut s, _) = open(tmp.path());
+    let b = s.backup_now("manual", T0).unwrap();
+    s.create_profile(official("原来"), T0).unwrap();
+    // Others may read and write, but not rename or delete.
+    let holder = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1 | 2)
+        .open(s.path())
+        .unwrap();
+    let failed = s.restore_backup(&b.file_name, T0 + 1);
+    assert!(matches!(failed, Err(StoreError::Io(_))), "{failed:?}");
+    assert_unharmed(&mut s, tmp.path(), "原来");
+
+    drop(holder);
+    s.restore_backup(&b.file_name, T0 + 2).unwrap();
+    assert!(s.list_profiles().unwrap().is_empty());
+}
+
+#[test]
+fn knows_live_and_removed_profiles() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut s, _) = open(tmp.path());
+    let p = s.create_profile(official("主号"), T0).unwrap();
+    assert!(s.knows(&p.id).unwrap());
+    s.remove_profile(&p.id, T0 + 1).unwrap();
+    assert!(s.knows(&p.id).unwrap());
+    s.purge_removed(T0 + 2).unwrap();
+    assert!(!s.knows(&p.id).unwrap());
+    // A row this build cannot show still owns its folder.
+    let conn = Connection::open(s.path()).unwrap();
+    conn.execute_batch(
+        "INSERT INTO profiles (id, remark, mode, channel, avatar, sort_order, created_at, updated_at)
+           VALUES ('A', '未来渠道', 'channel', 'future_store', 'moon', 5, 1, 1);",
+    )
+    .unwrap();
+    assert!(s.knows("A").unwrap());
+}
