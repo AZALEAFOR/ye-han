@@ -102,3 +102,5 @@ npm.cmd run tauri -- build
 [GPL-3.0-or-later](LICENSE)。第三方组件见[声明](docs/THIRD-PARTY-NOTICES.md)，素材来源见 [ASSETS](docs/ASSETS.md)。
 
 感谢 [idv-login](https://github.com/KKeygen/idv-login)（GPL-3.0）。登录做法最早由它摸清，渠道参数也来自它。夜函是用 Rust 另写的程序，与该项目没有从属关系。
+
+感谢 Claude Opus 5.6（Anthropic 的 AI 模型）协助设计、编写和测试夜函。
