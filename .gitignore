@@ -13,3 +13,5 @@
 Thumbs.db
 # scratch
 /.scratch/
+# agents' working copies
+/.claude/worktrees/

@@ -1,0 +1,30 @@
+[package]
+name = "yehan-channels"
+description = "夜函 channel accounts: signs in on the channels' own pages and turns the result into the confirmation NetEase expects."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+serde.workspace = true
+serde_json = { workspace = true, features = ["preserve_order"] }
+thiserror.workspace = true
+aes = "0.8"
+base64 = "0.22"
+cbc = { version = "0.1", features = ["alloc"] }
+ctr = "0.9"
+des = "0.8"
+ecb = { version = "0.1", features = ["alloc"] }
+flate2 = "1"
+getrandom = "0.3"
+hmac = "0.12"
+md-5 = "0.10"
+rsa = "0.9"
+sha1 = "0.10"
+sha2 = "0.10"
+url = "2"
+
+[target.'cfg(windows)'.dependencies.windows-sys]
+version = "0.61"
+features = ["Win32_Foundation", "Win32_Networking_WinHttp"]
