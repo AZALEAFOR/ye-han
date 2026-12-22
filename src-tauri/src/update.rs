@@ -43,6 +43,9 @@ const ODD_ANSWER: &str = "发布页的回答看不懂，没有查到新版本。
 struct Source {
     /// Describes the newest release (JSON; the same fields on both sites).
     latest: String,
+    /// The newest release's manifest at an address that is not limited: GitHub's API
+    /// answers only 60 questions an hour to everyone behind the same connection.
+    manifest: Option<String>,
     /// Files are only taken from below this address.
     downloads: String,
     /// For the browser.
@@ -56,6 +59,7 @@ fn sources() -> Vec<Source> {
     if let Ok(list) = std::env::var("YEHAN_RELEASES") {
         let of = |base: &str| Source {
             latest: format!("{base}/latest"),
+            manifest: None,
             downloads: format!("{base}/"),
             page: base.to_owned(),
         };
@@ -69,6 +73,8 @@ fn sources() -> Vec<Source> {
         let name = project.strip_prefix(site)?;
         Some(Source {
             latest: format!("{api}/repos/{name}/releases/latest"),
+            manifest: (project == GITHUB)
+                .then(|| format!("{project}/releases/latest/download/{MANIFEST}")),
             downloads: format!("{project}/releases/download/"),
             page: format!("{project}/releases"),
         })
@@ -161,8 +167,10 @@ fn json(url: &str) -> Result<Option<serde_json::Value>, &'static str> {
 }
 
 fn look(source: &Source, current: &str) -> Result<Found, &'static str> {
-    let Some(answer) = json(&source.latest)? else {
-        return Ok(Found::Nothing);
+    let answer = match json(&source.latest) {
+        Ok(Some(answer)) => answer,
+        Ok(None) => return Ok(Found::Nothing),
+        Err(e) => return look_at_manifest(source, current).ok_or(e),
     };
     // Gitee answers `null` or an empty object for a project without releases.
     if answer.is_null() || answer.as_object().is_some_and(|o| o.is_empty()) {
@@ -189,6 +197,31 @@ fn look(source: &Source, current: &str) -> Result<Found, &'static str> {
             installable,
         },
         url: installer.map(|(_, url)| url).unwrap_or_default(),
+        sha256,
+        source: source.clone(),
+    })))
+}
+
+/// The same from the manifest alone. It has no notes.
+fn look_at_manifest(source: &Source, current: &str) -> Option<Found> {
+    let manifest = json(source.manifest.as_ref()?).ok()??;
+    let found = version(&text(&manifest, "version"))?;
+    if Some(found) <= version(current) {
+        return Some(Found::Same);
+    }
+    let files = manifest["files"].as_array()?;
+    let mut names = files.iter().map(|f| text(f, "name"));
+    let name = names.find(|n| n.ends_with(INSTALLER) && !n.contains(['/', '\\']))?;
+    let (size_bytes, sha256) = described(&manifest, &name)?;
+    let version = found.map(|n| n.to_string()).join(".");
+    Some(Found::Newer(Box::new(Release {
+        url: format!("{}v{version}/{name}", source.downloads),
+        info: ReleaseInfo {
+            version,
+            notes: String::new(),
+            size_bytes,
+            installable: true,
+        },
         sha256,
         source: source.clone(),
     })))
@@ -530,6 +563,7 @@ mod tests {
         });
         Source {
             latest: format!("{base}/latest"),
+            manifest: Some(format!("{base}/newest/build-info.json")),
             downloads: format!("{base}/files/"),
             page: base,
         }
@@ -539,7 +573,7 @@ mod tests {
 
     fn manifest(content: &[u8]) -> Vec<u8> {
         let file = json!({"name": "yehan_x64-setup.exe", "size": content.len(), "sha256": format!("{:x}", Sha256::digest(content))});
-        json!({"files": [{"name": "LICENSE", "size": 1}, file]})
+        json!({"version": "1.0.0", "files": [{"name": "LICENSE", "size": 1}, file]})
             .to_string()
             .into_bytes()
     }
@@ -568,6 +602,7 @@ mod tests {
         let gone = "http://127.0.0.1:9".to_owned();
         Source {
             latest: format!("{gone}/latest"),
+            manifest: None,
             downloads: gone.clone(),
             page: gone,
         }
@@ -609,6 +644,32 @@ mod tests {
         assert_eq!(look(missing(), empty()), Ok(None));
         assert_eq!(look(missing(), silent()), Err(NO_ANSWER));
         assert_eq!(look(silent(), broken()), Err(NO_ANSWER));
+    }
+
+    /// What GitHub does to a busy connection.
+    #[test]
+    fn the_manifest_is_enough_when_the_api_refuses() {
+        let limited = |manifest: Vec<u8>| {
+            let refused = b"{}".to_vec();
+            site(|_| {
+                vec![
+                    ("/latest", "403 rate limit exceeded", refused),
+                    ("/newest/build-info.json", OK, manifest),
+                ]
+            })
+        };
+        let look = |manifest, current| look_everywhere(&[limited(manifest)], current);
+        let found = look(manifest(b"12345"), "0.2.0").unwrap().unwrap();
+        assert_eq!(
+            (found.info.version.as_str(), found.info.size_bytes),
+            ("1.0.0", 5)
+        );
+        assert!(found.info.installable && found.info.notes.is_empty());
+        assert!(found.url.ends_with("/files/v1.0.0/yehan_x64-setup.exe"));
+        assert_eq!(look(manifest(b"12345"), "1.0.0"), Ok(None));
+        for odd in ["{}", "nothing", r#"{"version":"1.0.0","files":[]}"#] {
+            assert_eq!(look(odd.into(), "0.2.0"), Err(NO_ANSWER), "{odd}");
+        }
     }
 
     #[test]

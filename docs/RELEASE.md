@@ -35,6 +35,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\release.ps1
 夜函的自动更新依赖第 5 步，注意：
 
 - 两个地址写在根 `Cargo.toml` 的 `homepage`（Gitee，优先）和 `repository`（GitHub，备用）。改地址要出新版本，旧版本仍会去旧地址。
+- GitHub 的查询接口对同一网络每小时只答 60 次。被拒绝时，夜函改读 `releases/latest/download/build-info.json`，这时标签必须正好是 `v<版本>`，更新说明显示不出来。
 - 少了 `build-info.json`，夜函无法核对文件，只会让玩家自己打开发布页。
 - 两边的安装包必须是同一个文件。一边下载失败时，夜函只在校验值相同时才改用另一边。
 - 测试版用 `0.2.0-beta` 这类标签不会被提供，但也不要让它成为“最新发布”，否则夜函会报看不懂。

@@ -29,8 +29,8 @@
       },
       {
         "kind": "reuse_session",
-        "level": "unverified",
-        "evidence": "登录窗口记住账号，保存在本机、按档案分开；免密再次登录待实号验证"
+        "level": "direct",
+        "evidence": "登录窗口记住账号，保存在本机、按档案分开；下次免密登录（实号验证）"
       },
       {
         "kind": "pick_account",

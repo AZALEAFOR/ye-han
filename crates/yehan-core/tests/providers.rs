@@ -96,9 +96,10 @@ fn nothing_untried_is_claimed() {
         match p.provider {
             ProviderRef::Official => {
                 assert_eq!(p.verification, VerificationStatus::Verified);
-                // The remembered login has not been used for a second start yet.
-                let expected = [CapabilityLevel::Unverified, CapabilityLevel::Direct];
-                assert_eq!(results, expected);
+                assert_eq!(results, [CapabilityLevel::Direct; 2]);
+                // Two accounts of one player side by side have not been seen yet.
+                let pick = level(CapabilityKind::PickAccount);
+                assert_eq!(pick, CapabilityLevel::Unverified);
             }
             ProviderRef::Channel { .. } => {
                 assert_eq!(p.verification, VerificationStatus::ImplementedUnverified);

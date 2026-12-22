@@ -15,14 +15,14 @@
 - 直接启动游戏，不经过发烧平台。
 - 不改 hosts，不装证书，不设代理。
 
-官服已用真实账号登录并进入游戏。免密再次登录、多开和全部渠道服**还没有用真实账号试过**。
+官服登录和免密再次登录已用真实账号试过。两个客户端同时开着，以及全部渠道服，**还没有用真实账号试过**。
 详情见[登录测试表](docs/qa/login-matrix.md)和[已知问题](docs/qa/known-issues.md)。
 
 ## 下载和安装
 
 需要 Windows 10 或 11（64 位），并且已经装好第五人格 PC 版。
 
-1. 下载 `yehan_<版本>_x64-setup.exe`：[Gitee](https://gitee.com/azaleablossom/yehan/releases)（国内较快）或 [GitHub](https://github.com/AZALEAFOR/yehan/releases)。
+1. 下载 `yehan_<版本>_x64-setup.exe`：[Gitee](https://gitee.com/azaleablossom/ye-han/releases)（国内较快）或 [GitHub](https://github.com/AZALEAFOR/ye-han/releases)。
 2. 双击安装。只装给当前 Windows 用户。电脑上没有 WebView2 时，安装程序会联网下载。
 3. 安装包没有代码签名，Windows 可能弹出 SmartScreen 警告。请只从本项目的发布页下载，并核对 `SHA256SUMS.txt`。
 

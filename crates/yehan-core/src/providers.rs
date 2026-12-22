@@ -63,8 +63,8 @@ pub const CAPS_OFFICIAL: [CapRow; 6] = [
     ),
     (
         CapabilityKind::ReuseSession,
-        CapabilityLevel::Unverified,
-        "登录窗口记住账号，保存在本机、按档案分开；免密再次登录待实号验证",
+        CapabilityLevel::Direct,
+        "登录窗口记住账号，保存在本机、按档案分开；下次免密登录（实号验证）",
     ),
     (
         CapabilityKind::PickAccount,

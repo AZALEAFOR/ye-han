@@ -17,8 +17,8 @@ version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
 # 夜函 looks for new versions on both, `homepage` first (src-tauri/src/update.rs).
-homepage = "https://gitee.com/azaleablossom/yehan"
-repository = "https://github.com/AZALEAFOR/yehan"
+homepage = "https://gitee.com/azaleablossom/ye-han"
+repository = "https://github.com/AZALEAFOR/ye-han"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
