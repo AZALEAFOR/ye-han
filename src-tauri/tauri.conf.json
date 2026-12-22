@@ -65,6 +65,10 @@
           "SimpChinese"
         ],
         "displayLanguageSelector": false,
+        "customLanguageFiles": {
+          "SimpChinese": "installer/SimpChinese.nsh"
+        },
+        "installerHooks": "installer/hooks.nsh",
         "installerIcon": "icons/icon.ico",
         "uninstallerIcon": "icons/icon.ico",
         "sidebarImage": "installer/sidebar.bmp",

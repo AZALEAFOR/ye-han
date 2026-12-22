@@ -44,7 +44,11 @@ pub fn is_allowed_url(url: &str) -> bool {
 
 /// `ShellExecuteExW(open, file)` on a private COM thread, synchronous, no error UI.
 pub(crate) fn shell_open(file: &std::ffi::OsStr) -> Result<()> {
-    let (file, verb) = (wide(file), wide("open"));
+    shell_open_with(file, "")
+}
+
+fn shell_open_with(file: &std::ffi::OsStr, args: &str) -> Result<()> {
+    let (file, args, verb) = (wide(file), wide(args), wide("open"));
     let res = with_com_thread(move || {
         // SAFETY: zeroed POD; cbSize set below as required.
         let mut sei: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
@@ -52,8 +56,9 @@ pub(crate) fn shell_open(file: &std::ffi::OsStr) -> Result<()> {
         sei.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
         sei.lpVerb = verb.as_ptr();
         sei.lpFile = file.as_ptr();
+        sei.lpParameters = args.as_ptr();
         sei.nShow = SW_SHOWNORMAL;
-        // SAFETY: `verb`/`file` are NUL-terminated and live until the call returns;
+        // SAFETY: `verb`/`file`/`args` are NUL-terminated and live until the call returns;
         // SEE_MASK_NOCLOSEPROCESS is not set, so no process handle is returned to close.
         if unsafe { ShellExecuteExW(&mut sei) } != 0 {
             return Ok(());
@@ -139,7 +144,8 @@ pub(crate) fn launch_installer(path: &Path) -> Result<()> {
             "安装程序不存在或不是可执行文件".into(),
         ));
     }
-    shell_open(path.as_os_str()).map_err(|e| match e {
+    // Only a progress window, over the installed version, and 夜函 starts again afterwards.
+    shell_open_with(path.as_os_str(), "/P /UPDATE /R").map_err(|e| match e {
         PlatformError::Os(m) => PlatformError::Launch(m),
         other => other,
     })
