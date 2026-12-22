@@ -43,13 +43,12 @@ struct Baidu;
 impl Adapter for Baidu {
     fn login(&self, cx: &Cx) -> Result<Value> {
         let bduss = web_login(cx)?;
+        // A refused cookie must not be offered again next time, and it can only be cleared
+        // while the page is there. The answer comes later, so it is always cleared; what is
+        // saved renews itself without it.
+        cx.host.clear_site_data();
         cx.host.show(View::Busy("正在登录百度账号".into()));
-        let result = call(cx, ACT_BDUSS, &json!({ "BDUSS": bduss }), LOGIN);
-        if matches!(result, Err(Error::Refused { .. })) {
-            // Otherwise the browser would offer the same refused cookie again next time.
-            cx.host.clear_site_data();
-        }
-        result
+        call(cx, ACT_BDUSS, &json!({ "BDUSS": bduss }), LOGIN)
     }
 
     fn packet(&self, cx: &Cx, saved: &mut Value) -> Result<Packet> {
@@ -574,7 +573,15 @@ mod tests {
             code: 7,
         };
         assert_eq!(Baidu.login(&bench.cx()), Err(refused));
-        assert_eq!(bench.host.shown().last(), Some(&Shown::Clear));
+        // `show` closes the page, and without a page nothing is cleared.
+        let shown = bench.host.shown();
+        assert!(
+            matches!(
+                shown.as_slice(),
+                [Shown::Browse(_), Shown::Clear, Shown::View(View::Busy(_))]
+            ),
+            "{shown:?}"
+        );
     }
 
     #[test]
