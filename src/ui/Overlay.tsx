@@ -3,6 +3,7 @@
 // - Focus moves in on open, is trapped while open, and returns to the trigger on close.
 // - Enter 180 ms / exit 140 ms, ≤6 px movement; instant when motion is reduced.
 import { createPortal } from "react-dom";
+import { dismissPassingToasts } from "../state/toasts";
 import { rootUnit } from "./scale";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 
@@ -85,6 +86,7 @@ export function Overlay(props: OverlayProps) {
       opener.current = (document.activeElement as HTMLElement) ?? null;
       setMounted(true);
       setLeaving(false);
+      dismissPassingToasts();
       return;
     }
     if (!mounted) return;

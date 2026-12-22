@@ -161,7 +161,7 @@ type PrimaryLook = "ready" | "busy" | "checking" | "disabled";
 
 export function primaryModel(snapshot: AppSnapshot, hasProfile: boolean, chooserOpen: boolean, pending: boolean) {
   const login = snapshot.login;
-  const ctx = { phase: login.phase, mode: snapshot.selection.mode, hasProfile, stalled: login.stalled };
+  const ctx = { phase: login.phase, mode: snapshot.selection.mode, hasProfile };
   let look: PrimaryLook = "ready";
   let label: string;
   let action = login.primary;
@@ -171,7 +171,7 @@ export function primaryModel(snapshot: AppSnapshot, hasProfile: boolean, chooser
     action = null;
   } else if (pending || (action === null && isWaitingPhase(login.phase))) {
     look = "busy";
-    label = SERIF.opening;
+    label = login.phase === "starting_game" ? SERIF.starting : login.phase === "entering" ? SERIF.entering : SERIF.opening;
     action = null;
   } else if (action === "pick_channel" && chooserOpen) {
     look = "disabled";
@@ -207,21 +207,18 @@ export function PrimaryButton({ snapshot, hasProfile, chooserOpen, onAction }: P
   );
 }
 
-/* ---------------------------------------------------------------- notice & expired card */
+/* ---------------------------------------------------------------- notice & signed-out card */
 
 export function LoginNotice({ snapshot, hasProfile, onAction }: { snapshot: AppSnapshot; hasProfile: boolean; onAction: (a: UserAction) => void }) {
   const login = snapshot.login;
-  const ctx = { phase: login.phase, mode: snapshot.selection.mode, hasProfile, stalled: login.stalled };
+  const ctx = { phase: login.phase, mode: snapshot.selection.mode, hasProfile };
   const tone =
-    login.phase === "failed" ? "error" : login.phase === "game_busy" || login.stalled ? "warn" : login.phase === "confirmed" ? "ok" : login.phase === "cancelled" ? "neutral" : "busy";
+    login.phase === "failed" ? "error" : login.stalled ? "warn" : login.phase === "in_game" ? "ok" : login.phase === "cancelled" ? "neutral" : "busy";
   const rest = login.actions.filter((a) => a !== "cancel");
   return (
     <section className={`notice notice--${tone}`} role="status" aria-live="polite">
       <div className="notice__head">
-        <p className="notice__msg">
-          {login.message}
-          {login.phase === "confirmed" && login.source === "user" && !login.message.includes(SERIF.confirmedByYou) && <span className="badge badge--ok">{SERIF.confirmedByYou}</span>}
-        </p>
+        <p className="notice__msg">{login.message}</p>
         {login.actions.includes("cancel") && (
           <button type="button" className="quiet notice__cancel" onClick={() => onAction("cancel")}>
             {actionLabel("cancel", ctx)}
@@ -236,7 +233,7 @@ export function LoginNotice({ snapshot, hasProfile, onAction }: { snapshot: AppS
       {rest.length > 0 && (
         <div className="notice__actions">
           {rest.map((a) => (
-            <button key={a} type="button" className={a === "confirm_in_game" ? "notice__confirm" : "quiet"} title={actionHint(a)} onClick={() => onAction(a)}>
+            <button key={a} type="button" className="quiet" title={actionHint(a, ctx)} onClick={() => onAction(a)}>
               {actionLabel(a, ctx)}
             </button>
           ))}
@@ -246,23 +243,27 @@ export function LoginNotice({ snapshot, hasProfile, onAction }: { snapshot: AppS
   );
 }
 
-export function ExpiredCard({ snapshot, onAction }: { snapshot: AppSnapshot; onAction: (a: UserAction) => void }) {
+/** The game is running but waits for a sign-in (signed out, or the sign-in was refused). */
+export function SignedOutCard({ snapshot, onAction }: { snapshot: AppSnapshot; onAction: (a: UserAction) => void }) {
   const login = snapshot.login;
   const pending = usePending();
   const ctx = { phase: login.phase, mode: snapshot.selection.mode, hasProfile: !!snapshot.selection.profile_id };
   const secondary = login.actions.filter((a) => a !== login.primary);
+  const text = [login.message, login.detail].filter(Boolean).join("");
   return (
-    <section className="expired" role="alert" aria-labelledby="expired-title">
-      <div className="expired__art">
+    <section className="sealcard" role="alert" aria-labelledby="signed-out-title">
+      <div className="sealcard__art">
         <BrokenSealEnvelope width={84} />
       </div>
-      <span className="expired__sep" aria-hidden="true" />
-      <div className="expired__body">
-        <h2 id="expired-title" className="expired__title serif">
-          {SERIF.expiredTitle}
+      <span className="sealcard__sep" aria-hidden="true" />
+      <div className="sealcard__body">
+        <h2 id="signed-out-title" className="sealcard__title serif">
+          {SERIF.signedOutTitle}
         </h2>
-        <p className="expired__sub">请在客户端重新确认</p>
-        <div className="expired__actions">
+        <p className="sealcard__sub" title={text}>
+          {text}
+        </p>
+        <div className="sealcard__actions">
           {login.primary && (
             <button type="button" className="goldbtn" aria-busy={pending || undefined} onClick={() => !pending && onAction(login.primary!)}>
               <span className="serif">{actionLabel(login.primary, ctx)}</span>
@@ -296,18 +297,34 @@ export function SecondaryActions({ onAdd, onManage, readOnly }: { onAdd: () => v
   );
 }
 
-export function StatusLine({ snapshot, onDetails }: { snapshot: AppSnapshot; onDetails: () => void }) {
-  const tone = snapshot.install.status === "checking" ? "busy" : snapshot.status_tone;
-  const text = snapshot.status_text || (snapshot.install.status === "checking" ? "正在检测游戏…" : "");
-  const showDetails = snapshot.install.status === "ready" || snapshot.install.status === "running" || snapshot.install.status === "missing" || snapshot.install.status === "invalid";
+export function StatusLine({
+  snapshot,
+  onDetails,
+  onGames,
+  gamesRef,
+}: {
+  snapshot: AppSnapshot;
+  onDetails: () => void;
+  onGames: () => void;
+  gamesRef: React.Ref<HTMLButtonElement>;
+}) {
+  const { status } = snapshot.install;
+  const tone = status === "checking" ? "busy" : snapshot.status_tone;
+  const text = snapshot.status_text || (status === "checking" ? "正在检测游戏…" : "");
   return (
     <footer className={`status status--${tone}`} role="status" aria-live="polite">
       <span className="status__dot" aria-hidden="true" />
       <span className="status__text">{text}</span>
-      {showDetails && (
-        <button type="button" className="status__more" onClick={onDetails} aria-label="游戏位置详情">
-          详情
+      {snapshot.games.length > 0 ? (
+        <button ref={gamesRef} type="button" className="status__more" aria-haspopup="dialog" aria-label={SERIF.runningGames} onClick={onGames}>
+          查看
         </button>
+      ) : (
+        status !== "checking" && (
+          <button type="button" className="status__more" onClick={onDetails} aria-label="游戏位置详情">
+            详情
+          </button>
+        )
       )}
     </footer>
   );

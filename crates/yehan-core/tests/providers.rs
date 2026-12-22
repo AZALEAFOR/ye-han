@@ -1,7 +1,7 @@
 //! Provider catalog invariants.
 
 use std::collections::HashSet;
-use yehan_core::providers::{catalog, find, scan_with, short_name};
+use yehan_core::providers::{catalog, find, scan_with};
 use yehan_core::*;
 
 const ALL_KINDS: [CapabilityKind; 6] = [
@@ -74,11 +74,14 @@ fn every_provider_has_six_capabilities_once_each() {
         }
         for cap in &p.capabilities {
             assert!(!cap.evidence.trim().is_empty(), "{} {:?}", p.id, cap.kind);
-            if cap.level == CapabilityLevel::Direct {
-                assert_eq!(cap.kind, CapabilityKind::SelectChannel, "{}", p.id);
-                assert_eq!(p.provider, ProviderRef::Official, "{}", p.id);
-            }
         }
+    }
+}
+
+/// Only what has been tried with a real account may say so.
+#[test]
+fn channels_claim_nothing_that_needs_a_channel_account() {
+    for p in catalog() {
         let level = |kind| {
             p.capabilities
                 .iter()
@@ -86,36 +89,22 @@ fn every_provider_has_six_capabilities_once_each() {
                 .unwrap()
                 .level
         };
-        // Nothing confirms a login automatically; the user does.
-        assert_eq!(
-            level(CapabilityKind::ConfirmResult),
-            CapabilityLevel::UserAction,
-            "{}",
-            p.id
-        );
-        // Not yet verified on this machine.
-        assert_eq!(
-            level(CapabilityKind::OpenAuth),
-            CapabilityLevel::Unverified,
-            "{}",
-            p.id
-        );
-        assert_eq!(
+        let results = [
             level(CapabilityKind::ReuseSession),
-            CapabilityLevel::Unverified,
-            "{}",
-            p.id
-        );
-    }
-}
-
-#[test]
-fn nothing_claims_verified() {
-    for p in catalog() {
-        assert_ne!(p.verification, VerificationStatus::Verified, "{}", p.id);
-        assert_eq!(p.verification, VerificationStatus::Partial);
-        let json = serde_json::to_string(&p).unwrap();
-        assert!(!json.contains("\"verified\""), "{json}");
+            level(CapabilityKind::ConfirmResult),
+        ];
+        match p.provider {
+            ProviderRef::Official => {
+                assert_eq!(p.verification, VerificationStatus::Verified);
+                assert_eq!(results, [CapabilityLevel::Direct; 2]);
+            }
+            ProviderRef::Channel { .. } => {
+                assert_eq!(p.verification, VerificationStatus::ImplementedUnverified);
+                assert_eq!(results, [CapabilityLevel::Unverified; 2], "{}", p.id);
+                let text = "渠道登录尚未用真实渠道账号验证";
+                assert!(p.limitations.iter().any(|l| l == text), "{}", p.id);
+            }
+        }
     }
 }
 
@@ -136,7 +125,7 @@ fn routes_categories_and_applicability() {
                 assert!(p
                     .limitations
                     .iter()
-                    .any(|l| l == "PC 端如何区分安卓与 iOS 角色未经实号验证"));
+                    .any(|l| l == "选择安卓或 iOS 角色在游戏内完成"));
             }
             ProviderRef::Channel { channel } => {
                 assert_eq!(p.route, LoginRoute::MobileScan, "{}", p.id);
@@ -164,9 +153,7 @@ fn routes_categories_and_applicability() {
                         .any(|l| l == "微信登录在多设备上可能互相顶号"));
                 }
                 for l in [
-                    "电脑端无法代替手机端扫码",
-                    "夜函无法得知客户端当前登录的账号",
-                    "不提供免扫码",
+                    "首次登录需要手机上的渠道版客户端扫码，电脑端不能代替",
                     "社区资料称部分渠道可能无法登录 PC 版（未经官方证实）",
                 ] {
                     assert!(p.limitations.iter().any(|x| x == l), "{} {l}", p.id);
@@ -199,12 +186,6 @@ fn guides_have_three_to_five_specific_steps() {
         }
     }
     assert_eq!(scan_with(ProviderRef::Official), None);
-    assert_eq!(
-        short_name(ProviderRef::Channel {
-            channel: ChannelId::Baidu
-        }),
-        "百度"
-    );
 }
 
 #[test]
@@ -221,11 +202,29 @@ fn provider_info_serializes_snake_case() {
         "\"kind\":\"select_channel\"",
         "\"level\":\"user_action\"",
         "\"level\":\"unverified\"",
-        "\"verification\":\"partial\"",
+        "\"verification\":\"implemented_unverified\"",
         "\"state\":\"confirmed\"",
     ] {
         assert!(json.contains(needle), "missing {needle}");
     }
     let back: ProviderInfo = serde_json::from_str(&json).unwrap();
     assert_eq!(back, p);
+}
+
+/// The interface preview (`src/dev/mockBackend.ts`) and the UI tests show the real texts.
+/// After editing the catalog: `$env:YEHAN_BLESS=1; cargo test -p yehan-core --test providers`.
+#[test]
+fn interface_preview_has_the_same_catalog() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../src/dev/providers.json");
+    let expected = serde_json::to_string_pretty(&catalog()).unwrap() + "\n";
+    if std::env::var_os("YEHAN_BLESS").is_some() {
+        std::fs::write(path, &expected).unwrap();
+    }
+    let found = std::fs::read_to_string(path)
+        .unwrap_or_default()
+        .replace("\r\n", "\n");
+    assert!(
+        found == expected,
+        "src/dev/providers.json is outdated; run with YEHAN_BLESS=1"
+    );
 }

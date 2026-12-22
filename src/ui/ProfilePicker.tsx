@@ -1,6 +1,6 @@
 // 「切换账号」: search + list. Choosing only changes the selection — never starts a login.
 import { useId, useMemo, useRef, useState, type RefObject } from "react";
-import type { Profile, ProfileId, ProviderInfo } from "../bridge/types";
+import type { GameClient, Profile, ProfileId, ProviderInfo } from "../bridge/types";
 import { Icon } from "./icons/Icon";
 import { FeatherMark, Medallion, Ornament } from "./icons/Brass";
 import { MiddleEllipsis } from "./MiddleEllipsis";
@@ -15,6 +15,8 @@ export interface ProfilePickerProps {
   anchor: RefObject<HTMLElement | null>;
   profiles: Profile[];
   providers: ProviderInfo[];
+  /** Running clients: marks accounts that are already playing. */
+  games: GameClient[];
   currentId: ProfileId | null;
   channelMode: boolean;
   readOnly: boolean;
@@ -24,7 +26,7 @@ export interface ProfilePickerProps {
 }
 
 export function ProfilePicker(props: ProfilePickerProps) {
-  const { open, onClose, anchor, profiles, providers, currentId, channelMode, readOnly, onSelect, onAdd, onPickChannel } = props;
+  const { open, onClose, anchor, profiles, providers, games, currentId, channelMode, readOnly, onSelect, onAdd, onPickChannel } = props;
   const titleId = useId();
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
@@ -105,6 +107,7 @@ export function ProfilePicker(props: ProfilePickerProps) {
           <ul ref={listRef} className="plist" aria-label="账号" onKeyDown={(e) => arrowNav(e, listRef.current, () => searchRef.current?.focus())}>
             {results.map((p) => {
               const current = p.id === currentId;
+              const playing = games.some((g) => g.profile_id === p.id);
               return (
                 <li key={p.id}>
                   <button
@@ -125,6 +128,7 @@ export function ProfilePicker(props: ProfilePickerProps) {
                         {p.note ? <span className="pitem__note"> · {p.note}</span> : null}
                       </span>
                     </span>
+                    {playing && <span className="pitem__live">游戏中</span>}
                     {current && <Icon name="check" size={20} className="pitem__check" aria-label="当前" />}
                   </button>
                 </li>

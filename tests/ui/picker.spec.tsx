@@ -28,6 +28,7 @@ function Harness({ onSelect }: { onSelect: (p: Profile) => void }) {
         anchor={ref}
         profiles={profiles}
         providers={providers}
+        games={[{ pid: 7, since: 0, stage: "lobby", request_id: 1, provider: { kind: "official" }, profile_id: "b" }]}
         currentId="a"
         channelMode={false}
         readOnly={false}
@@ -87,5 +88,14 @@ describe("profile picker keyboard", () => {
     await user.type(await screen.findByRole("searchbox", { name: "搜索账号" }), "哔哩");
     expect(screen.getByText("来信")).toBeTruthy();
     expect(screen.queryByText("晚枫")).toBeNull();
+  });
+
+  it("marks accounts whose game is open", async () => {
+    const user = userEvent.setup();
+    render(<Harness onSelect={() => {}} />);
+    await user.click(screen.getByRole("button", { name: "打开选择器" }));
+    await screen.findByRole("dialog", { name: "切换账号" });
+    expect(screen.getByRole("button", { name: /雾岛/ }).textContent).toContain("游戏中");
+    expect(screen.getByRole("button", { name: /晚枫/ }).textContent).not.toContain("游戏中");
   });
 });

@@ -212,8 +212,8 @@ fn soft_delete_restore_purge() {
     ));
 
     // purge only removed rows older than the cutoff
-    assert_eq!(s.purge_removed(T0 + 20).unwrap(), 0);
-    assert_eq!(s.purge_removed(T0 + 21).unwrap(), 1);
+    assert!(s.purge_removed(T0 + 20).unwrap().is_empty());
+    assert_eq!(s.purge_removed(T0 + 21).unwrap(), vec![b.id.clone()]);
     assert!(s.list_removed().unwrap().is_empty());
     assert!(matches!(
         s.restore_profile(&b.id, 1),
@@ -809,4 +809,25 @@ fn restore_backup_recovers_from_newer_version() {
             .any(|x| x.schema_version == 99),
         "newer DB preserved as a backup"
     );
+}
+
+#[test]
+fn running_clients_survive_a_restart() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut s, _) = Store::open(tmp.path()).unwrap();
+    let p = s.create_profile(official("晚枫"), T0).unwrap();
+    assert!(s.running().is_empty());
+    let clients = vec![yehan_store::RunningClient {
+        pid: 42,
+        since: T0,
+        selection: Selection {
+            mode: p.mode,
+            profile_id: Some(p.id),
+            channel: p.channel,
+        },
+    }];
+    s.set_running(&clients).unwrap();
+    drop(s);
+    let (s, _) = Store::open(tmp.path()).unwrap();
+    assert_eq!(s.running(), clients);
 }

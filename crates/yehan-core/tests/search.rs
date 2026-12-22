@@ -1,6 +1,5 @@
 //! Provider / profile search and client-log classification.
 
-use yehan_core::clientlog::classify_line;
 use yehan_core::providers::catalog;
 use yehan_core::search::{normalize, search_profiles, search_providers};
 use yehan_core::*;
@@ -137,46 +136,4 @@ fn profile_search_by_remark_and_provider() {
     assert_eq!(hit("xm"), vec!["2"]);
     assert_eq!(hit("b站"), vec!["3"]);
     assert_eq!(hit("官服"), vec!["1"]);
-}
-
-// ───────────────────────────── client log ─────────────────────────────
-
-#[test]
-fn classify_observed_lines() {
-    let cases: &[(&str, Option<ClientStage>)] = &[
-        (
-            "[01:15:06.281] M [NeoXWindow::Initialize] this=00000000DC8B0",
-            Some(ClientStage::Booting),
-        ),
-        (
-            "[01:15:07.483] M [SCRIPT] 2026-12-22 01:15:07,483 - init.py - INFO - [init_unisdk] result=success, code=0",
-            Some(ClientStage::SdkReady),
-        ),
-        (
-            "[01:15:07.483] M [SCRIPT] 2026-12-22 01:15:07,483 - init.py - INFO - [init_unisdk] result=fail, code=-1",
-            None,
-        ),
-        (
-            "[01:15:08.100] M [SCRIPT] 2026-12-22 01:15:08,100 - hotfix_mgr - INFO - start_hotfix2",
-            Some(ClientStage::Patching),
-        ),
-        (
-            "[01:15:09.002] M [SCRIPT] 2026-12-22 01:15:09,002 - patch_main - INFO - [patch_main] set_state: 10, state_des: dl_map_and_verify",
-            Some(ClientStage::Patching),
-        ),
-        (
-            "[01:15:13.001] M Call script game.on_exit().",
-            Some(ClientStage::Exiting),
-        ),
-        // Without a timestamp prefix.
-        ("[NeoXWindow::Initialize] this=0", Some(ClientStage::Booting)),
-        ("Call script game.on_exit().", Some(ClientStage::Exiting)),
-        // Unknown lines.
-        ("", None),
-        ("[01:15:06.281] M [Render] device created", None),
-        ("[01:15:06.281] M some unrelated line with patch_main word", None),
-    ];
-    for (line, expected) in cases {
-        assert_eq!(classify_line(line), *expected, "{line}");
-    }
 }

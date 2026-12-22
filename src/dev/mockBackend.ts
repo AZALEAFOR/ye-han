@@ -1,8 +1,8 @@
 // Development-only in-memory backend. Reachable ONLY through the `import.meta.env.DEV`
 // branch in src/bridge/api.ts — production bundles never contain this module.
 // Scenario: `?scenario=` empty | single | multi | same-name-cross-channel | long-name |
-// not-installed | checking | game-running | offline | waiting | stalled | expired |
-// confirmed | busy | channel-open.  Extra: `&health=newer|corrupt|migrated`.
+// not-installed | checking | game-running | offline | waiting | stalled | signed-out |
+// in-game | two-games | channel-open.  Extra: `&health=newer|corrupt|migrated`.
 import type { Backend } from "../bridge/api";
 import type {
   ActionOutcome,
@@ -10,12 +10,11 @@ import type {
   AvatarKind,
   BackupInfo,
   Bootstrap,
-  Capability,
-  CapabilityKind,
-  CapabilityLevel,
   ChannelId,
+  ClientStage,
   DataHealth,
   DiagnosticsReport,
+  GameClient,
   InstallationReport,
   LoginSnapshot,
   Profile,
@@ -28,90 +27,14 @@ import type {
   UiEffect,
   UserAction,
 } from "../bridge/types";
+// Written by crates/yehan-core/tests/providers.rs from the real catalog.
+import catalog from "./providers.json";
 
 export const MOCK_MARKER = "YEHAN_DEV_MOCK_BACKEND";
 
 type Listener = (payload: unknown) => void;
 
-function caps(levels: Partial<Record<CapabilityKind, [CapabilityLevel, string]>>): Capability[] {
-  const order: CapabilityKind[] = ["select_channel", "open_auth", "reuse_session", "pick_account", "reauth", "confirm_result"];
-  return order
-    .filter((k) => levels[k])
-    .map((k) => ({ kind: k, level: levels[k]![0], evidence: levels[k]![1] }));
-}
-
-const CHANNELS: [ChannelId, string, string, string[], boolean][] = [
-  ["bilibili", "哔哩哔哩", "哔", ["bilibili", "bili", "b站", "blbl", "哔哩"], false],
-  ["xiaomi", "小米", "米", ["xiaomi", "mi", "xm"], false],
-  ["huawei", "华为", "华", ["huawei", "hw"], false],
-  ["oppo", "OPPO", "O", ["oppo", "op", "欧珀"], false],
-  ["vivo", "vivo", "v", ["vivo", "vv", "步步高"], false],
-  ["honor", "荣耀", "荣", ["honor", "rongyao", "ry"], false],
-  ["m4399", "4399", "43", ["4399", "sisansanjiu"], false],
-  ["qq", "QQ 登录", "Q", ["qq", "腾讯", "tengxun", "tx"], false],
-  ["wechat", "微信登录", "微", ["wechat", "weixin", "wx"], false],
-  ["uc", "九游 / UC", "九", ["uc", "jiuyou", "jy", "9游"], false],
-  ["qihoo", "360", "奇", ["360", "qihoo", "奇虎", "qh"], false],
-  ["baidu", "百度旧版", "百", ["baidu", "bd", "百度"], true],
-  ["lenovo", "联想", "联", ["lenovo", "lianxiang", "lx"], true],
-  ["guopan", "果盘", "果", ["guopan", "gp", "xx助手"], true],
-];
-
-export function mockProviders(): ProviderInfo[] {
-  const official: ProviderInfo = {
-    id: "official",
-    provider: { kind: "official" },
-    display_name: "网易官服",
-    aliases: ["官服", "网易", "netease", "gf", "wy"],
-    category: "official_server",
-    monogram: "网",
-    route: "client_account",
-    capabilities: caps({
-      open_auth: ["user_action", "夜函直接启动游戏，登录在官方客户端内完成。"],
-      reuse_session: ["unverified", "客户端可能沿用其保留的登录状态，夜函不读取也不复制凭据。"],
-      pick_account: ["user_action", "在客户端的账号界面中选择或切换账号。"],
-      reauth: ["user_action", "登录过期时，需要在客户端内重新确认。"],
-      confirm_result: ["user_action", "是否已进入游戏由你点击「我已进入游戏」确认。"],
-    }),
-    verification: "implemented_unverified",
-    applicability: { state: "confirmed", evidence: "第五人格 PC 客户端提供网易账号登录。" },
-    guide: [
-      { title: "打开游戏", detail: "点击「继续登录」，夜函直接启动第五人格。" },
-      { title: "在客户端登录", detail: "在客户端的登录界面选择与档案一致的网易账号，并确认角色所在平台（安卓或 iOS）。" },
-      { title: "回到夜函确认", detail: "进入游戏后可点击「我已进入游戏」，夜函只记录这次由你确认的结果。" },
-    ],
-    limitations: ["夜函不会替你输入密码，也不会自动点击客户端中的任何按钮。", "客户端是否沿用上次登录由官方决定。"],
-  };
-  const channels: ProviderInfo[] = CHANNELS.map(([id, name, mono, aliases, firstBatch]) => ({
-    id: `channel:${id}`,
-    provider: { kind: "channel", channel: id },
-    display_name: name,
-    aliases,
-    category: id === "qq" || id === "wechat" ? "login_method" : "publisher",
-    monogram: mono,
-    route: "mobile_scan",
-    capabilities: caps({
-      select_channel: [firstBatch ? "direct" : "unverified", firstBatch ? "离线测试中可按所选渠道打开对应入口。" : "入口线索来自原版模块名，尚未核实。"],
-      open_auth: ["user_action", "客户端显示二维码，需要用对应渠道版手机客户端扫码。"],
-      reuse_session: ["unverified", "没有实号，未验证是否沿用登录状态。"],
-      pick_account: ["user_action", "在手机端确认要登录的账号。"],
-      reauth: ["user_action", "过期后需重新扫码确认。"],
-      confirm_result: ["user_action", "是否已进入游戏由你确认。"],
-    }),
-    verification: firstBatch ? "implemented_unverified" : "pending_review",
-    applicability: firstBatch
-      ? { state: "confirmed", evidence: "原版 v6.3.4 发布说明列出了第五人格的该渠道。" }
-      : { state: "unconfirmed", note: "仅有原版模块名线索，是否适用于第五人格尚待核实。" },
-    guide: [
-      { title: "选择渠道", detail: `确认你的角色属于「${name}」渠道服。` },
-      { title: "打开游戏", detail: "点击「继续登录」，夜函打开第五人格并选择该渠道。" },
-      { title: "手机扫码", detail: `电脑客户端显示二维码后，用${name}版手机客户端扫码并确认。` },
-      { title: "回到夜函确认", detail: "进入游戏后可点击「我已进入游戏」。" },
-    ],
-    limitations: ["无法在电脑端代替手机扫码。", "尚无实号验证，以客户端实际显示为准。"],
-  }));
-  return [official, ...channels];
-}
+export const mockProviders = () => catalog as unknown as ProviderInfo[];
 
 const now = () => Date.now();
 
@@ -150,7 +73,7 @@ function readyInstall(): InstallationReport {
 }
 
 function idleLogin(): LoginSnapshot {
-  return { request_id: null, phase: "idle", provider: null, profile_id: null, started_at: null, updated_at: null, failure: null, source: "none", stalled: false, message: "", detail: null, primary: null, actions: [] };
+  return { request_id: null, phase: "idle", provider: null, profile_id: null, started_at: null, updated_at: null, failure: null, stalled: false, message: "", detail: null, primary: null, actions: [] };
 }
 
 class MockState {
@@ -159,9 +82,10 @@ class MockState {
   settings = defaultSettings();
   install = readyInstall();
   network: AppSnapshot["network"] = "online";
-  gameRunning = false;
+  /** Entries by account slot, running clients by age — like the state machine in Rust. */
+  entries = new Map<string, LoginSnapshot>();
+  games: GameClient[] = [];
   selection: Selection = { mode: "official", profile_id: null, channel: null };
-  login: LoginSnapshot = idleLogin();
   health: DataHealth = { state: "healthy" };
   nextRequest = 1;
   pendingUi: UiEffect | null = null;
@@ -178,7 +102,6 @@ export function createMockBackend(): Backend {
   const scenario = params.get("scenario") ?? "multi";
   const s = new MockState();
   const listeners = new Map<string, Set<Listener>>();
-  const timers: number[] = [];
 
   const emit = (event: string, payload: unknown) => listeners.get(event)?.forEach((l) => l(payload));
   const providerRef = (): ProviderRef | null =>
@@ -189,44 +112,49 @@ export function createMockBackend(): Backend {
     return s.providers.find((p) => JSON.stringify(p.provider) === JSON.stringify(ref)) ?? null;
   };
 
+  const slotOf = (sel: Selection) => sel.profile_id ?? `guest:${sel.mode === "official" ? "official" : sel.channel}`;
+
   function idleFor(): LoginSnapshot {
     const base = idleLogin();
     if (s.install.status === "checking") return base;
     if (s.install.status === "missing" || s.install.status === "invalid")
       return { ...base, message: "没有找到第五人格，请选择安装位置。", primary: "choose_install", actions: ["redetect"] };
     if (s.selection.mode === "channel" && !s.selection.channel) return { ...base, primary: "pick_channel" };
-    if (s.gameRunning) return { ...base, message: "游戏运行中。", primary: "return_to_game", actions: ["continue_login"] };
     return { ...base, primary: "continue_login" };
   }
 
-  function statusOf(): Pick<AppSnapshot, "status_tone" | "status_text"> {
-    const l = s.login;
+  const current = (): LoginSnapshot => s.entries.get(slotOf(s.selection)) ?? idleFor();
+  const clientOf = (l: LoginSnapshot) => s.games.find((g) => l.request_id !== null && g.request_id === l.request_id);
+
+  function statusOf(l: LoginSnapshot): Pick<AppSnapshot, "status_tone" | "status_text"> {
+    if (l.phase === "failed") return { status_tone: "warn", status_text: "网络不可用" };
+    if (l.phase === "signed_out") return { status_tone: "warn", status_text: "游戏在等待登录" };
+    const words: Partial<Record<LoginSnapshot["phase"], string>> = {
+      preparing: "正在打开登录窗口",
+      signing_in: "等待你登录",
+      starting_game: "正在启动游戏",
+      entering: "正在登录游戏",
+    };
+    const word = words[l.phase];
+    if (word) return { status_tone: l.stalled ? "warn" : "busy", status_text: l.stalled ? "没有看到登录窗口" : word };
+    if (s.games.length) return { status_tone: "ok", status_text: s.games.length === 1 ? "游戏运行中" : `${s.games.length} 个游戏运行中` };
     if (s.install.status === "checking") return { status_tone: "busy", status_text: "正在检测游戏…" };
-    if (l.phase === "failed") return { status_tone: "error", status_text: l.message };
-    if (l.phase === "expired") return { status_tone: "warn", status_text: "登录已过期" };
-    if (l.phase === "game_busy") return { status_tone: "warn", status_text: "游戏运行中，当前角色未确认" };
-    if (l.phase === "confirmed") return { status_tone: "ok", status_text: "已进入游戏（由你确认）" };
-    if (l.phase === "cancelled") return { status_tone: "neutral", status_text: "已取消登录" };
-    if (l.phase !== "idle") {
-      const words: Record<string, string> = { preparing: "正在准备", starting_game: "正在启动游戏", awaiting_client: "等待你在客户端确认" };
-      return { status_tone: l.stalled ? "warn" : "busy", status_text: l.stalled ? "等待中，没有看到登录窗口" : words[l.phase] ?? l.message };
-    }
-    if (s.install.status === "missing") return { status_tone: "error", status_text: "没有找到游戏" };
-    if (s.install.status === "invalid") return { status_tone: "error", status_text: "游戏文件不完整或签名不符" };
+    if (s.install.status === "missing") return { status_tone: "warn", status_text: "没有找到游戏" };
+    if (s.install.status === "invalid") return { status_tone: "error", status_text: "游戏文件校验未通过" };
     if (s.network === "offline") return { status_tone: "warn", status_text: "网络不可用" };
-    if (s.gameRunning) return { status_tone: "ok", status_text: "游戏运行中" };
     return { status_tone: "ok", status_text: "已找到游戏" };
   }
 
   function snapshot(): AppSnapshot {
+    const login = current();
     return {
       revision: s.revision,
       selection: { ...s.selection },
-      login: { ...s.login, actions: [...s.login.actions] },
-      game: { run: s.gameRunning ? "running" : "not_running", pid: s.gameRunning ? 18_244 : null, since: s.gameRunning ? now() - 600_000 : null, stage: s.gameRunning ? "sdk_ready" : "unknown", window_found: s.gameRunning },
-      install: { ...s.install },
+      login: { ...login, actions: [...login.actions] },
+      games: s.games.map((g) => ({ ...g })),
+      install: { ...s.install, status: s.install.status === "ready" && s.games.length ? "running" : s.install.status },
       network: s.network,
-      ...statusOf(),
+      ...statusOf(login),
     };
   }
 
@@ -236,43 +164,70 @@ export function createMockBackend(): Backend {
     return snapshot();
   }
 
-  function setLogin(partial: Partial<LoginSnapshot>) {
-    s.login = { ...s.login, ...partial, updated_at: now() };
-  }
+  /** Views of an entry, worded like `LoginFlow::entry_snapshot`. */
+  const signingIn = (ref: ProviderRef | null): Partial<LoginSnapshot> => {
+    const info = s.providers.find((p) => JSON.stringify(p.provider) === JSON.stringify(ref));
+    return {
+      phase: "signing_in",
+      message: "请在登录窗口完成登录。",
+      detail: ref?.kind === "channel" ? `用${info?.display_name ?? "渠道"}版第五人格手机客户端扫描窗口里的二维码。` : "可用手机号、邮箱或扫码。勾选「记住账号」后，下次不用再输入。",
+      primary: "focus_client",
+      actions: ["show_steps", "cancel"],
+    };
+  };
+  const starting: Partial<LoginSnapshot> = { phase: "starting_game", message: "正在启动第五人格…", detail: null, primary: null, actions: [] };
+  const entering: Partial<LoginSnapshot> = { phase: "entering", message: "正在登录游戏…", detail: null, primary: null, actions: [] };
+  const inGame = (stage: ClientStage): Partial<LoginSnapshot> => ({
+    phase: "in_game",
+    message: stage === "choose_platform" ? "已登录，请在游戏里选择角色平台。" : "已进入游戏。",
+    detail: null,
+    primary: "return_to_game",
+    actions: ["switch_account"],
+  });
 
-  function clearTimers() {
-    while (timers.length) window.clearTimeout(timers.pop());
+  function open(sel: Selection, view: Partial<LoginSnapshot>, stage: ClientStage | null, age: number): LoginSnapshot {
+    const provider: ProviderRef = sel.mode === "official" ? { kind: "official" } : { kind: "channel", channel: sel.channel! };
+    const entry: LoginSnapshot = { ...idleLogin(), request_id: s.nextRequest++, provider, profile_id: sel.profile_id, started_at: now() - age, updated_at: now(), ...view };
+    s.entries.set(slotOf(sel), entry);
+    if (stage) s.games.push({ pid: 18_244 + s.games.length * 612, since: now() - age, stage, request_id: entry.request_id, provider, profile_id: sel.profile_id });
+    return entry;
   }
 
   function begin(): AppSnapshot {
-    if (s.login.request_id !== null && !["idle", "cancelled", "failed", "expired", "confirmed", "game_busy"].includes(s.login.phase)) return snapshot();
-    clearTimers();
-    const rid = s.nextRequest++;
-    s.login = { ...idleLogin(), request_id: rid, phase: "preparing", provider: providerRef(), profile_id: s.selection.profile_id, started_at: now(), message: "正在检查游戏与网络…", actions: ["cancel"] };
-    if (s.selection.channel && !s.settings.recent_channels.includes(s.selection.channel)) {
-      s.settings.recent_channels = [s.selection.channel, ...s.settings.recent_channels].slice(0, 6);
+    const l = current();
+    if (clientOf(l) || ["preparing", "signing_in", "starting_game"].includes(l.phase)) return snapshot();
+    const sel = { ...s.selection };
+    const entry = open(sel, { phase: "preparing", message: "正在打开登录窗口…", actions: ["cancel"] }, null, 0);
+    if (sel.channel && !s.settings.recent_channels.includes(sel.channel)) {
+      s.settings.recent_channels = [sel.channel, ...s.settings.recent_channels].slice(0, 6);
       emit("yehan://settings", { ...s.settings });
     }
-    timers.push(window.setTimeout(() => {
-      if (s.login.request_id !== rid) return;
-      if (s.network === "offline") {
-        setLogin({ phase: "failed", failure: "network_unavailable", message: "暂时连不上服务，已保留你的选择。", detail: "网络检测未通过（模拟）。", primary: "retry", actions: ["view_details"] });
-      } else {
-        setLogin({ phase: "starting_game", message: "正在启动第五人格…", primary: null, actions: ["cancel"] });
-      }
-      push();
-    }, 700));
-    timers.push(window.setTimeout(() => {
-      if (s.login.request_id !== rid || s.login.phase !== "starting_game") return;
-      s.gameRunning = true;
-      setLogin({ phase: "awaiting_client", message: "请在客户端确认登录。", detail: s.selection.mode === "channel" ? "客户端会显示二维码，请用对应渠道的手机客户端扫码。" : "在客户端中选择与档案一致的网易账号。", primary: "focus_client", actions: ["confirm_in_game", "show_steps", "report_expired", "cancel"] });
-      push();
-    }, 2600));
+    const step = (ms: number, next: () => Partial<LoginSnapshot>) =>
+      window.setTimeout(() => {
+        if (s.entries.get(slotOf(sel)) !== entry || entry.phase === "cancelled" || entry.phase === "failed") return;
+        Object.assign(entry, next(), { updated_at: now() });
+        push();
+      }, ms);
+    step(700, () =>
+      s.network === "offline"
+        ? { phase: "failed", failure: "network_unavailable", message: "暂时连不上服务，已保留你的选择。", primary: "retry", actions: ["view_details", "cancel"] }
+        : signingIn(entry.provider),
+    );
+    step(5200, () => {
+      s.games.push({ pid: 18_244 + s.games.length * 612, since: now(), stage: "booting", request_id: entry.request_id, provider: entry.provider, profile_id: sel.profile_id });
+      return starting;
+    });
+    step(7200, () => entering);
+    step(8600, () => {
+      const g = clientOf(entry);
+      if (g) g.stage = "choose_platform";
+      return inGame("choose_platform");
+    });
     return push();
   }
 
   function deriveSelectionChange(sel: Selection) {
-    clearTimers();
+    if (["failed", "cancelled"].includes(current().phase)) s.entries.delete(slotOf(s.selection));
     s.selection = { ...sel };
     if (sel.profile_id) {
       const p = s.profiles.find((x) => x.id === sel.profile_id);
@@ -284,35 +239,23 @@ export function createMockBackend(): Backend {
       s.settings.last_channel_profile = sel.profile_id;
       s.settings.last_channel_guest = sel.profile_id ? null : sel.channel;
     }
-    if (s.gameRunning && s.login.profile_id !== sel.profile_id && s.login.phase !== "idle") {
-      s.login = { ...idleLogin(), request_id: null, phase: "game_busy", provider: providerRef(), profile_id: sel.profile_id, message: "游戏已运行，尚未确认当前角色。", detail: "夜函不会结束正在运行的游戏。请在游戏内退出当前账号后再登录所选档案。", primary: "show_steps", actions: ["return_to_game"] };
-    } else {
-      s.login = idleFor();
-    }
   }
 
   function perform(action: UserAction, rid: number | null): ActionOutcome {
-    const stale = rid !== null && s.login.request_id !== null && rid !== s.login.request_id;
-    if (stale) return { snapshot: snapshot(), ui: null };
+    const l = current();
+    if (rid !== null && rid !== l.request_id) return { snapshot: snapshot(), ui: null };
     let ui: UiEffect | null = null;
     switch (action) {
       case "continue_login":
       case "retry":
-      case "relogin":
         return { snapshot: begin(), ui: null };
       case "cancel":
-        clearTimers();
-        setLogin({ phase: "cancelled", message: "已取消登录。", detail: null, primary: "continue_login", actions: ["switch_account"], stalled: false });
+        if (["preparing", "signing_in", "starting_game"].includes(l.phase) && !clientOf(l))
+          Object.assign(l, { phase: "cancelled", message: "已取消登录。", detail: null, primary: "continue_login", actions: ["switch_account"], stalled: false });
+        else if (!clientOf(l)) s.entries.delete(slotOf(s.selection));
         break;
-      case "confirm_in_game":
-        setLogin({ phase: "confirmed", source: "user", message: "已进入游戏（由你确认）。", detail: null, primary: "return_to_game", actions: ["switch_account"] });
-        {
-          const p = s.profiles.find((x) => x.id === s.selection.profile_id);
-          if (p) p.last_confirmed_at = now();
-        }
-        break;
-      case "report_expired":
-        setLogin({ phase: "expired", message: "登录已过期，请在客户端重新确认。", detail: null, primary: "relogin", actions: ["cancel"] });
+      case "relogin":
+        Object.assign(l, signingIn(l.provider), { actions: ["return_to_game", "show_steps"] });
         break;
       case "pick_channel":
         ui = { kind: "open_channel_picker" };
@@ -331,7 +274,6 @@ export function createMockBackend(): Backend {
         break;
       case "redetect":
         s.install = { ...readyInstall(), status: s.install.status === "missing" ? "missing" : "ready" };
-        if (s.login.phase === "idle") s.login = idleFor();
         break;
       default:
         break; // focus_client / return_to_game: window focus only
@@ -362,11 +304,8 @@ export function createMockBackend(): Backend {
     s.settings.last_official_profile = "p-wanfeng";
     s.settings.last_channel_profile = "p-laixin";
   };
-  const waitingLogin = (phase: LoginSnapshot["phase"], extra: Partial<LoginSnapshot>) => {
-    s.gameRunning = phase !== "starting_game";
-    s.login = { ...idleLogin(), request_id: 7, phase, provider: { kind: "official" }, profile_id: s.selection.profile_id, started_at: now() - 40_000, updated_at: now(), ...extra };
-    s.nextRequest = 8;
-  };
+  const wanfeng: Selection = { mode: "official", profile_id: "p-wanfeng", channel: null };
+  const laixin: Selection = { mode: "channel", profile_id: "p-laixin", channel: "bilibili" };
   switch (scenario) {
     case "empty":
       s.settings.first_run_done = false;
@@ -394,44 +333,42 @@ export function createMockBackend(): Backend {
     case "checking":
       multi();
       s.install = { ...readyInstall(), status: "checking", game_dir: null, exe_path: null, source: null };
-      timers.push(window.setTimeout(() => {
+      window.setTimeout(() => {
         if (params.get("settle") !== "1") return;
         s.install = readyInstall();
-        s.login = idleFor();
         push();
-      }, 1800));
+      }, 1800);
       break;
     case "game-running":
       multi();
-      s.gameRunning = true;
+      s.games.push({ pid: 18_244, since: now() - 600_000, stage: "lobby", request_id: null, provider: null, profile_id: null });
       break;
     case "offline":
       multi();
       s.network = "offline";
-      s.login = { ...idleLogin(), request_id: 3, phase: "failed", failure: "network_unavailable", provider: { kind: "official" }, profile_id: "p-wanfeng", message: "暂时连不上服务，已保留你的选择。", detail: "无法连接到网易登录服务（连接超时）。", primary: "retry", actions: ["view_details"] };
-      s.nextRequest = 4;
+      open(wanfeng, { phase: "failed", failure: "network_unavailable", message: "暂时连不上服务，已保留你的选择。", primary: "retry", actions: ["view_details", "cancel"] }, null, 0);
       break;
     case "waiting":
       multi();
-      waitingLogin("awaiting_client", { message: "请在客户端确认登录。", detail: "在客户端中选择与档案一致的网易账号。", primary: "focus_client", actions: ["confirm_in_game", "show_steps", "report_expired", "cancel"] });
+      open(wanfeng, signingIn({ kind: "official" }), null, 40_000);
       break;
     case "stalled":
       multi();
-      waitingLogin("starting_game", { stalled: true, message: "没有看到登录窗口？", detail: "游戏可能仍在后台启动，或被其他窗口遮挡。", primary: "focus_client", actions: ["redetect", "cancel"] });
+      open(wanfeng, { phase: "preparing", stalled: true, message: "没有看到登录窗口？", detail: "如果 Windows 正在询问是否允许更改，请选择「是」；提示可能在任务栏闪烁。", actions: ["view_details", "cancel"] }, null, 40_000);
       break;
-    case "expired":
+    case "signed-out":
       multi();
-      waitingLogin("expired", { message: "登录已过期，请在客户端重新确认。", primary: "relogin", actions: ["cancel"] });
+      open(wanfeng, { phase: "signed_out", message: "游戏在等待登录。", detail: "可以重新登录，或换一个账号。", primary: "relogin", actions: ["return_to_game"] }, "login_page", 3_900_000);
       break;
-    case "confirmed":
+    case "in-game":
       multi();
-      waitingLogin("confirmed", { source: "user", message: "已进入游戏（由你确认）。", primary: "return_to_game", actions: ["switch_account"] });
+      open(wanfeng, inGame("lobby"), "lobby", 600_000);
       break;
-    case "busy":
+    case "two-games":
       multi();
-      s.gameRunning = true;
+      open(wanfeng, inGame("lobby"), "lobby", 3_900_000);
+      open(laixin, inGame("choose_platform"), "choose_platform", 40_000);
       s.selection = { mode: "official", profile_id: "p-wudao", channel: null };
-      s.login = { ...idleLogin(), phase: "game_busy", provider: { kind: "official" }, profile_id: "p-wudao", message: "游戏已运行，尚未确认当前角色。", detail: "夜函不会结束正在运行的游戏。", primary: "show_steps", actions: ["return_to_game"] };
       break;
     case "channel-open":
       multi();
@@ -449,7 +386,6 @@ export function createMockBackend(): Backend {
   if (health === "newer") s.health = { state: "newer_version", found: 4, supported: 2 };
   if (health === "corrupt") s.health = { state: "recovered_from_corrupt", preserved: "yehan.corrupt-20261222-0210.db" };
   if (health === "migrated") s.health = { state: "migrated", from_version: 1, to_version: 2, backup: "yehan-before-v2.db" };
-  if (s.login.phase === "idle") s.login = idleFor();
 
   const delay = <T,>(v: T, ms = 120) => new Promise<T>((r) => window.setTimeout(() => r(v), ms));
 
@@ -479,6 +415,12 @@ export function createMockBackend(): Backend {
     begin_login: () => begin(),
     cancel_login: (a) => perform("cancel", a.request_id as number).snapshot,
     perform_action: (a) => perform(a.action as UserAction, (a.request_id as number | null) ?? null),
+    focus_client: () => null,
+    forget_account: (a) => {
+      const id = (a.profile_id as string | null) ?? null;
+      if (s.games.some((g) => g.profile_id === id && g.request_id !== null)) throw { code: "in_use", message: "这个账号正在使用，请先关闭它的游戏和登录窗口。" };
+      return null;
+    },
     list_profiles: () => s.profiles.filter((p) => !p.deleted_at),
     list_removed_profiles: () => s.profiles.filter((p) => p.deleted_at).sort((a, b) => (b.deleted_at ?? 0) - (a.deleted_at ?? 0)),
     create_profile: (a) => {
@@ -537,7 +479,6 @@ export function createMockBackend(): Backend {
     choose_game_dir: () => {
       s.install = { ...readyInstall(), source: "manual" };
       s.settings.game_dir = s.install.game_dir;
-      if (s.login.phase === "idle" || s.login.phase === "failed") s.login = idleFor();
       push();
       emit("yehan://settings", { ...s.settings });
       return { ...s.install };

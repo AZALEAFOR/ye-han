@@ -1,0 +1,1215 @@
+[
+  {
+    "id": "official",
+    "provider": {
+      "kind": "official"
+    },
+    "display_name": "网易官服",
+    "aliases": [
+      "官服",
+      "网易",
+      "netease",
+      "wy",
+      "guanfu",
+      "gf"
+    ],
+    "category": "official_server",
+    "monogram": "网",
+    "route": "client_account",
+    "capabilities": [
+      {
+        "kind": "select_channel",
+        "level": "direct",
+        "evidence": "官服无需选择渠道"
+      },
+      {
+        "kind": "open_auth",
+        "level": "direct",
+        "evidence": "夜函直接打开网易的登录窗口：手机号、邮箱或扫码（实号验证）"
+      },
+      {
+        "kind": "reuse_session",
+        "level": "direct",
+        "evidence": "登录窗口记住账号，保存在本机、按档案分开"
+      },
+      {
+        "kind": "pick_account",
+        "level": "direct",
+        "evidence": "每个档案对应自己的账号，切换档案即切换账号"
+      },
+      {
+        "kind": "reauth",
+        "level": "user_action",
+        "evidence": "登录失效时在登录窗口重新登录"
+      },
+      {
+        "kind": "confirm_result",
+        "level": "direct",
+        "evidence": "由游戏自己的日志判断是否登录成功（实号验证）"
+      }
+    ],
+    "verification": "verified",
+    "applicability": {
+      "state": "confirmed",
+      "evidence": "本机已安装第五人格 PC 客户端"
+    },
+    "guide": [
+      {
+        "title": "打开登录窗口",
+        "detail": "点击「继续登录」，夜函会打开网易的登录窗口。若 Windows 询问是否允许更改，请选择「是」：第五人格需要管理员权限才能启动。"
+      },
+      {
+        "title": "登录网易账号",
+        "detail": "可用手机验证码、手机密码、邮箱密码或扫码。保持勾选「记住账号」和「免密登录」，下次不用再输入。"
+      },
+      {
+        "title": "自动进入游戏",
+        "detail": "登录后夜函会启动第五人格并自动登录。随后在游戏里选择安卓或 iOS 角色，两者彼此独立。"
+      },
+      {
+        "title": "切换账号与多开",
+        "detail": "每个档案各自保存一个账号。游戏运行时换一个档案再点「继续登录」，就会多开一个客户端。"
+      },
+      {
+        "title": "登录失效时",
+        "detail": "登录窗口会要求重新登录，照做即可。想让档案换用另一个账号，请在「管理账号」里清除已保存的登录。"
+      }
+    ],
+    "limitations": [
+      "密码和验证码只在网易的登录窗口输入，夜函看不到，也不保存",
+      "选择安卓或 iOS 角色在游戏内完成"
+    ]
+  },
+  {
+    "id": "channel:bilibili",
+    "provider": {
+      "kind": "channel",
+      "channel": "bilibili"
+    },
+    "display_name": "哔哩哔哩",
+    "aliases": [
+      "bilibili",
+      "bili",
+      "b站",
+      "blbl",
+      "bz",
+      "哔哩"
+    ],
+    "category": "publisher",
+    "monogram": "哔",
+    "route": "mobile_scan",
+    "capabilities": [
+      {
+        "kind": "select_channel",
+        "level": "user_action",
+        "evidence": "夜函记录所选渠道；进入哪个渠道由扫码的手机客户端决定"
+      },
+      {
+        "kind": "open_auth",
+        "level": "direct",
+        "evidence": "夜函直接打开网易的登录窗口并显示二维码（本机实测）"
+      },
+      {
+        "kind": "reuse_session",
+        "level": "unverified",
+        "evidence": "登录窗口能记住账号；渠道账号的再次登录待实号验证"
+      },
+      {
+        "kind": "pick_account",
+        "level": "user_action",
+        "evidence": "每个档案单独保存账号；首次用目标账号的渠道版手机客户端扫码"
+      },
+      {
+        "kind": "reauth",
+        "level": "user_action",
+        "evidence": "登录失效时在登录窗口重新扫码"
+      },
+      {
+        "kind": "confirm_result",
+        "level": "unverified",
+        "evidence": "由游戏自己的日志判断是否登录成功；渠道账号待实号验证"
+      }
+    ],
+    "verification": "implemented_unverified",
+    "applicability": {
+      "state": "confirmed",
+      "evidence": "上游云配置含第五人格（h55）该渠道参数：assets/cloudRes.json"
+    },
+    "guide": [
+      {
+        "title": "打开登录窗口",
+        "detail": "点击「继续登录」，夜函会打开网易的登录窗口并显示二维码。若 Windows 询问是否允许更改，请选择「是」：第五人格需要管理员权限才能启动。"
+      },
+      {
+        "title": "用手机扫码",
+        "detail": "在手机上打开已登录目标账号的哔哩哔哩版第五人格手机客户端，扫描电脑上的二维码，并在手机上确认。"
+      },
+      {
+        "title": "自动进入游戏",
+        "detail": "确认后夜函会启动第五人格并自动登录。进入哪个渠道由扫码的手机客户端决定。"
+      },
+      {
+        "title": "切换账号与多开",
+        "detail": "每个档案各自保存一个账号。游戏运行时换一个档案再点「继续登录」，就会多开一个客户端。"
+      },
+      {
+        "title": "二维码或登录失效时",
+        "detail": "在登录窗口刷新二维码后重新扫码。"
+      }
+    ],
+    "limitations": [
+      "首次登录需要手机上的渠道版客户端扫码，电脑端不能代替",
+      "渠道登录尚未用真实渠道账号验证",
+      "社区资料称部分渠道可能无法登录 PC 版（未经官方证实）"
+    ]
+  },
+  {
+    "id": "channel:xiaomi",
+    "provider": {
+      "kind": "channel",
+      "channel": "xiaomi"
+    },
+    "display_name": "小米",
+    "aliases": [
+      "xiaomi",
+      "mi",
+      "xm"
+    ],
+    "category": "publisher",
+    "monogram": "米",
+    "route": "mobile_scan",
+    "capabilities": [
+      {
+        "kind": "select_channel",
+        "level": "user_action",
+        "evidence": "夜函记录所选渠道；进入哪个渠道由扫码的手机客户端决定"
+      },
+      {
+        "kind": "open_auth",
+        "level": "direct",
+        "evidence": "夜函直接打开网易的登录窗口并显示二维码（本机实测）"
+      },
+      {
+        "kind": "reuse_session",
+        "level": "unverified",
+        "evidence": "登录窗口能记住账号；渠道账号的再次登录待实号验证"
+      },
+      {
+        "kind": "pick_account",
+        "level": "user_action",
+        "evidence": "每个档案单独保存账号；首次用目标账号的渠道版手机客户端扫码"
+      },
+      {
+        "kind": "reauth",
+        "level": "user_action",
+        "evidence": "登录失效时在登录窗口重新扫码"
+      },
+      {
+        "kind": "confirm_result",
+        "level": "unverified",
+        "evidence": "由游戏自己的日志判断是否登录成功；渠道账号待实号验证"
+      }
+    ],
+    "verification": "implemented_unverified",
+    "applicability": {
+      "state": "confirmed",
+      "evidence": "上游云配置含第五人格（h55）该渠道参数：assets/cloudRes.json"
+    },
+    "guide": [
+      {
+        "title": "打开登录窗口",
+        "detail": "点击「继续登录」，夜函会打开网易的登录窗口并显示二维码。若 Windows 询问是否允许更改，请选择「是」：第五人格需要管理员权限才能启动。"
+      },
+      {
+        "title": "用手机扫码",
+        "detail": "在手机上打开已登录目标账号的小米版第五人格手机客户端，扫描电脑上的二维码，并在手机上确认。"
+      },
+      {
+        "title": "自动进入游戏",
+        "detail": "确认后夜函会启动第五人格并自动登录。进入哪个渠道由扫码的手机客户端决定。"
+      },
+      {
+        "title": "切换账号与多开",
+        "detail": "每个档案各自保存一个账号。游戏运行时换一个档案再点「继续登录」，就会多开一个客户端。"
+      },
+      {
+        "title": "二维码或登录失效时",
+        "detail": "在登录窗口刷新二维码后重新扫码。"
+      }
+    ],
+    "limitations": [
+      "首次登录需要手机上的渠道版客户端扫码，电脑端不能代替",
+      "渠道登录尚未用真实渠道账号验证",
+      "社区资料称部分渠道可能无法登录 PC 版（未经官方证实）"
+    ]
+  },
+  {
+    "id": "channel:huawei",
+    "provider": {
+      "kind": "channel",
+      "channel": "huawei"
+    },
+    "display_name": "华为",
+    "aliases": [
+      "huawei",
+      "hw"
+    ],
+    "category": "publisher",
+    "monogram": "华",
+    "route": "mobile_scan",
+    "capabilities": [
+      {
+        "kind": "select_channel",
+        "level": "user_action",
+        "evidence": "夜函记录所选渠道；进入哪个渠道由扫码的手机客户端决定"
+      },
+      {
+        "kind": "open_auth",
+        "level": "direct",
+        "evidence": "夜函直接打开网易的登录窗口并显示二维码（本机实测）"
+      },
+      {
+        "kind": "reuse_session",
+        "level": "unverified",
+        "evidence": "登录窗口能记住账号；渠道账号的再次登录待实号验证"
+      },
+      {
+        "kind": "pick_account",
+        "level": "user_action",
+        "evidence": "每个档案单独保存账号；首次用目标账号的渠道版手机客户端扫码"
+      },
+      {
+        "kind": "reauth",
+        "level": "user_action",
+        "evidence": "登录失效时在登录窗口重新扫码"
+      },
+      {
+        "kind": "confirm_result",
+        "level": "unverified",
+        "evidence": "由游戏自己的日志判断是否登录成功；渠道账号待实号验证"
+      }
+    ],
+    "verification": "implemented_unverified",
+    "applicability": {
+      "state": "confirmed",
+      "evidence": "上游云配置含第五人格（h55）该渠道参数：assets/cloudRes.json"
+    },
+    "guide": [
+      {
+        "title": "打开登录窗口",
+        "detail": "点击「继续登录」，夜函会打开网易的登录窗口并显示二维码。若 Windows 询问是否允许更改，请选择「是」：第五人格需要管理员权限才能启动。"
+      },
+      {
+        "title": "用手机扫码",
+        "detail": "在手机上打开已登录目标账号的华为版第五人格手机客户端，扫描电脑上的二维码，并在手机上确认。"
+      },
+      {
+        "title": "自动进入游戏",
+        "detail": "确认后夜函会启动第五人格并自动登录。进入哪个渠道由扫码的手机客户端决定。"
+      },
+      {
+        "title": "切换账号与多开",
+        "detail": "每个档案各自保存一个账号。游戏运行时换一个档案再点「继续登录」，就会多开一个客户端。"
+      },
+      {
+        "title": "二维码或登录失效时",
+        "detail": "在登录窗口刷新二维码后重新扫码。"
+      }
+    ],
+    "limitations": [
+      "首次登录需要手机上的渠道版客户端扫码，电脑端不能代替",
+      "渠道登录尚未用真实渠道账号验证",
+      "社区资料称部分渠道可能无法登录 PC 版（未经官方证实）"
+    ]
+  },
+  {
+    "id": "channel:oppo",
+    "provider": {
+      "kind": "channel",
+      "channel": "oppo"
+    },
+    "display_name": "OPPO",
+    "aliases": [
+      "oppo",
+      "ou"
+    ],
+    "category": "publisher",
+    "monogram": "O",
+    "route": "mobile_scan",
+    "capabilities": [
+      {
+        "kind": "select_channel",
+        "level": "user_action",
+        "evidence": "夜函记录所选渠道；进入哪个渠道由扫码的手机客户端决定"
+      },
+      {
+        "kind": "open_auth",
+        "level": "direct",
+        "evidence": "夜函直接打开网易的登录窗口并显示二维码（本机实测）"
+      },
+      {
+        "kind": "reuse_session",
+        "level": "unverified",
+        "evidence": "登录窗口能记住账号；渠道账号的再次登录待实号验证"
+      },
+      {
+        "kind": "pick_account",
+        "level": "user_action",
+        "evidence": "每个档案单独保存账号；首次用目标账号的渠道版手机客户端扫码"
+      },
+      {
+        "kind": "reauth",
+        "level": "user_action",
+        "evidence": "登录失效时在登录窗口重新扫码"
+      },
+      {
+        "kind": "confirm_result",
+        "level": "unverified",
+        "evidence": "由游戏自己的日志判断是否登录成功；渠道账号待实号验证"
+      }
+    ],
+    "verification": "implemented_unverified",
+    "applicability": {
+      "state": "confirmed",
+      "evidence": "上游云配置含第五人格（h55）该渠道参数：assets/cloudRes.json"
+    },
+    "guide": [
+      {
+        "title": "打开登录窗口",
+        "detail": "点击「继续登录」，夜函会打开网易的登录窗口并显示二维码。若 Windows 询问是否允许更改，请选择「是」：第五人格需要管理员权限才能启动。"
+      },
+      {
+        "title": "用手机扫码",
+        "detail": "在手机上打开已登录目标账号的OPPO 版第五人格手机客户端，扫描电脑上的二维码，并在手机上确认。"
+      },
+      {
+        "title": "自动进入游戏",
+        "detail": "确认后夜函会启动第五人格并自动登录。进入哪个渠道由扫码的手机客户端决定。"
+      },
+      {
+        "title": "切换账号与多开",
+        "detail": "每个档案各自保存一个账号。游戏运行时换一个档案再点「继续登录」，就会多开一个客户端。"
+      },
+      {
+        "title": "二维码或登录失效时",
+        "detail": "在登录窗口刷新二维码后重新扫码。"
+      }
+    ],
+    "limitations": [
+      "首次登录需要手机上的渠道版客户端扫码，电脑端不能代替",
+      "渠道登录尚未用真实渠道账号验证",
+      "社区资料称部分渠道可能无法登录 PC 版（未经官方证实）"
+    ]
+  },
+  {
+    "id": "channel:vivo",
+    "provider": {
+      "kind": "channel",
+      "channel": "vivo"
+    },
+    "display_name": "vivo",
+    "aliases": [
+      "vivo",
+      "wo"
+    ],
+    "category": "publisher",
+    "monogram": "v",
+    "route": "mobile_scan",
+    "capabilities": [
+      {
+        "kind": "select_channel",
+        "level": "user_action",
+        "evidence": "夜函记录所选渠道；进入哪个渠道由扫码的手机客户端决定"
+      },
+      {
+        "kind": "open_auth",
+        "level": "direct",
+        "evidence": "夜函直接打开网易的登录窗口并显示二维码（本机实测）"
+      },
+      {
+        "kind": "reuse_session",
+        "level": "unverified",
+        "evidence": "登录窗口能记住账号；渠道账号的再次登录待实号验证"
+      },
+      {
+        "kind": "pick_account",
+        "level": "user_action",
+        "evidence": "每个档案单独保存账号；首次用目标账号的渠道版手机客户端扫码"
+      },
+      {
+        "kind": "reauth",
+        "level": "user_action",
+        "evidence": "登录失效时在登录窗口重新扫码"
+      },
+      {
+        "kind": "confirm_result",
+        "level": "unverified",
+        "evidence": "由游戏自己的日志判断是否登录成功；渠道账号待实号验证"
+      }
+    ],
+    "verification": "implemented_unverified",
+    "applicability": {
+      "state": "confirmed",
+      "evidence": "上游云配置含第五人格（h55）该渠道参数：assets/cloudRes.json"
+    },
+    "guide": [
+      {
+        "title": "打开登录窗口",
+        "detail": "点击「继续登录」，夜函会打开网易的登录窗口并显示二维码。若 Windows 询问是否允许更改，请选择「是」：第五人格需要管理员权限才能启动。"
+      },
+      {
+        "title": "用手机扫码",
+        "detail": "在手机上打开已登录目标账号的vivo 版第五人格手机客户端，扫描电脑上的二维码，并在手机上确认。"
+      },
+      {
+        "title": "自动进入游戏",
+        "detail": "确认后夜函会启动第五人格并自动登录。进入哪个渠道由扫码的手机客户端决定。"
+      },
+      {
+        "title": "切换账号与多开",
+        "detail": "每个档案各自保存一个账号。游戏运行时换一个档案再点「继续登录」，就会多开一个客户端。"
+      },
+      {
+        "title": "二维码或登录失效时",
+        "detail": "在登录窗口刷新二维码后重新扫码。"
+      }
+    ],
+    "limitations": [
+      "首次登录需要手机上的渠道版客户端扫码，电脑端不能代替",
+      "渠道登录尚未用真实渠道账号验证",
+      "社区资料称部分渠道可能无法登录 PC 版（未经官方证实）"
+    ]
+  },
+  {
+    "id": "channel:honor",
+    "provider": {
+      "kind": "channel",
+      "channel": "honor"
+    },
+    "display_name": "荣耀",
+    "aliases": [
+      "honor",
+      "ry",
+      "rongyao"
+    ],
+    "category": "publisher",
+    "monogram": "荣",
+    "route": "mobile_scan",
+    "capabilities": [
+      {
+        "kind": "select_channel",
+        "level": "user_action",
+        "evidence": "夜函记录所选渠道；进入哪个渠道由扫码的手机客户端决定"
+      },
+      {
+        "kind": "open_auth",
+        "level": "direct",
+        "evidence": "夜函直接打开网易的登录窗口并显示二维码（本机实测）"
+      },
+      {
+        "kind": "reuse_session",
+        "level": "unverified",
+        "evidence": "登录窗口能记住账号；渠道账号的再次登录待实号验证"
+      },
+      {
+        "kind": "pick_account",
+        "level": "user_action",
+        "evidence": "每个档案单独保存账号；首次用目标账号的渠道版手机客户端扫码"
+      },
+      {
+        "kind": "reauth",
+        "level": "user_action",
+        "evidence": "登录失效时在登录窗口重新扫码"
+      },
+      {
+        "kind": "confirm_result",
+        "level": "unverified",
+        "evidence": "由游戏自己的日志判断是否登录成功；渠道账号待实号验证"
+      }
+    ],
+    "verification": "implemented_unverified",
+    "applicability": {
+      "state": "confirmed",
+      "evidence": "上游云配置含第五人格（h55）该渠道参数：assets/cloudRes.json"
+    },
+    "guide": [
+      {
+        "title": "打开登录窗口",
+        "detail": "点击「继续登录」，夜函会打开网易的登录窗口并显示二维码。若 Windows 询问是否允许更改，请选择「是」：第五人格需要管理员权限才能启动。"
+      },
+      {
+        "title": "用手机扫码",
+        "detail": "在手机上打开已登录目标账号的荣耀版第五人格手机客户端，扫描电脑上的二维码，并在手机上确认。"
+      },
+      {
+        "title": "自动进入游戏",
+        "detail": "确认后夜函会启动第五人格并自动登录。进入哪个渠道由扫码的手机客户端决定。"
+      },
+      {
+        "title": "切换账号与多开",
+        "detail": "每个档案各自保存一个账号。游戏运行时换一个档案再点「继续登录」，就会多开一个客户端。"
+      },
+      {
+        "title": "二维码或登录失效时",
+        "detail": "在登录窗口刷新二维码后重新扫码。"
+      }
+    ],
+    "limitations": [
+      "首次登录需要手机上的渠道版客户端扫码，电脑端不能代替",
+      "渠道登录尚未用真实渠道账号验证",
+      "社区资料称部分渠道可能无法登录 PC 版（未经官方证实）"
+    ]
+  },
+  {
+    "id": "channel:m4399",
+    "provider": {
+      "kind": "channel",
+      "channel": "m4399"
+    },
+    "display_name": "4399",
+    "aliases": [
+      "m4399",
+      "4399"
+    ],
+    "category": "publisher",
+    "monogram": "4",
+    "route": "mobile_scan",
+    "capabilities": [
+      {
+        "kind": "select_channel",
+        "level": "user_action",
+        "evidence": "夜函记录所选渠道；进入哪个渠道由扫码的手机客户端决定"
+      },
+      {
+        "kind": "open_auth",
+        "level": "direct",
+        "evidence": "夜函直接打开网易的登录窗口并显示二维码（本机实测）"
+      },
+      {
+        "kind": "reuse_session",
+        "level": "unverified",
+        "evidence": "登录窗口能记住账号；渠道账号的再次登录待实号验证"
+      },
+      {
+        "kind": "pick_account",
+        "level": "user_action",
+        "evidence": "每个档案单独保存账号；首次用目标账号的渠道版手机客户端扫码"
+      },
+      {
+        "kind": "reauth",
+        "level": "user_action",
+        "evidence": "登录失效时在登录窗口重新扫码"
+      },
+      {
+        "kind": "confirm_result",
+        "level": "unverified",
+        "evidence": "由游戏自己的日志判断是否登录成功；渠道账号待实号验证"
+      }
+    ],
+    "verification": "implemented_unverified",
+    "applicability": {
+      "state": "confirmed",
+      "evidence": "上游云配置含第五人格（h55）该渠道参数：assets/cloudRes.json"
+    },
+    "guide": [
+      {
+        "title": "打开登录窗口",
+        "detail": "点击「继续登录」，夜函会打开网易的登录窗口并显示二维码。若 Windows 询问是否允许更改，请选择「是」：第五人格需要管理员权限才能启动。"
+      },
+      {
+        "title": "用手机扫码",
+        "detail": "在手机上打开已登录目标账号的4399 版第五人格手机客户端，扫描电脑上的二维码，并在手机上确认。"
+      },
+      {
+        "title": "自动进入游戏",
+        "detail": "确认后夜函会启动第五人格并自动登录。进入哪个渠道由扫码的手机客户端决定。"
+      },
+      {
+        "title": "切换账号与多开",
+        "detail": "每个档案各自保存一个账号。游戏运行时换一个档案再点「继续登录」，就会多开一个客户端。"
+      },
+      {
+        "title": "二维码或登录失效时",
+        "detail": "在登录窗口刷新二维码后重新扫码。"
+      }
+    ],
+    "limitations": [
+      "首次登录需要手机上的渠道版客户端扫码，电脑端不能代替",
+      "渠道登录尚未用真实渠道账号验证",
+      "社区资料称部分渠道可能无法登录 PC 版（未经官方证实）"
+    ]
+  },
+  {
+    "id": "channel:qq",
+    "provider": {
+      "kind": "channel",
+      "channel": "qq"
+    },
+    "display_name": "应用宝 · QQ",
+    "aliases": [
+      "qq",
+      "应用宝",
+      "yingyongbao",
+      "yyb",
+      "myapp",
+      "tencent",
+      "腾讯"
+    ],
+    "category": "login_method",
+    "monogram": "Q",
+    "route": "mobile_scan",
+    "capabilities": [
+      {
+        "kind": "select_channel",
+        "level": "user_action",
+        "evidence": "夜函记录所选渠道；进入哪个渠道由扫码的手机客户端决定"
+      },
+      {
+        "kind": "open_auth",
+        "level": "direct",
+        "evidence": "夜函直接打开网易的登录窗口并显示二维码（本机实测）"
+      },
+      {
+        "kind": "reuse_session",
+        "level": "unverified",
+        "evidence": "登录窗口能记住账号；渠道账号的再次登录待实号验证"
+      },
+      {
+        "kind": "pick_account",
+        "level": "user_action",
+        "evidence": "每个档案单独保存账号；首次用目标账号的渠道版手机客户端扫码"
+      },
+      {
+        "kind": "reauth",
+        "level": "user_action",
+        "evidence": "登录失效时在登录窗口重新扫码"
+      },
+      {
+        "kind": "confirm_result",
+        "level": "unverified",
+        "evidence": "由游戏自己的日志判断是否登录成功；渠道账号待实号验证"
+      }
+    ],
+    "verification": "implemented_unverified",
+    "applicability": {
+      "state": "confirmed",
+      "evidence": "上游云配置含第五人格（h55）该渠道参数：assets/cloudRes.json"
+    },
+    "guide": [
+      {
+        "title": "打开登录窗口",
+        "detail": "点击「继续登录」，夜函会打开网易的登录窗口并显示二维码。若 Windows 询问是否允许更改，请选择「是」：第五人格需要管理员权限才能启动。"
+      },
+      {
+        "title": "用手机扫码",
+        "detail": "在手机上打开已登录目标账号的以 QQ 登录的应用宝版第五人格手机客户端，扫描电脑上的二维码，并在手机上确认。"
+      },
+      {
+        "title": "自动进入游戏",
+        "detail": "确认后夜函会启动第五人格并自动登录。进入哪个渠道由扫码的手机客户端决定。"
+      },
+      {
+        "title": "切换账号与多开",
+        "detail": "每个档案各自保存一个账号。游戏运行时换一个档案再点「继续登录」，就会多开一个客户端。"
+      },
+      {
+        "title": "二维码或登录失效时",
+        "detail": "在登录窗口刷新二维码后重新扫码。"
+      }
+    ],
+    "limitations": [
+      "首次登录需要手机上的渠道版客户端扫码，电脑端不能代替",
+      "渠道登录尚未用真实渠道账号验证",
+      "社区资料称部分渠道可能无法登录 PC 版（未经官方证实）",
+      "QQ 与微信是应用宝的两种登录方式，账号互不相通"
+    ]
+  },
+  {
+    "id": "channel:wechat",
+    "provider": {
+      "kind": "channel",
+      "channel": "wechat"
+    },
+    "display_name": "应用宝 · 微信",
+    "aliases": [
+      "微信",
+      "wechat",
+      "wx",
+      "weixin",
+      "应用宝",
+      "yingyongbao",
+      "yyb",
+      "myapp",
+      "tencent"
+    ],
+    "category": "login_method",
+    "monogram": "微",
+    "route": "mobile_scan",
+    "capabilities": [
+      {
+        "kind": "select_channel",
+        "level": "user_action",
+        "evidence": "夜函记录所选渠道；进入哪个渠道由扫码的手机客户端决定"
+      },
+      {
+        "kind": "open_auth",
+        "level": "direct",
+        "evidence": "夜函直接打开网易的登录窗口并显示二维码（本机实测）"
+      },
+      {
+        "kind": "reuse_session",
+        "level": "unverified",
+        "evidence": "登录窗口能记住账号；渠道账号的再次登录待实号验证"
+      },
+      {
+        "kind": "pick_account",
+        "level": "user_action",
+        "evidence": "每个档案单独保存账号；首次用目标账号的渠道版手机客户端扫码"
+      },
+      {
+        "kind": "reauth",
+        "level": "user_action",
+        "evidence": "登录失效时在登录窗口重新扫码"
+      },
+      {
+        "kind": "confirm_result",
+        "level": "unverified",
+        "evidence": "由游戏自己的日志判断是否登录成功；渠道账号待实号验证"
+      }
+    ],
+    "verification": "implemented_unverified",
+    "applicability": {
+      "state": "confirmed",
+      "evidence": "上游云配置含第五人格（h55）该渠道参数：assets/cloudRes.json"
+    },
+    "guide": [
+      {
+        "title": "打开登录窗口",
+        "detail": "点击「继续登录」，夜函会打开网易的登录窗口并显示二维码。若 Windows 询问是否允许更改，请选择「是」：第五人格需要管理员权限才能启动。"
+      },
+      {
+        "title": "用手机扫码",
+        "detail": "在手机上打开已登录目标账号的以微信登录的应用宝版第五人格手机客户端，扫描电脑上的二维码，并在手机上确认。"
+      },
+      {
+        "title": "自动进入游戏",
+        "detail": "确认后夜函会启动第五人格并自动登录。进入哪个渠道由扫码的手机客户端决定。"
+      },
+      {
+        "title": "切换账号与多开",
+        "detail": "每个档案各自保存一个账号。游戏运行时换一个档案再点「继续登录」，就会多开一个客户端。"
+      },
+      {
+        "title": "二维码或登录失效时",
+        "detail": "在登录窗口刷新二维码后重新扫码。"
+      }
+    ],
+    "limitations": [
+      "首次登录需要手机上的渠道版客户端扫码，电脑端不能代替",
+      "渠道登录尚未用真实渠道账号验证",
+      "社区资料称部分渠道可能无法登录 PC 版（未经官方证实）",
+      "QQ 与微信是应用宝的两种登录方式，账号互不相通",
+      "微信登录在多设备上可能互相顶号"
+    ]
+  },
+  {
+    "id": "channel:uc",
+    "provider": {
+      "kind": "channel",
+      "channel": "uc"
+    },
+    "display_name": "九游/UC",
+    "aliases": [
+      "uc",
+      "jiuyou",
+      "jy",
+      "九游"
+    ],
+    "category": "publisher",
+    "monogram": "九",
+    "route": "mobile_scan",
+    "capabilities": [
+      {
+        "kind": "select_channel",
+        "level": "user_action",
+        "evidence": "夜函记录所选渠道；进入哪个渠道由扫码的手机客户端决定"
+      },
+      {
+        "kind": "open_auth",
+        "level": "direct",
+        "evidence": "夜函直接打开网易的登录窗口并显示二维码（本机实测）"
+      },
+      {
+        "kind": "reuse_session",
+        "level": "unverified",
+        "evidence": "登录窗口能记住账号；渠道账号的再次登录待实号验证"
+      },
+      {
+        "kind": "pick_account",
+        "level": "user_action",
+        "evidence": "每个档案单独保存账号；首次用目标账号的渠道版手机客户端扫码"
+      },
+      {
+        "kind": "reauth",
+        "level": "user_action",
+        "evidence": "登录失效时在登录窗口重新扫码"
+      },
+      {
+        "kind": "confirm_result",
+        "level": "unverified",
+        "evidence": "由游戏自己的日志判断是否登录成功；渠道账号待实号验证"
+      }
+    ],
+    "verification": "implemented_unverified",
+    "applicability": {
+      "state": "confirmed",
+      "evidence": "上游云配置含第五人格（h55）该渠道参数：assets/cloudRes.json"
+    },
+    "guide": [
+      {
+        "title": "打开登录窗口",
+        "detail": "点击「继续登录」，夜函会打开网易的登录窗口并显示二维码。若 Windows 询问是否允许更改，请选择「是」：第五人格需要管理员权限才能启动。"
+      },
+      {
+        "title": "用手机扫码",
+        "detail": "在手机上打开已登录目标账号的九游版第五人格手机客户端，扫描电脑上的二维码，并在手机上确认。"
+      },
+      {
+        "title": "自动进入游戏",
+        "detail": "确认后夜函会启动第五人格并自动登录。进入哪个渠道由扫码的手机客户端决定。"
+      },
+      {
+        "title": "切换账号与多开",
+        "detail": "每个档案各自保存一个账号。游戏运行时换一个档案再点「继续登录」，就会多开一个客户端。"
+      },
+      {
+        "title": "二维码或登录失效时",
+        "detail": "在登录窗口刷新二维码后重新扫码。"
+      }
+    ],
+    "limitations": [
+      "首次登录需要手机上的渠道版客户端扫码，电脑端不能代替",
+      "渠道登录尚未用真实渠道账号验证",
+      "社区资料称部分渠道可能无法登录 PC 版（未经官方证实）"
+    ]
+  },
+  {
+    "id": "channel:qihoo",
+    "provider": {
+      "kind": "channel",
+      "channel": "qihoo"
+    },
+    "display_name": "360",
+    "aliases": [
+      "qihoo",
+      "360",
+      "qh"
+    ],
+    "category": "publisher",
+    "monogram": "36",
+    "route": "mobile_scan",
+    "capabilities": [
+      {
+        "kind": "select_channel",
+        "level": "user_action",
+        "evidence": "夜函记录所选渠道；进入哪个渠道由扫码的手机客户端决定"
+      },
+      {
+        "kind": "open_auth",
+        "level": "direct",
+        "evidence": "夜函直接打开网易的登录窗口并显示二维码（本机实测）"
+      },
+      {
+        "kind": "reuse_session",
+        "level": "unverified",
+        "evidence": "登录窗口能记住账号；渠道账号的再次登录待实号验证"
+      },
+      {
+        "kind": "pick_account",
+        "level": "user_action",
+        "evidence": "每个档案单独保存账号；首次用目标账号的渠道版手机客户端扫码"
+      },
+      {
+        "kind": "reauth",
+        "level": "user_action",
+        "evidence": "登录失效时在登录窗口重新扫码"
+      },
+      {
+        "kind": "confirm_result",
+        "level": "unverified",
+        "evidence": "由游戏自己的日志判断是否登录成功；渠道账号待实号验证"
+      }
+    ],
+    "verification": "implemented_unverified",
+    "applicability": {
+      "state": "confirmed",
+      "evidence": "上游云配置含第五人格（h55）该渠道参数：assets/cloudRes.json"
+    },
+    "guide": [
+      {
+        "title": "打开登录窗口",
+        "detail": "点击「继续登录」，夜函会打开网易的登录窗口并显示二维码。若 Windows 询问是否允许更改，请选择「是」：第五人格需要管理员权限才能启动。"
+      },
+      {
+        "title": "用手机扫码",
+        "detail": "在手机上打开已登录目标账号的360 版第五人格手机客户端，扫描电脑上的二维码，并在手机上确认。"
+      },
+      {
+        "title": "自动进入游戏",
+        "detail": "确认后夜函会启动第五人格并自动登录。进入哪个渠道由扫码的手机客户端决定。"
+      },
+      {
+        "title": "切换账号与多开",
+        "detail": "每个档案各自保存一个账号。游戏运行时换一个档案再点「继续登录」，就会多开一个客户端。"
+      },
+      {
+        "title": "二维码或登录失效时",
+        "detail": "在登录窗口刷新二维码后重新扫码。"
+      }
+    ],
+    "limitations": [
+      "首次登录需要手机上的渠道版客户端扫码，电脑端不能代替",
+      "渠道登录尚未用真实渠道账号验证",
+      "社区资料称部分渠道可能无法登录 PC 版（未经官方证实）"
+    ]
+  },
+  {
+    "id": "channel:baidu",
+    "provider": {
+      "kind": "channel",
+      "channel": "baidu"
+    },
+    "display_name": "百度（旧版）",
+    "aliases": [
+      "baidu",
+      "bd",
+      "百度旧版"
+    ],
+    "category": "publisher",
+    "monogram": "百",
+    "route": "mobile_scan",
+    "capabilities": [
+      {
+        "kind": "select_channel",
+        "level": "user_action",
+        "evidence": "夜函记录所选渠道；进入哪个渠道由扫码的手机客户端决定"
+      },
+      {
+        "kind": "open_auth",
+        "level": "direct",
+        "evidence": "夜函直接打开网易的登录窗口并显示二维码（本机实测）"
+      },
+      {
+        "kind": "reuse_session",
+        "level": "unverified",
+        "evidence": "登录窗口能记住账号；渠道账号的再次登录待实号验证"
+      },
+      {
+        "kind": "pick_account",
+        "level": "user_action",
+        "evidence": "每个档案单独保存账号；首次用目标账号的渠道版手机客户端扫码"
+      },
+      {
+        "kind": "reauth",
+        "level": "user_action",
+        "evidence": "登录失效时在登录窗口重新扫码"
+      },
+      {
+        "kind": "confirm_result",
+        "level": "unverified",
+        "evidence": "由游戏自己的日志判断是否登录成功；渠道账号待实号验证"
+      }
+    ],
+    "verification": "implemented_unverified",
+    "applicability": {
+      "state": "confirmed",
+      "evidence": "上游云配置含第五人格（h55）该渠道参数：assets/cloudRes.json；v6.3.4 发布说明明确列出"
+    },
+    "guide": [
+      {
+        "title": "打开登录窗口",
+        "detail": "点击「继续登录」，夜函会打开网易的登录窗口并显示二维码。若 Windows 询问是否允许更改，请选择「是」：第五人格需要管理员权限才能启动。"
+      },
+      {
+        "title": "用手机扫码",
+        "detail": "在手机上打开已登录目标账号的百度版第五人格手机客户端，扫描电脑上的二维码，并在手机上确认。仅旧版百度渠道账号适用。"
+      },
+      {
+        "title": "自动进入游戏",
+        "detail": "确认后夜函会启动第五人格并自动登录。进入哪个渠道由扫码的手机客户端决定。"
+      },
+      {
+        "title": "切换账号与多开",
+        "detail": "每个档案各自保存一个账号。游戏运行时换一个档案再点「继续登录」，就会多开一个客户端。"
+      },
+      {
+        "title": "二维码或登录失效时",
+        "detail": "在登录窗口刷新二维码后重新扫码。"
+      }
+    ],
+    "limitations": [
+      "首次登录需要手机上的渠道版客户端扫码，电脑端不能代替",
+      "渠道登录尚未用真实渠道账号验证",
+      "社区资料称部分渠道可能无法登录 PC 版（未经官方证实）",
+      "仅适用旧版百度渠道账号"
+    ]
+  },
+  {
+    "id": "channel:lenovo",
+    "provider": {
+      "kind": "channel",
+      "channel": "lenovo"
+    },
+    "display_name": "联想",
+    "aliases": [
+      "lenovo",
+      "lx"
+    ],
+    "category": "publisher",
+    "monogram": "联",
+    "route": "mobile_scan",
+    "capabilities": [
+      {
+        "kind": "select_channel",
+        "level": "user_action",
+        "evidence": "夜函记录所选渠道；进入哪个渠道由扫码的手机客户端决定"
+      },
+      {
+        "kind": "open_auth",
+        "level": "direct",
+        "evidence": "夜函直接打开网易的登录窗口并显示二维码（本机实测）"
+      },
+      {
+        "kind": "reuse_session",
+        "level": "unverified",
+        "evidence": "登录窗口能记住账号；渠道账号的再次登录待实号验证"
+      },
+      {
+        "kind": "pick_account",
+        "level": "user_action",
+        "evidence": "每个档案单独保存账号；首次用目标账号的渠道版手机客户端扫码"
+      },
+      {
+        "kind": "reauth",
+        "level": "user_action",
+        "evidence": "登录失效时在登录窗口重新扫码"
+      },
+      {
+        "kind": "confirm_result",
+        "level": "unverified",
+        "evidence": "由游戏自己的日志判断是否登录成功；渠道账号待实号验证"
+      }
+    ],
+    "verification": "implemented_unverified",
+    "applicability": {
+      "state": "confirmed",
+      "evidence": "上游云配置含第五人格（h55）该渠道参数：assets/cloudRes.json；v6.3.4 发布说明明确列出；上游处理器仅支持第五人格"
+    },
+    "guide": [
+      {
+        "title": "打开登录窗口",
+        "detail": "点击「继续登录」，夜函会打开网易的登录窗口并显示二维码。若 Windows 询问是否允许更改，请选择「是」：第五人格需要管理员权限才能启动。"
+      },
+      {
+        "title": "用手机扫码",
+        "detail": "在手机上打开已登录目标账号的联想版第五人格手机客户端，扫描电脑上的二维码，并在手机上确认。"
+      },
+      {
+        "title": "自动进入游戏",
+        "detail": "确认后夜函会启动第五人格并自动登录。进入哪个渠道由扫码的手机客户端决定。"
+      },
+      {
+        "title": "切换账号与多开",
+        "detail": "每个档案各自保存一个账号。游戏运行时换一个档案再点「继续登录」，就会多开一个客户端。"
+      },
+      {
+        "title": "二维码或登录失效时",
+        "detail": "在登录窗口刷新二维码后重新扫码。"
+      }
+    ],
+    "limitations": [
+      "首次登录需要手机上的渠道版客户端扫码，电脑端不能代替",
+      "渠道登录尚未用真实渠道账号验证",
+      "社区资料称部分渠道可能无法登录 PC 版（未经官方证实）"
+    ]
+  },
+  {
+    "id": "channel:guopan",
+    "provider": {
+      "kind": "channel",
+      "channel": "guopan"
+    },
+    "display_name": "果盘",
+    "aliases": [
+      "guopan",
+      "gp"
+    ],
+    "category": "publisher",
+    "monogram": "果",
+    "route": "mobile_scan",
+    "capabilities": [
+      {
+        "kind": "select_channel",
+        "level": "user_action",
+        "evidence": "夜函记录所选渠道；进入哪个渠道由扫码的手机客户端决定"
+      },
+      {
+        "kind": "open_auth",
+        "level": "direct",
+        "evidence": "夜函直接打开网易的登录窗口并显示二维码（本机实测）"
+      },
+      {
+        "kind": "reuse_session",
+        "level": "unverified",
+        "evidence": "登录窗口能记住账号；渠道账号的再次登录待实号验证"
+      },
+      {
+        "kind": "pick_account",
+        "level": "user_action",
+        "evidence": "每个档案单独保存账号；首次用目标账号的渠道版手机客户端扫码"
+      },
+      {
+        "kind": "reauth",
+        "level": "user_action",
+        "evidence": "登录失效时在登录窗口重新扫码"
+      },
+      {
+        "kind": "confirm_result",
+        "level": "unverified",
+        "evidence": "由游戏自己的日志判断是否登录成功；渠道账号待实号验证"
+      }
+    ],
+    "verification": "implemented_unverified",
+    "applicability": {
+      "state": "confirmed",
+      "evidence": "上游云配置含第五人格（h55）该渠道参数：assets/cloudRes.json；v6.3.4 发布说明明确列出"
+    },
+    "guide": [
+      {
+        "title": "打开登录窗口",
+        "detail": "点击「继续登录」，夜函会打开网易的登录窗口并显示二维码。若 Windows 询问是否允许更改，请选择「是」：第五人格需要管理员权限才能启动。"
+      },
+      {
+        "title": "用手机扫码",
+        "detail": "在手机上打开已登录目标账号的果盘版第五人格手机客户端，扫描电脑上的二维码，并在手机上确认。"
+      },
+      {
+        "title": "自动进入游戏",
+        "detail": "确认后夜函会启动第五人格并自动登录。进入哪个渠道由扫码的手机客户端决定。"
+      },
+      {
+        "title": "切换账号与多开",
+        "detail": "每个档案各自保存一个账号。游戏运行时换一个档案再点「继续登录」，就会多开一个客户端。"
+      },
+      {
+        "title": "二维码或登录失效时",
+        "detail": "在登录窗口刷新二维码后重新扫码。"
+      }
+    ],
+    "limitations": [
+      "首次登录需要手机上的渠道版客户端扫码，电脑端不能代替",
+      "渠道登录尚未用真实渠道账号验证",
+      "社区资料称部分渠道可能无法登录 PC 版（未经官方证实）"
+    ]
+  }
+]

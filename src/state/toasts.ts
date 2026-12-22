@@ -3,7 +3,7 @@ import { useSyncExternalStore } from "react";
 export interface Toast {
   id: number;
   text: string;
-  tone: "neutral" | "ok" | "error";
+  tone: "neutral" | "ok" | "warn" | "error";
   action?: { label: string; run: () => void };
   ttl: number;
 }
@@ -25,6 +25,15 @@ export function showToast(t: Omit<Toast, "id" | "ttl"> & { ttl?: number }): numb
 export function dismissToast(id: number) {
   if (!toasts.some((t) => t.id === id)) return;
   toasts = toasts.filter((t) => t.id !== id);
+  emit();
+}
+
+/** A new layer opens: confirmations already read must not cover its buttons. Errors and
+ *  offers to undo stay. */
+export function dismissPassingToasts() {
+  const kept = toasts.filter((t) => t.action || t.tone === "error");
+  if (kept.length === toasts.length) return;
+  toasts = kept;
   emit();
 }
 

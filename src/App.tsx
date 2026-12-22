@@ -6,12 +6,14 @@ import { store as defaultStore, useAppState, type Store } from "./state/store";
 import { Art } from "./ui/Art";
 import { ChannelChooser } from "./ui/ChannelChooser";
 import { Diagnostics } from "./ui/Diagnostics";
-import { ExpiredCard, HealthBanner, Hero, LoginNotice, PrimaryButton, ProfileSelector, SecondaryActions, ServerTabs, StatusLine, TitleBar } from "./ui/Home";
+import { HealthBanner, Hero, LoginNotice, PrimaryButton, ProfileSelector, SecondaryActions, ServerTabs, SignedOutCard, StatusLine, TitleBar } from "./ui/Home";
 import { ManageProfiles } from "./ui/ManageProfiles";
 import { ProfileDialog, type ProfileDialogState } from "./ui/ProfileDialog";
 import { ProfilePicker } from "./ui/ProfilePicker";
+import { RunningGames } from "./ui/RunningGames";
 import { SettingsSheet, type SettingsSection } from "./ui/SettingsSheet";
 import { StepsDialog } from "./ui/StepsDialog";
+import { showToast } from "./state/toasts";
 import { Toasts } from "./ui/Toasts";
 
 function useMotionPreference(pref: "system" | "reduced" | "full" | undefined) {
@@ -35,12 +37,16 @@ export function App({ store = defaultStore }: { store?: Store }) {
   const [picker, setPicker] = useState<"profiles" | "channels" | null>(null);
   const [dialog, setDialog] = useState<ProfileDialogState | null>(null);
   const [manage, setManage] = useState(false);
-  const [steps, setSteps] = useState<{ provider: ProviderInfo; switching: boolean } | null>(null);
+  const [steps, setSteps] = useState<ProviderInfo | null>(null);
   const [settingsOpen, setSettingsOpen] = useState<{ section: SettingsSection } | null>(null);
   const [diag, setDiag] = useState(false);
+  const [games, setGames] = useState(false);
+  const gamesRef = useRef<HTMLButtonElement>(null);
   const selectorRef = useRef<HTMLButtonElement>(null);
   const gearRef = useRef<HTMLButtonElement>(null);
   const readyNotified = useRef(false);
+
+  const closeGames = useCallback(() => setGames(false), []);
 
   useMotionPreference(settings?.motion);
 
@@ -63,14 +69,6 @@ export function App({ store = defaultStore }: { store?: Store }) {
     window.setTimeout(notify, 120);
   }, [state.status]);
 
-  const showSteps = useCallback(
-    (provider: ProviderInfo | undefined | null) => {
-      if (!provider) return;
-      setSteps({ provider, switching: store.getState().snapshot?.login.phase === "game_busy" });
-    },
-    [store],
-  );
-
   const onUi = useCallback(
     (e: UiEffect) => {
       switch (e.kind) {
@@ -87,11 +85,14 @@ export function App({ store = defaultStore }: { store?: Store }) {
           setDiag(true);
           break;
         case "show_steps":
-          showSteps(store.getState().providers.find((p) => p.id === e.provider_id));
+          setSteps(store.getState().providers.find((p) => p.id === e.provider_id) ?? null);
+          break;
+        case "notice":
+          showToast({ text: e.text, tone: e.tone === "error" || e.tone === "warn" || e.tone === "ok" ? e.tone : "neutral", ttl: 6000 });
           break;
       }
     },
-    [store, showSteps, controller],
+    [store, controller],
   );
   useEffect(() => {
     const off = store.onUi(onUi);
@@ -100,7 +101,7 @@ export function App({ store = defaultStore }: { store?: Store }) {
     };
   }, [store, onUi]);
 
-  // Dev preview only: `&open=profiles|channels|settings|manage|add|steps|diag` (stripped from production builds).
+  // Dev preview only: `&open=profiles|channels|settings|manage|add|steps|diag|games` (stripped from production builds).
   // eslint-disable-next-line react-hooks/rules-of-hooks
   if (import.meta.env.DEV)
     useDevOpen(state.status === "ready", {
@@ -108,8 +109,9 @@ export function App({ store = defaultStore }: { store?: Store }) {
       setSettingsOpen,
       setManage,
       setDiag,
+      setGames,
       addProfile: () => setDialog({ editing: null, defaultMode: "official", defaultChannel: null }),
-      steps: () => showSteps(store.getState().providers.find((p) => p.id === "channel:bilibili")),
+      steps: () => setSteps(store.getState().providers.find((p) => p.id === "channel:bilibili") ?? null),
     });
 
   if (state.status !== "ready" || !snapshot || !settings) {
@@ -136,8 +138,8 @@ export function App({ store = defaultStore }: { store?: Store }) {
   const hasProfile = !!currentProfile;
   const readOnly = state.health.state === "newer_version";
   const login = snapshot.login;
-  const expired = login.phase === "expired";
-  const showNotice = !expired && login.message.trim().length > 0 && snapshot.install.status !== "checking";
+  const signedOut = login.phase === "signed_out";
+  const showNotice = !signedOut && login.message.trim().length > 0 && snapshot.install.status !== "checking";
 
   const onAction = (a: UserAction) => void controller.run(a);
   const onTab = (m: ServerMode) => {
@@ -170,8 +172,8 @@ export function App({ store = defaultStore }: { store?: Store }) {
           <ServerTabs mode={mode} onChange={onTab} />
           <ProfileSelector ref={selectorRef} snapshot={snapshot} profiles={profiles} providers={providers} expanded={picker !== null} onOpen={openSelector} />
           <div className="action">
-            {expired ? (
-              <ExpiredCard snapshot={snapshot} onAction={onAction} />
+            {signedOut ? (
+              <SignedOutCard snapshot={snapshot} onAction={onAction} />
             ) : (
               <PrimaryButton snapshot={snapshot} hasProfile={hasProfile} chooserOpen={picker === "channels"} onAction={onAction} />
             )}
@@ -180,11 +182,11 @@ export function App({ store = defaultStore }: { store?: Store }) {
             {showNotice ? (
               <LoginNotice snapshot={snapshot} hasProfile={hasProfile} onAction={onAction} />
             ) : (
-              !expired && <SecondaryActions onAdd={addProfile} onManage={() => setManage(true)} readOnly={readOnly} />
+              !signedOut && <SecondaryActions onAdd={addProfile} onManage={() => setManage(true)} readOnly={readOnly} />
             )}
           </div>
         </main>
-        <StatusLine snapshot={snapshot} onDetails={() => setSettingsOpen({ section: "game" })} />
+        <StatusLine snapshot={snapshot} onDetails={() => setSettingsOpen({ section: "game" })} onGames={() => setGames(true)} gamesRef={gamesRef} />
 
         <ProfilePicker
           open={picker === "profiles"}
@@ -192,6 +194,7 @@ export function App({ store = defaultStore }: { store?: Store }) {
           anchor={selectorRef}
           profiles={profiles}
           providers={providers}
+          games={snapshot.games}
           currentId={snapshot.selection.profile_id}
           channelMode={mode === "channel"}
           readOnly={readOnly}
@@ -207,14 +210,14 @@ export function App({ store = defaultStore }: { store?: Store }) {
           recent={settings.recent_channels}
           current={mode === "channel" && !snapshot.selection.profile_id ? snapshot.selection.channel : null}
           onChoose={(c) => void controller.selectGuestChannel(c)}
-          onDetails={(p) => showSteps(p)}
+          onDetails={setSteps}
         />
         <ProfileDialog
           state={dialog}
           onClose={() => setDialog(null)}
           providers={providers}
           recent={settings.recent_channels}
-          onShowDetails={(p) => showSteps(p)}
+          onShowDetails={setSteps}
           onSaved={(p, created) => {
             if (created && !manage) void controller.selectProfile(p);
           }}
@@ -224,11 +227,14 @@ export function App({ store = defaultStore }: { store?: Store }) {
           onClose={() => setManage(false)}
           profiles={profiles}
           providers={providers}
+          currentId={snapshot.selection.profile_id}
           readOnly={readOnly}
           onEdit={(p) => setDialog({ editing: p, defaultMode: p.mode, defaultChannel: p.channel })}
           onAdd={addProfile}
+          onSelect={(p) => void controller.selectProfile(p)}
         />
-        <StepsDialog provider={steps?.provider ?? null} switching={!!steps?.switching} onClose={() => setSteps(null)} />
+        <RunningGames open={games} onClose={closeGames} anchor={selectorRef} returnFocus={gamesRef} games={snapshot.games} profiles={profiles} providers={providers} />
+        <StepsDialog provider={steps} onClose={() => setSteps(null)} />
         <SettingsSheet
           open={!!settingsOpen}
           focusSection={settingsOpen?.section ?? null}
@@ -253,6 +259,7 @@ function useDevOpen(
     setSettingsOpen: (v: { section: SettingsSection }) => void;
     setManage: (v: boolean) => void;
     setDiag: (v: boolean) => void;
+    setGames: (v: boolean) => void;
     addProfile: () => void;
     steps: () => void;
   },
@@ -267,6 +274,7 @@ function useDevOpen(
       else if (o === "settings") h.setSettingsOpen({ section: null });
       else if (o === "manage") h.setManage(true);
       else if (o === "diag") h.setDiag(true);
+      else if (o === "games") h.setGames(true);
       else if (o === "add") h.addProfile();
       else if (o === "steps") h.steps();
     }, 300);

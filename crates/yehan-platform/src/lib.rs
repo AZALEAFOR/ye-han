@@ -4,8 +4,8 @@
 //! - Never spawn `cmd.exe`, `powershell.exe`, `conhost.exe`, `wscript`, BAT/VBS, or
 //!   any console program. Use `ShellExecuteExW` / `CreateProcessW` directly. Any
 //!   `std::process::Command` must set `CREATE_NO_WINDOW` (tests included).
-//! - Never write to the game directory or the reference launcher directory. Read-only access only.
-//! - Never read credential stores (e.g. `*mpay*.db`), browser profiles or caches.
+//! - Never write to the game directory or the reference launcher directory.
+//! - Never read other programs' credential stores, browser profiles or caches.
 //! - All paths are `Path`/`OsStr` (wide APIs) — Chinese and spaces must work.
 //! - The only URLs ever opened: `https://` URLs from a compile-time allowlist.
 
@@ -33,7 +33,7 @@ pub use monitor::{
     EventSink, GameMonitor, LogTailer, MonitorOptions, MonitorWaiter, StageClassifier,
 };
 pub use net::{PROBE_HOST, PROBE_PORT};
-pub use shell::{is_allowed_url, ALLOWED_URLS, WEBVIEW2_DOWNLOAD_URL};
+pub use shell::{is_allowed_url, ElevateError, ALLOWED_URLS, WEBVIEW2_DOWNLOAD_URL};
 pub use signature::SignatureVerdict;
 pub use sysinfo::VersionStrings;
 pub use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Controller;
@@ -79,20 +79,20 @@ pub fn signature_verdict(path: &Path) -> SignatureVerdict {
     signature::verify(path)
 }
 
-/// Start the validated, NetEase-signed `dwrg.exe` with its folder as working dir.
-/// No arguments, unchanged environment. When the program demands administrator rights
-/// that 夜函 does not have, Windows shows its normal elevation prompt; the call then
-/// blocks until the user answers. Worker threads only.
-pub fn launch_direct(exe: &Path) -> Result<StartedBy> {
-    process::launch_direct(exe)
+/// Start 夜函's own program file with administrator rights (Windows shows its prompt).
+/// Returns the process id. Worker threads only.
+pub fn start_self_elevated(exe: &Path, args: &str) -> std::result::Result<u32, ElevateError> {
+    shell::start_self_elevated(exe, args)
 }
 
-/// How [`launch_direct`] started the game.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StartedBy {
-    CreateProcess,
-    /// Through the Windows elevation (UAC) prompt.
-    Elevation,
+/// Full path of the program `pid` runs, when Windows lets us see it.
+pub fn process_image(pid: u32) -> Option<PathBuf> {
+    process::image_path(pid)
+}
+
+/// Block until `pid` has ended (immediately when it cannot be opened).
+pub fn wait_for_exit(pid: u32) {
+    process::wait_for_exit(pid)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -106,14 +106,9 @@ pub struct ProcInfo {
 /// When `exe` is `None`, any process named `dwrg.exe`. Oldest first.
 ///
 /// A `dwrg.exe` of the current logon session whose image path cannot be read (protected
-/// or elevated process) counts as the wanted one: missing it would start a second client.
+/// or elevated process) counts as the wanted one.
 pub fn find_game_processes(exe: Option<&Path>) -> Vec<ProcInfo> {
     process::find_game_processes(exe)
-}
-
-/// Does `pid` own a visible, unowned, non-tool top-level window?
-pub fn has_visible_window(pid: u32) -> bool {
-    window::has_visible_window(pid)
 }
 
 /// Restore and bring to front the main window of `pid`. Returns false if none found
@@ -187,7 +182,11 @@ pub fn native_confirm_box(title: &str, text: &str) -> bool {
     sysinfo::yes_no_box(title, text)
 }
 
-/// Path of the game's own log file for an install (read-only use).
-pub fn client_log_path(game_dir: &Path) -> PathBuf {
-    game_dir.join("log.txt")
+/// Path of the log a client writes (read-only use). `instance`: 0 for the first client,
+/// counting up while others run (多开).
+pub fn client_log_path(game_dir: &Path, instance: u32) -> PathBuf {
+    match instance {
+        0 => game_dir.join("log.txt"),
+        n => game_dir.join(format!("log_inst{n}.txt")),
+    }
 }

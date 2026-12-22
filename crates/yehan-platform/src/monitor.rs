@@ -3,6 +3,7 @@
 //! One background thread polls about once per second. Log line *contents* are
 //! never stored or logged: each line is classified and dropped immediately.
 
+use std::collections::BTreeMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
@@ -17,7 +18,8 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_SHARE_WRITE,
 };
 
-use yehan_core::contract::{ClientStage, GameEvent, Millis, EARLY_EXIT_MS};
+use yehan_core::contract::{ClientStage, Millis};
+use yehan_core::flow::ClientEvent;
 
 use crate::util::now_millis;
 use crate::ProcInfo;
@@ -26,7 +28,7 @@ use crate::ProcInfo;
 pub type StageClassifier = Arc<dyn Fn(&str) -> Option<ClientStage> + Send + Sync + 'static>;
 
 /// Event sink shared with the monitor thread.
-pub type EventSink = Box<dyn Fn(GameEvent) + Send + Sync + 'static>;
+pub type EventSink = Box<dyn Fn(ClientEvent) + Send + Sync + 'static>;
 
 /// Most bytes read from the log in one poll (the rest follows next poll).
 const MAX_READ_PER_POLL: u64 = 4 * 1024 * 1024;
@@ -191,93 +193,63 @@ fn file_identity(f: &std::fs::File) -> Option<(u32, u64)> {
 
 // ───────────────────────────── process tracker ─────────────────────────────
 
-#[derive(Clone, Debug)]
 struct Tracked {
-    pid: u32,
     exe: PathBuf,
     started_at: Millis,
-    /// Was running before the monitor's first look (夜函 did not launch it).
+    /// Was running before the monitor's first look (夜函 did not see it start).
     preexisting: bool,
-    window_seen: bool,
+    log: Option<LogTailer>,
 }
 
-/// Pure state machine turning process snapshots into `GameEvent`s.
+/// Compares process lists and keeps one entry per running client (多开).
 #[derive(Default)]
-pub(crate) struct Tracker {
-    current: Option<Tracked>,
+struct Tracker {
+    clients: BTreeMap<u32, Tracked>,
     /// At least one snapshot has been processed.
     looked: bool,
 }
 
-pub(crate) enum TrackerChange {
-    None,
-    Started {
-        exe: PathBuf,
-        started_at: Millis,
-        preexisting: bool,
-    },
-    Exited,
+impl Tracker {
+    fn step(&mut self, procs: &[ProcInfo], now: Millis, emit: &mut dyn FnMut(ClientEvent)) {
+        let preexisting = !std::mem::replace(&mut self.looked, true);
+        self.clients.retain(|pid, _| {
+            let alive = procs.iter().any(|p| p.pid == *pid);
+            if !alive {
+                emit(ClientEvent::Gone { pid: *pid });
+            }
+            alive
+        });
+        for p in procs {
+            self.clients.entry(p.pid).or_insert_with(|| {
+                let started_at = p.started_at.unwrap_or(now);
+                emit(ClientEvent::Appeared {
+                    pid: p.pid,
+                    since: started_at,
+                });
+                Tracked {
+                    exe: p.exe.clone(),
+                    started_at,
+                    preexisting,
+                    log: None,
+                }
+            });
+        }
+    }
 }
 
-impl Tracker {
-    pub(crate) fn current_exe(&self) -> Option<&Path> {
-        self.current.as_ref().map(|t| t.exe.as_path())
+/// The log a client writes to. `instance`: 0 for the first client, counting up (多开).
+fn log_of(client: &Tracked, instance: u32, classifier: &StageClassifier) -> Option<LogTailer> {
+    let path = crate::client_log_path(client.exe.parent()?, instance);
+    let mut log = LogTailer::new(path, classifier.clone());
+    if client.preexisting {
+        log.restart_at_end();
+    } else {
+        let not_before = client.started_at.saturating_sub(2_000).max(0) as u64;
+        log.restart(Some(
+            SystemTime::UNIX_EPOCH + Duration::from_millis(not_before),
+        ));
     }
-
-    pub(crate) fn step(
-        &mut self,
-        procs: &[ProcInfo],
-        now: Millis,
-        has_window: &dyn Fn(u32) -> bool,
-        emit: &mut dyn FnMut(GameEvent),
-    ) -> TrackerChange {
-        let first_look = !std::mem::replace(&mut self.looked, true);
-        if let Some(t) = &self.current {
-            if !procs.iter().any(|p| p.pid == t.pid) {
-                let mut ran = (now - t.started_at).max(0);
-                if t.preexisting {
-                    // "Failed to stay running" is only meaningful for a launch we saw.
-                    ran = ran.max(EARLY_EXIT_MS);
-                }
-                emit(GameEvent::ProcessExited {
-                    pid: t.pid,
-                    at: now,
-                    ran_for_ms: ran,
-                });
-                self.current = None;
-                return TrackerChange::Exited;
-            }
-        }
-        let mut change = TrackerChange::None;
-        if self.current.is_none() {
-            if let Some(p) = procs.first() {
-                let at = p.started_at.unwrap_or(now);
-                emit(GameEvent::ProcessStarted { pid: p.pid, at });
-                self.current = Some(Tracked {
-                    pid: p.pid,
-                    exe: p.exe.clone(),
-                    started_at: at,
-                    preexisting: first_look,
-                    window_seen: false,
-                });
-                change = TrackerChange::Started {
-                    exe: p.exe.clone(),
-                    started_at: at,
-                    preexisting: first_look,
-                };
-            }
-        }
-        if let Some(t) = &mut self.current {
-            if !t.window_seen && has_window(t.pid) {
-                t.window_seen = true;
-                emit(GameEvent::WindowShown {
-                    pid: t.pid,
-                    at: now,
-                });
-            }
-        }
-        change
-    }
+    Some(log)
 }
 
 // ───────────────────────────── monitor thread ─────────────────────────────
@@ -315,7 +287,7 @@ struct Shared {
 }
 
 /// Background monitor: polls processes and tails the client log (if enabled),
-/// invoking `sink` for every `GameEvent`. Stops (and joins) when dropped.
+/// invoking `sink` for every `ClientEvent`. Stops (and joins) when dropped.
 pub struct GameMonitor {
     shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
@@ -432,7 +404,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// Deliver one event; a panicking sink must not end the monitor thread.
-fn deliver(sink: &EventSink, event: GameEvent) {
+fn deliver(sink: &EventSink, event: ClientEvent) {
     if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sink(event))).is_err() {
         tracing::error!("处理游戏事件时出现内部错误，已继续监视");
     }
@@ -449,7 +421,6 @@ impl Drop for GameMonitor {
 
 fn run(shared: Arc<Shared>, sink: EventSink, options: MonitorOptions) {
     let mut tracker = Tracker::default();
-    let mut tailer: Option<LogTailer> = None;
     while !shared.stop.load(Ordering::SeqCst) {
         let (exe, observe_log, gen) = {
             let t = lock(&shared.target);
@@ -457,36 +428,19 @@ fn run(shared: Arc<Shared>, sink: EventSink, options: MonitorOptions) {
             (t.exe.clone(), t.observe_log, gen)
         };
         let procs = crate::process::find_game_processes(exe.as_deref());
-        let now = now_millis();
-        let mut emit = |e: GameEvent| deliver(&sink, e);
-        match tracker.step(&procs, now, &crate::window::has_visible_window, &mut emit) {
-            TrackerChange::Started {
-                exe,
-                started_at,
-                preexisting,
-            } => {
-                let log = exe.parent().map(crate::client_log_path);
-                tailer = log.map(|p| {
-                    let mut t = LogTailer::new(p, options.classifier.clone());
-                    if preexisting {
-                        t.restart_at_end();
-                    } else {
-                        let nb = SystemTime::UNIX_EPOCH
-                            + Duration::from_millis(started_at.saturating_sub(2_000).max(0) as u64);
-                        t.restart(Some(nb));
-                    }
-                    t
-                });
+        tracker.step(&procs, now_millis(), &mut |e| deliver(&sink, e));
+        for (pid, client) in &mut tracker.clients {
+            if !observe_log {
+                client.log = None;
+                continue;
             }
-            TrackerChange::Exited => tailer = None,
-            TrackerChange::None => {}
-        }
-        if observe_log && tracker.current_exe().is_some() {
-            if let Some(t) = tailer.as_mut() {
-                for stage in t.poll() {
-                    let at = now_millis();
-                    deliver(&sink, GameEvent::Stage { stage, at });
-                }
+            if client.log.is_none() {
+                // Known as soon as the client has opened its message window.
+                client.log = crate::window::client_instance(*pid)
+                    .and_then(|instance| log_of(client, instance, &options.classifier));
+            }
+            for stage in client.log.iter_mut().flat_map(LogTailer::poll) {
+                deliver(&sink, ClientEvent::Stage { pid: *pid, stage });
             }
         }
         shared.polled_gen.fetch_max(gen, Ordering::SeqCst);
@@ -515,84 +469,50 @@ mod tests {
     }
 
     #[test]
-    fn tracker_emits_start_window_exit() {
+    fn tracker_follows_several_clients() {
         let mut t = Tracker::default();
-        let mut ev = Vec::new();
-        let no_win = |_: u32| false;
-        let win = |_: u32| true;
-        t.step(&[], 1_000, &no_win, &mut |e| ev.push(e));
-        assert!(ev.is_empty());
-        t.step(&[proc(7, 900)], 1_000, &no_win, &mut |e| ev.push(e));
-        assert_eq!(ev, vec![GameEvent::ProcessStarted { pid: 7, at: 900 }]);
-        t.step(&[proc(7, 900)], 2_000, &win, &mut |e| ev.push(e));
-        t.step(&[proc(7, 900)], 3_000, &win, &mut |e| ev.push(e));
-        assert_eq!(ev[1], GameEvent::WindowShown { pid: 7, at: 2_000 });
-        assert_eq!(ev.len(), 2, "window reported once");
-        t.step(&[], 5_000, &win, &mut |e| ev.push(e));
+        let mut look = |procs: &[ProcInfo], now| {
+            let mut ev = Vec::new();
+            t.step(procs, now, &mut |e| ev.push(e));
+            ev
+        };
+        assert!(look(&[], 1_000).is_empty());
         assert_eq!(
-            ev[2],
-            GameEvent::ProcessExited {
-                pid: 7,
-                at: 5_000,
-                ran_for_ms: 4_100
-            }
+            look(&[proc(7, 900)], 1_000),
+            [ClientEvent::Appeared { pid: 7, since: 900 }]
         );
-        t.step(&[proc(9, 6_000)], 6_000, &no_win, &mut |e| ev.push(e));
-        assert_eq!(ev[3], GameEvent::ProcessStarted { pid: 9, at: 6_000 });
+        assert!(look(&[proc(7, 900)], 2_000).is_empty(), "reported once");
+        let mut unreadable = proc(9, 0);
+        unreadable.started_at = None;
+        assert_eq!(
+            look(&[proc(7, 900), unreadable], 3_000),
+            [ClientEvent::Appeared {
+                pid: 9,
+                since: 3_000
+            }]
+        );
+        assert_eq!(look(&[proc(9, 0)], 4_000), [ClientEvent::Gone { pid: 7 }]);
+        assert_eq!(look(&[], 5_000), [ClientEvent::Gone { pid: 9 }]);
+        assert!(!t.clients.contains_key(&9));
     }
 
-    /// 夜函 starts while the game is already running.
     #[test]
-    fn preexisting_game_is_reported_running_and_never_as_early_exit() {
-        // Started two hours ago: the real start time is reported, not "just now".
-        let mut t = Tracker::default();
-        let mut ev = Vec::new();
-        let win = |_: u32| true;
-        let now = 10_000_000;
-        let change = t.step(&[proc(7, now - 7_200_000)], now, &win, &mut |e| ev.push(e));
-        assert!(matches!(
-            change,
-            TrackerChange::Started {
-                preexisting: true,
-                ..
-            }
-        ));
-        assert_eq!(
-            ev,
-            vec![
-                GameEvent::ProcessStarted {
-                    pid: 7,
-                    at: now - 7_200_000
-                },
-                GameEvent::WindowShown { pid: 7, at: now },
-            ]
-        );
-
-        // Start time unreadable, closed two seconds after 夜函 opened.
-        let mut t = Tracker::default();
-        let mut ev = Vec::new();
-        let mut p = proc(8, 0);
-        p.started_at = None;
-        t.step(&[p], now, &win, &mut |e| ev.push(e));
-        t.step(&[], now + 2_000, &win, &mut |e| ev.push(e));
-        let Some(GameEvent::ProcessExited { ran_for_ms, .. }) = ev.last() else {
-            panic!("{ev:?}");
+    fn each_client_has_its_own_log() {
+        let c: StageClassifier = Arc::new(|_: &str| None);
+        let client = |preexisting| Tracked {
+            exe: PathBuf::from(r"D:\游戏 目录\dwrg.exe"),
+            started_at: 5_000,
+            preexisting,
+            log: None,
         };
-        assert!(*ran_for_ms >= EARLY_EXIT_MS);
-
-        // A game that appears later is a real launch and may still exit early.
-        let mut ev = Vec::new();
-        t.step(&[proc(9, now + 3_000)], now + 3_000, &win, &mut |e| {
-            ev.push(e)
-        });
-        t.step(&[], now + 5_000, &win, &mut |e| ev.push(e));
-        assert!(matches!(
-            ev.last(),
-            Some(GameEvent::ProcessExited {
-                ran_for_ms: 2_000,
-                ..
-            })
-        ));
+        let name = |i| log_of(&client(false), i, &c).unwrap().path().to_path_buf();
+        assert_eq!(name(0), PathBuf::from(r"D:\游戏 目录\log.txt"));
+        assert_eq!(name(1), PathBuf::from(r"D:\游戏 目录\log_inst1.txt"));
+        assert!(!log_of(&client(false), 0, &c).unwrap().skip_existing);
+        assert!(
+            log_of(&client(true), 0, &c).unwrap().skip_existing,
+            "old lines are the past"
+        );
     }
 
     #[test]
@@ -612,7 +532,7 @@ mod tests {
     #[test]
     fn panicking_sink_is_contained() {
         let sink: EventSink = Box::new(|_| panic!("sink"));
-        deliver(&sink, GameEvent::ProcessStarted { pid: 1, at: 0 });
+        deliver(&sink, ClientEvent::Gone { pid: 1 });
     }
 
     #[test]

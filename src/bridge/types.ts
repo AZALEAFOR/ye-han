@@ -171,15 +171,24 @@ export interface InstallationReport {
   checked_at: Millis;
 }
 
-export type GameRunState = "not_running" | "starting" | "running" | "exited_early";
-export type ClientStage = "unknown" | "booting" | "patching" | "sdk_ready" | "exiting";
+export type ClientStage =
+  | "unknown"
+  | "booting"
+  | "patching"
+  | "login_page"
+  | "signed_in"
+  | "choose_platform"
+  | "lobby"
+  | "exiting";
 
-export interface GameSnapshot {
-  run: GameRunState;
-  pid: number | null;
-  since: Millis | null;
+/** One running game client. Owner fields are null when it was not started by 夜函. */
+export interface GameClient {
+  pid: number;
+  since: Millis;
   stage: ClientStage;
-  window_found: boolean;
+  request_id: RequestId | null;
+  provider: ProviderRef | null;
+  profile_id: ProfileId | null;
 }
 
 export type NetworkState = "unknown" | "online" | "offline";
@@ -187,24 +196,27 @@ export type NetworkState = "unknown" | "online" | "offline";
 export type LoginPhase =
   | "idle"
   | "preparing"
+  | "signing_in"
   | "starting_game"
-  | "awaiting_client"
-  | "confirmed"
-  | "expired"
+  | "entering"
+  | "in_game"
+  | "signed_out"
   | "cancelled"
-  | "failed"
-  | "game_busy";
+  | "failed";
 
 export type FailureReason =
   | "game_not_found"
   | "install_invalid"
-  | "launch_failed"
-  | "exited_early"
   | "network_unavailable"
+  | "permission_declined"
+  | "platform_running"
+  | "sign_in_unavailable"
+  | "channel_refused"
+  | "launch_failed"
+  | "not_accepted"
+  | "exited_early"
   | "client_closed"
   | "internal";
-
-export type ResultSource = "none" | "user" | "client_log";
 
 export type UserAction =
   | "continue_login"
@@ -214,10 +226,8 @@ export type UserAction =
   | "cancel"
   | "focus_client"
   | "show_steps"
-  | "confirm_in_game"
-  | "report_expired"
-  | "relogin"
   | "retry"
+  | "relogin"
   | "switch_account"
   | "return_to_game"
   | "view_details";
@@ -232,7 +242,6 @@ export interface LoginSnapshot {
   started_at: Millis | null;
   updated_at: Millis | null;
   failure: FailureReason | null;
-  source: ResultSource;
   stalled: boolean;
   message: string;
   detail: string | null;
@@ -244,7 +253,8 @@ export interface AppSnapshot {
   revision: number;
   selection: Selection;
   login: LoginSnapshot;
-  game: GameSnapshot;
+  /** All running clients, oldest first. */
+  games: GameClient[];
   install: InstallationReport;
   network: NetworkState;
   status_tone: Tone;
@@ -317,7 +327,8 @@ export type UiEffect =
   | { kind: "open_channel_picker" }
   | { kind: "open_install_picker" }
   | { kind: "open_diagnostics" }
-  | { kind: "show_steps"; provider_id: string };
+  | { kind: "show_steps"; provider_id: string }
+  | { kind: "notice"; tone: Tone; text: string };
 
 export interface ActionOutcome {
   snapshot: AppSnapshot;

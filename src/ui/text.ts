@@ -4,6 +4,7 @@ import type {
   CapabilityKind,
   CapabilityLevel,
   ChannelId,
+  ClientStage,
   InstallIssue,
   InstallSource,
   InstallStatus,
@@ -37,6 +38,18 @@ export function ownershipLine(profile: Pick<Profile, "mode" | "channel" | "role_
   return profile.role_platform ? `${name} · ${PLATFORM_LABEL[profile.role_platform]}` : name;
 }
 
+/** What a running client is doing, as far as its own log tells. */
+export const CLIENT_STAGE: Record<ClientStage, string> = {
+  unknown: "运行中",
+  booting: "正在启动",
+  patching: "正在更新资源",
+  login_page: "在登录界面",
+  signed_in: "已登录",
+  choose_platform: "在选择角色平台",
+  lobby: "已进入游戏",
+  exiting: "正在关闭",
+};
+
 export const CAPABILITY_LEVEL_LABEL: Record<CapabilityLevel, string> = {
   direct: "直接支持",
   user_action: "需用户操作",
@@ -46,11 +59,11 @@ export const CAPABILITY_LEVEL_LABEL: Record<CapabilityLevel, string> = {
 
 export const CAPABILITY_KIND_LABEL: Record<CapabilityKind, string> = {
   select_channel: "选择渠道",
-  open_auth: "打开登录界面",
-  reuse_session: "沿用客户端登录状态",
+  open_auth: "打开登录窗口",
+  reuse_session: "记住账号",
   pick_account: "选择账号",
   reauth: "失效后重新登录",
-  confirm_result: "确认登录结果",
+  confirm_result: "判断登录结果",
 };
 
 export const VERIFICATION_LABEL: Record<VerificationStatus, string> = {
@@ -83,8 +96,8 @@ export function applicabilityText(a: Applicability): string {
 }
 
 export const ROUTE_LABEL = {
-  client_account: "在电脑客户端内用账号登录",
-  mobile_scan: "电脑客户端显示二维码，用手机扫码确认",
+  client_account: "在网易的登录窗口里用手机号、邮箱或扫码登录",
+  mobile_scan: "登录窗口显示二维码，用渠道版手机客户端扫码确认",
 } as const;
 
 export const INSTALL_STATUS: Record<InstallStatus, { label: string; tone: "ok" | "busy" | "warn" | "error" }> = {
@@ -117,6 +130,15 @@ export function formatTime(ms: number): string {
   const d = new Date(ms);
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/** 「刚刚」/「12 分钟」/「3 小时 5 分」 */
+export function formatRunning(since: number, now: number): string {
+  const min = Math.floor((now - since) / 60_000);
+  if (min < 1) return "刚刚启动";
+  if (min < 60) return `已运行 ${min} 分钟`;
+  const m = min % 60;
+  return `已运行 ${Math.floor(min / 60)} 小时${m ? ` ${m} 分` : ""}`;
 }
 
 export function formatBytes(n: number): string {

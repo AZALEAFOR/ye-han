@@ -98,6 +98,10 @@ export const api = {
   cancelLogin: (request_id: RequestId) => call<AppSnapshot>("cancel_login", { request_id }),
   perform: (action: UserAction, request_id: RequestId | null) =>
     call<ActionOutcome>("perform_action", { action, request_id }),
+  /** Bring one running client to the front. */
+  focusClient: (pid: number) => call<void>("focus_client", { pid }),
+  /** Remove the remembered account of a profile, or (null) of all logins without one. */
+  forgetAccount: (profile_id: ProfileId | null) => call<void>("forget_account", { profile_id }),
 
   // profiles
   listProfiles: () => call<Profile[]>("list_profiles"),

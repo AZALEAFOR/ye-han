@@ -22,6 +22,18 @@ function healthText(h: DataHealth): string {
   }
 }
 
+/** Log files are written in UTC; people compare them with their own clock. */
+function logTime(at: string): string {
+  const d = new Date(at);
+  if (Number.isNaN(d.getTime())) return at;
+  const n = (v: number, w = 2) => String(v).padStart(w, "0");
+  return `${n(d.getMonth() + 1)}-${n(d.getDate())} ${n(d.getHours())}:${n(d.getMinutes())}:${n(d.getSeconds())}.${n(d.getMilliseconds(), 3)}`;
+}
+
+const showNewest = (el: HTMLPreElement | null) => {
+  if (el) el.scrollTop = el.scrollHeight;
+};
+
 export function Diagnostics({ open, onClose }: { open: boolean; onClose: () => void }) {
   const titleId = useId();
   const [report, setReport] = useState<DiagnosticsReport | null>(null);
@@ -100,8 +112,8 @@ export function Diagnostics({ open, onClose }: { open: boolean; onClose: () => v
               ))}
             </ul>
             <h3 className="section-label">最近日志（已脱敏）</h3>
-            <pre className="logbox" tabIndex={0} aria-label="最近日志">
-              {r.recent.length === 0 ? "（暂无）" : r.recent.map((l) => `${l.at}  ${l.level.padEnd(5)} ${l.target}  ${l.message}`).join("\n")}
+            <pre className="logbox" ref={showNewest} tabIndex={0} aria-label="最近日志">
+              {r.recent.length === 0 ? "（暂无）" : r.recent.map((l) => `${logTime(l.at)}  ${l.level.padEnd(5)} ${l.target}  ${l.message}`).join("\n")}
             </pre>
           </>
         )}

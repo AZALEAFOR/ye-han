@@ -3,8 +3,9 @@
 use windows_sys::core::BOOL;
 use windows_sys::Win32::Foundation::{HWND, LPARAM};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetWindow, GetWindowLongW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
-    SetForegroundWindow, ShowWindowAsync, GWL_EXSTYLE, GW_OWNER, SW_RESTORE, WS_EX_TOOLWINDOW,
+    EnumWindows, FindWindowExW, GetClassNameW, GetWindow, GetWindowLongW, GetWindowThreadProcessId,
+    IsIconic, IsWindowVisible, SetForegroundWindow, ShowWindowAsync, GWL_EXSTYLE, GW_OWNER,
+    HWND_MESSAGE, SW_RESTORE, WS_EX_TOOLWINDOW,
 };
 
 struct EnumCtx<'a> {
@@ -51,8 +52,39 @@ pub(crate) fn main_windows(pids: &[u32]) -> Vec<HWND> {
     ctx.found
 }
 
-pub(crate) fn has_visible_window(pid: u32) -> bool {
-    !main_windows(&[pid]).is_empty()
+/// Class of the window a game client exchanges messages with its launcher through; the
+/// client's number follows (0 for the first one, counting up while others run).
+const CLIENT_WINDOW: &str = "LHMW_FG_clientFGph55_i";
+
+/// Which of several running clients `pid` is. `None` until it has opened that window.
+pub(crate) fn client_instance(pid: u32) -> Option<u32> {
+    let mut window: HWND = std::ptr::null_mut();
+    // Far more message-only windows than any session has; ends the walk if one of them
+    // vanishes meanwhile and it starts over.
+    for _ in 0..20_000 {
+        // SAFETY: walks the message-only windows; `window` came from the previous step.
+        window = unsafe { FindWindowExW(HWND_MESSAGE, window, std::ptr::null(), std::ptr::null()) };
+        if window.is_null() {
+            return None;
+        }
+        let mut owner = 0u32;
+        // SAFETY: valid out-pointer; a vanished window yields 0.
+        unsafe { GetWindowThreadProcessId(window, &mut owner) };
+        if owner != pid {
+            continue;
+        }
+        let mut buf = [0u16; 64];
+        // SAFETY: the buffer's length is passed along.
+        let n = unsafe { GetClassNameW(window, buf.as_mut_ptr(), buf.len() as i32) };
+        let class = String::from_utf16_lossy(&buf[..n.max(0) as usize]);
+        if let Some(instance) = class
+            .strip_prefix(CLIENT_WINDOW)
+            .and_then(|n| n.parse().ok())
+        {
+            return Some(instance);
+        }
+    }
+    None
 }
 
 /// Restore (if minimised) and bring the first main window of `pids` to the front.
@@ -81,7 +113,8 @@ mod tests {
 
     #[test]
     fn no_windows_for_unknown_pid() {
-        assert!(!has_visible_window(0xFFFF_FFF0));
+        assert!(main_windows(&[0xFFFF_FFF0]).is_empty());
+        assert_eq!(client_instance(0xFFFF_FFF0), None);
         assert!(!focus_first(&[]));
     }
 }

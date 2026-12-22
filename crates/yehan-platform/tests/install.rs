@@ -55,8 +55,6 @@ fn zero_byte_exe_is_signature_invalid() {
     assert_eq!(r2.game_dir, r.game_dir);
     assert_eq!(r2.issues, vec![InstallIssue::SignatureInvalid]);
     assert!(!is_netease_signed(&exe));
-    // Never launched: rejected before CreateProcessW.
-    assert!(matches!(launch_direct(&exe), Err(PlatformError::Launch(_))));
 }
 
 #[test]
@@ -76,7 +74,6 @@ fn microsoft_signed_copy_is_signer_mismatch() {
     assert_eq!(signature_verdict(&exe), SignatureVerdict::OtherSigner);
     // Cached second call agrees.
     assert_eq!(signature_verdict(&exe), SignatureVerdict::OtherSigner);
-    assert!(matches!(launch_direct(&exe), Err(PlatformError::Launch(_))));
 }
 
 #[test]

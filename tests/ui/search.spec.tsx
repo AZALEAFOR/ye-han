@@ -20,8 +20,8 @@ describe("channel search", () => {
   it("matches aliases and pinyin initials", () => {
     expect(names("blbl")).toEqual(["哔哩哔哩"]);
     expect(names("xm")).toEqual(["小米"]);
-    expect(names("百度")).toEqual(["百度旧版"]);
-    expect(names("Ｑｑ")).toContain("QQ 登录"); // full-width input
+    expect(names("百度")).toEqual(["百度（旧版）"]);
+    expect(names("Ｑｑ")).toContain("应用宝 · QQ"); // full-width input
   });
   it("returns nothing for an unknown query and everything for an empty one", () => {
     expect(names("zzzz")).toEqual([]);

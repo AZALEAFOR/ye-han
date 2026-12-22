@@ -9,7 +9,7 @@ import { CAPABILITY_KIND_LABEL, CAPABILITY_LEVEL_LABEL, ROUTE_LABEL, applicabili
 
 const LEVEL_TONE: Record<CapabilityLevel, string> = { direct: "ok", user_action: "info", unverified: "muted", unavailable: "off" };
 
-export function StepsDialog({ provider, switching, onClose }: { provider: ProviderInfo | null; switching: boolean; onClose: () => void }) {
+export function StepsDialog({ provider, onClose }: { provider: ProviderInfo | null; onClose: () => void }) {
   const titleId = useId();
   const p = provider;
   return (
@@ -21,7 +21,7 @@ export function StepsDialog({ provider, switching, onClose }: { provider: Provid
             <span className="panel__divider" aria-hidden="true" />
             <div className="steps__heading">
               <h2 id={titleId} className="panel__title serif">
-                {switching ? SERIF.switchSteps : SERIF.steps}
+                {SERIF.steps}
               </h2>
               <p className="steps__provider">
                 {p.display_name}
@@ -38,11 +38,6 @@ export function StepsDialog({ provider, switching, onClose }: { provider: Provid
           </header>
           <div className="panel__body steps__body">
             <p className="steps__route">{ROUTE_LABEL[p.route]}</p>
-            {switching && (
-              <div className="callout">
-                游戏正在运行，当前角色还没有确认。夜函不会结束游戏：请先在游戏内退出当前账号回到登录界面，再按下面的步骤登录所选档案。
-              </div>
-            )}
             <ol className="guide">
               {p.guide.map((g, i) => (
                 <li key={i}>

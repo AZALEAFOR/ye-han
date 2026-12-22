@@ -3,8 +3,10 @@
 use std::path::Path;
 
 use windows_sys::Win32::Foundation::{GetLastError, ERROR_CANCELLED};
+use windows_sys::Win32::System::Threading::GetProcessId;
 use windows_sys::Win32::UI::Shell::{
-    ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW,
+    ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS,
+    SHELLEXECUTEINFOW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -42,19 +44,7 @@ pub fn is_allowed_url(url: &str) -> bool {
 
 /// `ShellExecuteExW(open, file)` on a private COM thread, synchronous, no error UI.
 pub(crate) fn shell_open(file: &std::ffi::OsStr) -> Result<()> {
-    execute(file, None).map_err(PlatformError::Os)
-}
-
-/// Start a program whose manifest demands administrator rights. Windows shows its own
-/// elevation prompt; returns when the user has answered it.
-pub(crate) fn start_elevated(exe: &Path, dir: &Path) -> Result<()> {
-    execute(exe.as_os_str(), Some(dir)).map_err(PlatformError::Launch)
-}
-
-fn execute(file: &std::ffi::OsStr, dir: Option<&Path>) -> std::result::Result<(), String> {
-    let file = wide(file);
-    let dir = dir.map(wide);
-    let verb = wide("open");
+    let (file, verb) = (wide(file), wide("open"));
     let res = with_com_thread(move || {
         // SAFETY: zeroed POD; cbSize set below as required.
         let mut sei: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
@@ -62,21 +52,62 @@ fn execute(file: &std::ffi::OsStr, dir: Option<&Path>) -> std::result::Result<()
         sei.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
         sei.lpVerb = verb.as_ptr();
         sei.lpFile = file.as_ptr();
-        sei.lpDirectory = dir.as_ref().map_or(std::ptr::null(), |d| d.as_ptr());
         sei.nShow = SW_SHOWNORMAL;
-        // SAFETY: `verb`/`file`/`dir` are NUL-terminated and live until the call returns;
+        // SAFETY: `verb`/`file` are NUL-terminated and live until the call returns;
         // SEE_MASK_NOCLOSEPROCESS is not set, so no process handle is returned to close.
-        let ok = unsafe { ShellExecuteExW(&mut sei) };
-        // SAFETY: reads the thread's last error, set by the call directly above.
-        if ok == 0 && unsafe { GetLastError() } == ERROR_CANCELLED {
-            Err("你没有允许 Windows 的权限提示".to_string())
-        } else if ok == 0 {
-            Err(crate::util::last_error_text("系统未能打开目标"))
-        } else {
-            Ok(())
+        if unsafe { ShellExecuteExW(&mut sei) } != 0 {
+            return Ok(());
         }
+        // SAFETY: reads the thread's last error, set by the call directly above.
+        Err(if unsafe { GetLastError() } == ERROR_CANCELLED {
+            "你没有允许 Windows 的权限提示".to_string()
+        } else {
+            crate::util::last_error_text("系统未能打开目标")
+        })
     });
     res.unwrap_or_else(|| Err("无法创建系统调用线程".into()))
+        .map_err(PlatformError::Os)
+}
+
+/// Why a program could not be started with administrator rights.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ElevateError {
+    /// The user answered 「否」 in the Windows prompt.
+    Declined,
+    Failed(String),
+}
+
+/// Start `exe args` with administrator rights through the Windows prompt and return
+/// its process id. Blocks until the user has answered.
+pub(crate) fn start_self_elevated(
+    exe: &Path,
+    args: &str,
+) -> std::result::Result<u32, ElevateError> {
+    let (file, args, verb) = (wide(exe.as_os_str()), wide(args), wide("runas"));
+    let res = with_com_thread(move || {
+        // SAFETY: zeroed POD; cbSize set below as required.
+        let mut sei: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
+        sei.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
+        sei.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI | SEE_MASK_NOCLOSEPROCESS;
+        sei.lpVerb = verb.as_ptr();
+        sei.lpFile = file.as_ptr();
+        sei.lpParameters = args.as_ptr();
+        sei.nShow = SW_SHOWNORMAL;
+        // SAFETY: the strings are NUL-terminated and live until the call returns.
+        if unsafe { ShellExecuteExW(&mut sei) } == 0 {
+            // SAFETY: reads the thread's last error, set by the call directly above.
+            return Err(if unsafe { GetLastError() } == ERROR_CANCELLED {
+                ElevateError::Declined
+            } else {
+                ElevateError::Failed(crate::util::last_error_text("系统未能启动程序"))
+            });
+        }
+        let process = crate::util::OwnedHandle::new(sei.hProcess)
+            .ok_or_else(|| ElevateError::Failed("系统没有返回进程".into()))?;
+        // SAFETY: valid process handle owned above.
+        Ok(unsafe { GetProcessId(process.raw()) })
+    });
+    res.unwrap_or_else(|| Err(ElevateError::Failed("无法创建系统调用线程".into())))
 }
 
 pub(crate) fn open_allowed_url(url: &str) -> Result<()> {

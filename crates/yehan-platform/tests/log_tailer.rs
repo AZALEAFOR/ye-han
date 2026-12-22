@@ -15,7 +15,7 @@ fn fake() -> StageClassifier {
         } else if line.contains("PATCH") {
             Some(ClientStage::Patching)
         } else if line.contains("SDK") {
-            Some(ClientStage::SdkReady)
+            Some(ClientStage::LoginPage)
         } else if line.contains("EXIT") {
             Some(ClientStage::Exiting)
         } else {
@@ -50,7 +50,10 @@ fn append_partial_and_dedupe() {
     append(&log, "PAT");
     assert!(t.poll().is_empty(), "partial line waits");
     append(&log, "CH ok\nSDK\nSDK again\n");
-    assert_eq!(t.poll(), vec![ClientStage::Patching, ClientStage::SdkReady]);
+    assert_eq!(
+        t.poll(),
+        vec![ClientStage::Patching, ClientStage::LoginPage]
+    );
 
     // Invalid UTF-8 is tolerated.
     append(&log, "\u{0}");
@@ -75,7 +78,7 @@ fn truncate_rereads_from_start() {
     t.restart(None);
     assert_eq!(t.poll(), vec![ClientStage::Booting, ClientStage::Patching]);
     std::fs::write(&log, "SDK\n").unwrap(); // shrinks
-    assert_eq!(t.poll(), vec![ClientStage::SdkReady]);
+    assert_eq!(t.poll(), vec![ClientStage::LoginPage]);
 }
 
 #[test]
@@ -106,7 +109,7 @@ fn new_process_restart_and_stale_log() {
     t.restart(Some(SystemTime::now() + Duration::from_secs(5)));
     assert!(t.poll().is_empty(), "stale content skipped");
     append(&log, "SDK\n");
-    assert_eq!(t.poll(), vec![ClientStage::SdkReady]);
+    assert_eq!(t.poll(), vec![ClientStage::LoginPage]);
 
     // Restart without staleness: everything re-read, stage reported again.
     t.restart(None);
@@ -115,7 +118,7 @@ fn new_process_restart_and_stale_log() {
         vec![
             ClientStage::Booting,
             ClientStage::Exiting,
-            ClientStage::SdkReady
+            ClientStage::LoginPage
         ]
     );
 }

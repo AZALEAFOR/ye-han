@@ -16,17 +16,21 @@ export function ManageProfiles({
   onClose,
   profiles,
   providers,
+  currentId,
   readOnly,
   onEdit,
   onAdd,
+  onSelect,
 }: {
   open: boolean;
   onClose: () => void;
   profiles: Profile[];
   providers: ProviderInfo[];
+  currentId: string | null;
   readOnly: boolean;
   onEdit: (p: Profile) => void;
   onAdd: () => void;
+  onSelect: (p: Profile) => void;
 }) {
   const titleId = useId();
   const [order, setOrder] = useState<Profile[]>(profiles);
@@ -64,6 +68,17 @@ export function ManageProfiles({
   };
 
   const remove = async (p: Profile) => {
+    const place = order.findIndex((x) => x.id === p.id);
+    const wasCurrent = p.id === currentId;
+    // Undo means as if nothing had happened: same place in the list, same selection.
+    const undo = async () => {
+      const back = await api.restoreProfile(p.id);
+      const ids = (await api.listProfiles()).map((x) => x.id).filter((id) => id !== p.id);
+      ids.splice(place, 0, p.id);
+      await api.reorderProfiles(ids);
+      if (wasCurrent) onSelect(back);
+      await loadRemoved();
+    };
     try {
       await api.removeProfile(p.id);
       void loadRemoved();
@@ -72,9 +87,7 @@ export function ManageProfiles({
         tone: "neutral",
         action: {
           label: "撤销",
-          run: () => {
-            api.restoreProfile(p.id).then(loadRemoved).catch(reportError);
-          },
+          run: () => void undo().catch(reportError),
         },
       });
     } catch (e) {
@@ -103,7 +116,7 @@ export function ManageProfiles({
         </button>
       </header>
       <div className="sheet__body">
-        <p className="sheet__lead">移除只删除本机的备注，不影响真实账号。拖动或用上移、下移调整顺序。</p>
+        <p className="sheet__lead">移除只影响本机：30 天内可以恢复，之后连同保存的登录一起删除，真实账号不受影响。拖动或用上移、下移调整顺序。</p>
         {order.length === 0 ? (
           <p className="empty">还没有账号档案。</p>
         ) : (

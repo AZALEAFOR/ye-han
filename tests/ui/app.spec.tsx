@@ -76,4 +76,27 @@ describe("home window", () => {
     await user.keyboard("{ArrowLeft}");
     await waitFor(() => expect(select).toHaveBeenLastCalledWith({ mode: "official", profile_id: "p-wanfeng", channel: null }));
   });
+
+  it("lists all running games and brings the chosen one to the front", async () => {
+    window.history.replaceState(null, "", "?scenario=two-games");
+    try {
+      const user = userEvent.setup();
+      const m = await load();
+      const focus = vi.spyOn(m.api, "focusClient");
+      const begin = vi.spyOn(m.api, "beginLogin");
+      render(<m.App store={new m.Store()} />);
+      // A third account can be started next to the two games.
+      await screen.findByRole("button", { name: /当前：雾岛/ });
+      expect(screen.getByRole("button", { name: "继续登录" })).toBeTruthy();
+      expect(screen.getByText("2 个游戏运行中")).toBeTruthy();
+      await user.click(screen.getByRole("button", { name: "运行中的游戏" }));
+      const dialog = await screen.findByRole("dialog", { name: "运行中的游戏" });
+      expect(within(dialog).getByRole("button", { name: /晚枫/ }).textContent).toContain("已运行 1 小时 5 分");
+      await user.click(within(dialog).getByRole("button", { name: /来信/ }));
+      expect(focus).toHaveBeenCalledWith(18_856);
+      expect(begin).not.toHaveBeenCalled();
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
+  });
 });

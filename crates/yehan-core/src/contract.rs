@@ -142,9 +142,9 @@ pub enum ProviderCategory {
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum LoginRoute {
-    /// Log in inside the PC client with a NetEase account (手机号/邮箱/网易账号).
+    /// NetEase's login window: phone, e-mail or QR with a NetEase account.
     ClientAccount,
-    /// The PC client shows a QR code; the user scans it with this channel's
+    /// NetEase's login window shows a QR code; the user scans it with this channel's
     /// mobile game client that is signed in to the wanted account.
     MobileScan,
 }
@@ -274,7 +274,7 @@ pub struct Profile {
     pub created_at: Millis,
     pub updated_at: Millis,
     pub last_selected_at: Option<Millis>,
-    /// Last time the USER confirmed entering the game with this profile.
+    /// Last time the game client reported a sign-in for this profile.
     pub last_confirmed_at: Option<Millis>,
     /// Soft-delete marker; restorable until purged.
     pub deleted_at: Option<Millis>,
@@ -440,68 +440,48 @@ pub struct InstallationReport {
 
 // ─────────────────────────────── game runtime ───────────────────────────────
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum GameRunState {
-    #[default]
-    NotRunning,
-    /// Process exists but no top-level window yet.
-    Starting,
-    Running,
-    /// Exited within `EARLY_EXIT_MS` of starting.
-    ExitedEarly,
-}
-
-/// Client stage observed read-only from the game's own `log.txt`.
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+/// How far one game client has come, read-only from its own log file.
+/// Declared in the order a start passes through them.
+#[derive(
+    Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum ClientStage {
     #[default]
     Unknown,
-    /// Engine window initialising (`[NeoXWindow::Initialize]`).
+    /// Engine window initialising.
     Booting,
-    /// Hotfix / resource patching (`hotfix_mgr`, `patch_main set_state`).
+    /// Hotfix / resource patching.
     Patching,
-    /// UniSDK initialised (`[init_unisdk] result=success`) — the client can show its login UI.
-    SdkReady,
-    /// The client is shutting down (`game.on_exit()`).
+    /// The login page is on screen.
+    LoginPage,
+    /// The client's own SDK reported a successful sign-in.
+    SignedIn,
+    /// The client asks whether to play an Android or an iOS role.
+    ChoosePlatform,
+    /// The player is in the game lobby.
+    Lobby,
+    /// The client is shutting down.
     Exiting,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
-pub struct GameSnapshot {
-    pub run: GameRunState,
-    pub pid: Option<u32>,
-    pub since: Option<Millis>,
-    pub stage: ClientStage,
-    pub window_found: bool,
-}
-
-/// Inputs from the Windows layer about the game process.
+/// One running game client.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum GameEvent {
-    ProcessStarted {
-        pid: u32,
-        at: Millis,
-    },
-    WindowShown {
-        pid: u32,
-        at: Millis,
-    },
-    ProcessExited {
-        pid: u32,
-        at: Millis,
-        ran_for_ms: i64,
-    },
-    Stage {
-        stage: ClientStage,
-        at: Millis,
-    },
+pub struct GameClient {
+    pub pid: u32,
+    pub since: Millis,
+    pub stage: ClientStage,
+    /// The entry it belongs to; `None` when it was not started by 夜函.
+    pub request_id: Option<RequestId>,
+    pub provider: Option<ProviderRef>,
+    pub profile_id: Option<ProfileId>,
 }
 
 pub const EARLY_EXIT_MS: i64 = 8_000;
+/// Opening the login window normally takes about a second.
 pub const STALL_AFTER_MS: i64 = 15_000;
+/// Starting the client takes about five seconds, longer when it updates itself.
+pub const GAME_STALL_AFTER_MS: i64 = 60_000;
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
@@ -519,20 +499,20 @@ pub enum NetworkState {
 pub enum LoginPhase {
     #[default]
     Idle,
-    /// Checking installation / network before launching.
+    /// Checking the network and opening NetEase's login window.
     Preparing,
-    /// Game process launched or detected; waiting for its window / stage.
+    /// The login window is on screen; the user signs in there.
+    SigningIn,
+    /// Signed in; the game is starting and has not asked for the sign-in yet.
     StartingGame,
-    /// The client is up; the user completes the official login inside it.
-    AwaitingClient,
-    /// The user confirmed in the launcher that they reached the game with this selection.
-    Confirmed,
-    /// The client reported (or the user reported) that the login expired.
-    Expired,
+    /// The game has got the sign-in and is processing it.
+    Entering,
+    /// The game client itself reported a successful sign-in.
+    InGame,
+    /// The client is running but back on its login page, waiting for a sign-in.
+    SignedOut,
     Cancelled,
     Failed,
-    /// The game is already running and the current role is unknown for the new selection.
-    GameBusy,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -540,31 +520,29 @@ pub enum LoginPhase {
 pub enum FailureReason {
     GameNotFound,
     InstallInvalid,
-    LaunchFailed,
-    ExitedEarly,
     NetworkUnavailable,
-    /// The client was closed before any result.
+    /// The Windows permission prompt was declined.
+    PermissionDeclined,
+    /// 发烧平台 is running and already serves the game.
+    PlatformRunning,
+    /// NetEase's login window could not be opened or stopped working.
+    SignInUnavailable,
+    /// The channel account could not be confirmed.
+    ChannelRefused,
+    LaunchFailed,
+    /// The game did not accept the sign-in.
+    NotAccepted,
+    ExitedEarly,
+    /// The client was closed before it reported a sign-in.
     ClientClosed,
     Internal,
-}
-
-/// Who asserted the current login result. `Verified` sources are never invented.
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum ResultSource {
-    #[default]
-    None,
-    /// The user told the launcher (e.g. "我已进入游戏", "客户端提示过期").
-    User,
-    /// Derived from the client's own log.
-    ClientLog,
 }
 
 /// Every button the workflow can offer. The UI maps these to labels.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum UserAction {
-    /// 继续登录 / 使用官服登录 (starts `begin_login`).
+    /// 进入游戏: opens the login window (or uses the remembered account), then the game.
     ContinueLogin,
     /// 选择渠道 (opens the channel picker; no side effect in Rust).
     PickChannel,
@@ -572,23 +550,19 @@ pub enum UserAction {
     ChooseInstall,
     /// 重新检测
     Redetect,
-    /// 取消 / 取消等待
+    /// 取消
     Cancel,
-    /// 返回登录窗口 (focus the client window)
+    /// 返回登录窗口
     FocusClient,
-    /// 查看登录步骤 / 查看切换步骤
+    /// 登录步骤
     ShowSteps,
-    /// 我已进入游戏 (user-asserted confirmation)
-    ConfirmInGame,
-    /// 客户端提示登录过期 (user-asserted expiry)
-    ReportExpired,
-    /// 重新登录
-    Relogin,
     /// 重试
     Retry,
+    /// 重新登录 (open the login window again for a client that is still running)
+    Relogin,
     /// 切换账号 (opens the profile picker)
     SwitchAccount,
-    /// 返回游戏 (focus a running game)
+    /// 返回游戏 (focus this profile's client)
     ReturnToGame,
     /// 查看详情 (diagnostics)
     ViewDetails,
@@ -613,8 +587,7 @@ pub struct LoginSnapshot {
     pub started_at: Option<Millis>,
     pub updated_at: Option<Millis>,
     pub failure: Option<FailureReason>,
-    pub source: ResultSource,
-    /// True once `STALL_AFTER_MS` passed without progress ("没有看到登录窗口？").
+    /// True once nothing has happened for longer than usual.
     pub stalled: bool,
     /// One short Chinese sentence for the status line / notice.
     pub message: String,
@@ -630,8 +603,10 @@ pub struct AppSnapshot {
     /// Increments on every change; the UI drops snapshots older than the one it has.
     pub revision: u64,
     pub selection: Selection,
+    /// The entry that belongs to the current selection.
     pub login: LoginSnapshot,
-    pub game: GameSnapshot,
+    /// All running clients, oldest first (多开).
+    pub games: Vec<GameClient>,
     pub install: InstallationReport,
     pub network: NetworkState,
     pub status_tone: Tone,

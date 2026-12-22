@@ -23,6 +23,7 @@ yehan-core.workspace = true
 yehan-store.workspace = true
 yehan-diag.workspace = true
 yehan-platform.workspace = true
+yehan-mpay.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

@@ -98,6 +98,15 @@ const BUSY_TIMEOUT: Duration = Duration::from_secs(3);
 const PROFILE_COLS: &str = "id, remark, note, mode, channel, role_platform, avatar, sort_order, \
      created_at, updated_at, last_selected_at, last_confirmed_at, deleted_at";
 
+/// A game client 夜函 started, see [`Store::set_running`].
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct RunningClient {
+    pub pid: u32,
+    /// Process start time; a reused pid has another one.
+    pub since: Millis,
+    pub selection: Selection,
+}
+
 pub struct Store {
     conn: Connection,
     dir: PathBuf,
@@ -575,7 +584,8 @@ impl Store {
         fetch_live(&tx, id)?;
         check_duplicate(&tx, &input, Some(id))?;
         tx.execute(
-            "UPDATE profiles SET remark = ?2, note = ?3, mode = ?4, channel = ?5,
+            "UPDATE profiles SET
+                 remark = ?2, note = ?3, mode = ?4, channel = ?5,
                  role_platform = ?6, avatar = ?7, updated_at = ?8
              WHERE id = ?1",
             params![
@@ -634,14 +644,15 @@ impl Store {
         tx.commit()?;
         Ok(p)
     }
-    /// Permanently drop soft-deleted rows older than `before`.
-    pub fn purge_removed(&mut self, before: Millis) -> Result<usize> {
+    /// Permanently drop soft-deleted rows older than `before`. Returns their ids, so that
+    /// the caller can remove what else belongs to them.
+    pub fn purge_removed(&mut self, before: Millis) -> Result<Vec<ProfileId>> {
         self.ensure_writable()?;
-        let n = self.conn.execute(
-            "DELETE FROM profiles WHERE deleted_at IS NOT NULL AND deleted_at < ?1",
-            [before],
+        let mut stmt = self.conn.prepare(
+            "DELETE FROM profiles WHERE deleted_at IS NOT NULL AND deleted_at < ?1 RETURNING id",
         )?;
-        Ok(n)
+        let ids = stmt.query_map([before], |r| r.get(0))?;
+        Ok(ids.collect::<rusqlite::Result<_>>()?)
     }
     /// `ids` = full ordered list of live profile ids.
     pub fn reorder(&mut self, ids: &[ProfileId]) -> Result<()> {
@@ -672,7 +683,32 @@ impl Store {
         tx.commit()?;
         Ok(())
     }
-    /// Record that the user confirmed entering the game with this profile.
+    /// Clients started for an account, so that a restarted 夜函 still knows them.
+    pub fn set_running(&mut self, clients: &[RunningClient]) -> Result<()> {
+        self.ensure_writable()?;
+        let json = serde_json::to_string(clients).map_err(|e| StoreError::Db(e.to_string()))?;
+        self.conn.execute(
+            "INSERT INTO meta(key, value) VALUES ('running_clients', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            [json],
+        )?;
+        Ok(())
+    }
+
+    /// Unreadable data counts as "none".
+    pub fn running(&self) -> Vec<RunningClient> {
+        self.conn
+            .query_row(
+                "SELECT value FROM meta WHERE key = 'running_clients'",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .ok()
+            .and_then(|json| serde_json::from_str(&json).ok())
+            .unwrap_or_default()
+    }
+
+    /// Record that the game reported a sign-in for this profile.
     pub fn mark_confirmed(&mut self, id: &str, at: Millis) -> Result<()> {
         self.ensure_writable()?;
         let tx = self.conn.transaction()?;

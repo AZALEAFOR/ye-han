@@ -16,6 +16,7 @@ use yehan_core::flow::FlowInput;
 use yehan_store::{Store, StoreError};
 
 use crate::desktop;
+use crate::entry;
 use crate::runtime::{self, now_ms, Shared, UiEffect};
 
 type CmdResult<T> = Result<T, CommandError>;
@@ -193,28 +194,12 @@ async fn select(app: AppHandle, selection: Selection) -> CmdResult<AppSnapshot> 
 
 fn begin_input(app: &AppHandle) -> CmdResult<FlowInput> {
     let state = st(app);
-    // Held throughout: the selection cannot change between the two reads below.
-    let store = state.store();
-    let selection = state.core().selection.clone();
-    let provider = match (selection.mode, selection.channel) {
-        (ServerMode::Official, _) => ProviderRef::Official,
-        (ServerMode::Channel, Some(channel)) => ProviderRef::Channel { channel },
-        (ServerMode::Channel, None) => {
-            return Err(err("channel_required", "请先选择账号所属渠道。"));
-        }
-    };
-    let role_platform = selection
-        .profile_id
-        .as_deref()
-        .and_then(|id| store.get_profile(id).ok())
-        .and_then(|p| p.role_platform);
     let core = state.core();
+    if core.selection.mode == ServerMode::Channel && core.selection.channel.is_none() {
+        return Err(err("channel_required", "请先选择账号所属渠道。"));
+    }
     Ok(FlowInput::Begin {
-        selection,
-        provider,
-        install: core.install.clone(),
         network_check: core.settings.network_check,
-        role_platform,
     })
 }
 
@@ -239,7 +224,9 @@ async fn begin_login(app: AppHandle) -> CmdResult<AppSnapshot> {
 
 #[tauri::command(rename_all = "snake_case")]
 async fn cancel_login(app: AppHandle, request_id: RequestId) -> CmdResult<AppSnapshot> {
-    runtime::feed(&app, FlowInput::Cancel { request_id });
+    let action = UserAction::Cancel;
+    let request_id = Some(request_id);
+    runtime::feed(&app, FlowInput::User { request_id, action });
     Ok(runtime::snapshot(&app))
 }
 
@@ -255,28 +242,16 @@ async fn perform_action(
     action: UserAction,
     request_id: Option<RequestId>,
 ) -> CmdResult<ActionOutcome> {
-    // Actions that start a new attempt need a settled installation report.
-    if matches!(
-        action,
-        UserAction::ContinueLogin | UserAction::Relogin | UserAction::Retry
-    ) {
+    // These two start with the current selection, settings and installation. A button of an
+    // outdated view goes to the state machine, which drops it.
+    let input = if matches!(action, UserAction::ContinueLogin | UserAction::Retry) {
         settled_install(&app).await?;
-    }
-    // ContinueLogin / Retry / Relogin without an active request start a fresh attempt
-    // with the current settings and installation (never replay stale parameters).
-    let fresh = matches!(
-        action,
-        UserAction::ContinueLogin | UserAction::Retry | UserAction::Relogin
-    );
-    // A button of an outdated view goes to the state machine, which drops it.
-    let fresh = fresh && {
-        let state = st(&app);
-        let core = state.core();
-        core.flow.active_request().is_none()
-            && (request_id.is_none() || request_id == core.flow.login().request_id)
-    };
-    let input = if fresh {
-        begin_input(&app)?
+        let shown = st(&app).core().flow.login().request_id;
+        if request_id.is_some() && request_id != shown {
+            FlowInput::User { request_id, action }
+        } else {
+            begin_input(&app)?
+        }
     } else {
         FlowInput::User { request_id, action }
     };
@@ -285,6 +260,49 @@ async fn perform_action(
         snapshot: runtime::snapshot(&app),
         ui,
     })
+}
+
+/// Bring one of the running clients to the front (多开).
+#[tauri::command(rename_all = "snake_case")]
+async fn focus_client(app: AppHandle, pid: u32) -> CmdResult<()> {
+    let known = st(&app).core().flow.games().iter().any(|g| g.pid == pid);
+    if !known {
+        return Err(err("not_running", "这个游戏窗口已经关闭。"));
+    }
+    blocking(&app, "切换窗口时出错，请重试。", move |_| {
+        if yehan_platform::focus_process_window(pid) {
+            Ok(())
+        } else {
+            Err(err("no_window", "游戏窗口还没有出现，请稍候。"))
+        }
+    })
+    .await
+}
+
+/// Remove the account NetEase's component remembers for a profile, or (without an id) for
+/// logins without a profile. The next login asks for an account again.
+#[tauri::command(rename_all = "snake_case")]
+async fn forget_account(app: AppHandle, profile_id: Option<ProfileId>) -> CmdResult<()> {
+    blocking(&app, "清除登录时出错，请重试。", move |app| {
+        let state = st(app);
+        if let Some(id) = &profile_id {
+            state.store().get_profile(id).map_err(store_err)?;
+        }
+        if state.core().flow.in_use(profile_id.as_deref()) {
+            return Err(err(
+                "in_use",
+                "这个账号正在使用，请先关闭它的游戏和登录窗口。",
+            ));
+        }
+        let accounts = entry::accounts_dir(&state.paths.data_dir);
+        entry::forget(&accounts, profile_id.as_deref()).map_err(|e| {
+            tracing::warn!(target: "yehan::commands", "forget account failed: {e}");
+            err("io", "暂时无法清除，请稍后重试。")
+        })?;
+        tracing::info!(target: "yehan::commands", "stored account removed");
+        Ok(())
+    })
+    .await
 }
 
 // ───────────────────────────── profiles ─────────────────────────────
@@ -766,6 +784,8 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         begin_login,
         cancel_login,
         perform_action,
+        focus_client,
+        forget_account,
         list_profiles,
         list_removed_profiles,
         create_profile,

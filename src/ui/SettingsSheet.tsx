@@ -172,7 +172,7 @@ export function SettingsSheet({
               ]}
             />
           </div>
-          <Switch checked={settings.tray_after_launch} onChange={(v) => patch({ tray_after_launch: v })} label="启动游戏后隐藏到托盘" />
+          <Switch checked={settings.tray_after_launch} onChange={(v) => patch({ tray_after_launch: v })} label="进入游戏后隐藏到托盘" />
         </section>
 
         <section className="sset" aria-labelledby={`${titleId}-motion`}>
@@ -198,10 +198,25 @@ export function SettingsSheet({
           <Switch
             checked={settings.observe_client_log}
             onChange={(v) => patch({ observe_client_log: v })}
-            label="读取游戏日志以显示客户端阶段"
-            hint="只读游戏自身的日志，用于提示启动中、更新资源等阶段，不提取任何账号信息。"
+            label="读取游戏日志以判断登录结果"
+            hint="只读游戏自身的日志，用来得知是否登录成功、是否在更新资源，不提取任何账号信息。"
           />
           <Switch checked={settings.network_check} onChange={(v) => patch({ network_check: v })} label="启动前检查网络" />
+          <div className="btnrow">
+            <button
+              type="button"
+              className="quiet"
+              disabled={!!busy}
+              onClick={() =>
+                task("forget", async () => {
+                  await api.forgetAccount(null);
+                  showToast({ text: "已清除，下次不选账号登录时会重新询问。", tone: "ok" });
+                })
+              }
+            >
+              清除未关联账号的登录
+            </button>
+          </div>
         </section>
 
         <section className="sset" data-section="data" aria-labelledby={`${titleId}-data`}>
@@ -308,7 +323,7 @@ export function SettingsSheet({
               {app?.name ?? "夜函"} {app?.version ?? ""}
             </span>
           </div>
-          <p className="sset__hint">独立的第五人格 Windows 登录器。只走官方客户端流程，不保存密码，不读取或复制任何登录凭据。与网易无隶属关系。</p>
+          <p className="sset__hint">独立的第五人格 Windows 登录器。登录由网易自己的登录组件完成，夜函不接触密码；勾选「记住账号」后，登录状态由该组件保存在本机。与网易无隶属关系。</p>
           <button type="button" className="quiet" aria-expanded={licences} onClick={() => setLicences((v) => !v)}>
             开源许可
             <Icon name={licences ? "chevron-up" : "chevron-down"} size={14} />

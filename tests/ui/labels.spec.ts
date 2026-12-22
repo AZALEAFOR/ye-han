@@ -13,15 +13,16 @@ describe("action → label", () => {
     expect(actionLabel("continue_login", ctx("cancelled", "channel", true))).toBe("继续登录");
   });
 
-  it("GameBusy shows 查看切换步骤, otherwise 登录步骤", () => {
-    expect(actionLabel("show_steps", ctx("game_busy"))).toBe("查看切换步骤");
-    expect(actionLabel("show_steps", ctx("awaiting_client"))).toBe("登录步骤");
+  it("cancel reads 取消登录 while waiting and 知道了 on a failure", () => {
+    expect(actionLabel("cancel", ctx("preparing"))).toBe("取消登录");
+    expect(actionLabel("cancel", ctx("signing_in"))).toBe("取消登录");
+    expect(actionLabel("cancel", ctx("failed"))).toBe("知道了");
+    expect(actionLabel("cancel", ctx("idle"))).toBe("取消");
   });
 
-  it("cancel reads 取消等待 while waiting and 取消 otherwise", () => {
-    expect(actionLabel("cancel", ctx("awaiting_client"))).toBe("取消等待");
-    expect(actionLabel("cancel", ctx("preparing"))).toBe("取消等待");
-    expect(actionLabel("cancel", ctx("expired"))).toBe("取消");
+  it("offers another account next to a running game", () => {
+    expect(actionLabel("switch_account", ctx("in_game"))).toBe("登录其他账号");
+    expect(actionLabel("switch_account", ctx("cancelled"))).toBe("切换账号");
   });
 
   it("maps every action to the documented label", () => {
@@ -33,8 +34,6 @@ describe("action → label", () => {
       cancel: "取消",
       focus_client: "返回登录窗口",
       show_steps: "登录步骤",
-      confirm_in_game: "我已进入游戏",
-      report_expired: "提示已过期",
       relogin: "重新登录",
       retry: "重试",
       switch_account: "切换账号",
@@ -51,8 +50,8 @@ function snap(partial: Partial<AppSnapshot["login"]>, install: AppSnapshot["inst
   return {
     revision: 1,
     selection: { mode, profile_id: null, channel: null },
-    login: { request_id: null, phase: "idle", provider: null, profile_id: null, started_at: null, updated_at: null, failure: null, source: "none", stalled: false, message: "", detail: null, primary: "continue_login", actions: [], ...partial },
-    game: { run: "not_running", pid: null, since: null, stage: "unknown", window_found: false },
+    login: { request_id: null, phase: "idle", provider: null, profile_id: null, started_at: null, updated_at: null, failure: null, stalled: false, message: "", detail: null, primary: "continue_login", actions: [], ...partial },
+    games: [],
     install: { status: install, game_dir: null, exe_path: null, source: null, signature_ok: true, issues: [], checked_at: 0 },
     network: "online",
     status_tone: "ok",
@@ -61,9 +60,11 @@ function snap(partial: Partial<AppSnapshot["login"]>, install: AppSnapshot["inst
 }
 
 describe("primary button model", () => {
-  it("shows 正在打开… while a request has no primary action", () => {
-    const m = primaryModel(snap({ phase: "starting_game", primary: null }), true, false, false);
-    expect(m).toMatchObject({ look: "busy", label: "正在打开…", action: null });
+  it("says what is going on while there is nothing to press", () => {
+    const at = (phase: LoginPhase) => primaryModel(snap({ phase, primary: null }), true, false, false);
+    expect(at("preparing")).toMatchObject({ look: "busy", label: "正在打开…", action: null });
+    expect(at("starting_game")).toMatchObject({ look: "busy", label: "正在启动…", action: null });
+    expect(at("entering")).toMatchObject({ look: "busy", label: "正在登录…", action: null });
   });
   it("is a neutral loading look while the install is being checked", () => {
     const m = primaryModel(snap({}, "checking"), true, false, false);
@@ -75,7 +76,8 @@ describe("primary button model", () => {
     expect(primaryModel(s, false, false, false)).toMatchObject({ look: "ready", label: "选择渠道", action: "pick_channel" });
     expect(primaryModel(s, false, true, false)).toMatchObject({ look: "disabled", label: "继续登录", action: null });
   });
-  it("GameBusy primary reads 查看切换步骤", () => {
-    expect(primaryModel(snap({ phase: "game_busy", primary: "show_steps" }), true, false, false).label).toBe("查看切换步骤");
+  it("brings the open login window or game to the front", () => {
+    expect(primaryModel(snap({ phase: "signing_in", primary: "focus_client" }), true, false, false).label).toBe("返回登录窗口");
+    expect(primaryModel(snap({ phase: "in_game", primary: "return_to_game" }), true, false, false).label).toBe("返回游戏");
   });
 });

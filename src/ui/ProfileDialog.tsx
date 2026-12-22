@@ -101,6 +101,20 @@ export function ProfileDialog({
     }
   };
 
+  const editing = state?.editing ?? null;
+  const forget = async () => {
+    if (!editing || saving) return;
+    setSaving(true);
+    try {
+      await api.forgetAccount(editing.id);
+      showToast({ text: `已清除「${editing.remark}」保存的登录，下次会重新询问账号。`, tone: "ok" });
+    } catch (e) {
+      reportError(e);
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const channelInfo = channel ? providers.find((p) => p.provider.kind === "channel" && p.provider.channel === channel) : null;
   const imeGuard = {
     onCompositionStart: () => (composing.current = true),
@@ -137,7 +151,7 @@ export function ProfileDialog({
           void submit();
         }}
       >
-        <p className="form__lead">只在本机记录备注和所属服务器，不保存密码或任何登录凭据。官服的安卓与 iOS 角色分开保存。</p>
+        <p className="form__lead">备注只保存在本机。账号密码在网易的登录窗口里输入，夜函不接触。官服的安卓与 iOS 角色互不相通。</p>
         <Field label="备注名" htmlFor={remarkId} error={errors.remark}>
           <input
             ref={remarkRef}
@@ -243,6 +257,17 @@ export function ProfileDialog({
             ))}
           </div>
         </Field>
+        {editing && (
+          <div className="savedlogin">
+            <span className="savedlogin__text">
+              <span className="savedlogin__label">保存的登录</span>
+              <span className="savedlogin__hint">登录窗口勾选「记住账号」后，由网易的组件保存在本机。</span>
+            </span>
+            <button type="button" className="quiet" onClick={() => void forget()}>
+              清除
+            </button>
+          </div>
+        )}
         <div className="form__foot">
           <button type="button" className="quiet quiet--lg" onClick={onClose}>
             取消

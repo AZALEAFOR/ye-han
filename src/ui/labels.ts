@@ -6,10 +6,9 @@ export interface ActionContext {
   phase: LoginPhase;
   mode: ServerMode;
   hasProfile: boolean;
-  stalled?: boolean;
 }
 
-const WAITING: LoginPhase[] = ["preparing", "starting_game", "awaiting_client"];
+const WAITING: LoginPhase[] = ["preparing", "signing_in", "starting_game", "entering"];
 
 export function isWaitingPhase(phase: LoginPhase): boolean {
   return WAITING.includes(phase);
@@ -27,21 +26,17 @@ export function actionLabel(action: UserAction, ctx: ActionContext): string {
     case "redetect":
       return "重新检测";
     case "cancel":
-      return isWaitingPhase(ctx.phase) || ctx.stalled ? "取消等待" : "取消";
+      return isWaitingPhase(ctx.phase) ? "取消登录" : ctx.phase === "failed" ? "知道了" : "取消";
     case "focus_client":
       return "返回登录窗口";
     case "show_steps":
-      return ctx.phase === "game_busy" ? "查看切换步骤" : "登录步骤";
-    case "confirm_in_game":
-      return "我已进入游戏";
-    case "report_expired":
-      return "提示已过期";
+      return "登录步骤";
     case "relogin":
       return "重新登录";
     case "retry":
       return "重试";
     case "switch_account":
-      return "切换账号";
+      return ctx.phase === "in_game" ? "登录其他账号" : "切换账号";
     case "return_to_game":
       return "返回游戏";
     case "view_details":
@@ -50,13 +45,7 @@ export function actionLabel(action: UserAction, ctx: ActionContext): string {
 }
 
 /** Longer explanation shown on hover for the short labels in the login notice. */
-export function actionHint(action: UserAction): string | undefined {
-  switch (action) {
-    case "confirm_in_game":
-      return "登录由官方客户端完成，夜函无法代为判断。进入游戏后点这里记录结果。";
-    case "report_expired":
-      return "客户端提示登录已过期、需要重新登录时，点这里。";
-    default:
-      return undefined;
-  }
+export function actionHint(action: UserAction, ctx: ActionContext): string | undefined {
+  if (action === "switch_account" && ctx.phase === "in_game") return "这个游戏会继续运行，再为另一个账号打开一个。";
+  return undefined;
 }

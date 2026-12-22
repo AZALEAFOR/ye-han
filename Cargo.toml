@@ -5,6 +5,7 @@ members = [
   "crates/yehan-store",
   "crates/yehan-diag",
   "crates/yehan-platform",
+  "crates/yehan-mpay",
   "src-tauri",
 ]
 # Stand-alone QA tools have their own workspaces.
@@ -24,6 +25,7 @@ yehan-core = { path = "crates/yehan-core" }
 yehan-store = { path = "crates/yehan-store" }
 yehan-diag = { path = "crates/yehan-diag" }
 yehan-platform = { path = "crates/yehan-platform" }
+yehan-mpay = { path = "crates/yehan-mpay" }
 
 [profile.release]
 codegen-units = 1

@@ -1,7 +1,7 @@
 //! Provider catalog (官服 + 14 channel candidates). OWNER: A04, evidence text from A01.
 //!
-//! Each entry declares the six capabilities with evidence. Nothing here may claim
-//! `Direct` without local evidence recorded in docs/qa/login-results.md.
+//! Each entry declares the six capabilities with evidence. `Direct` needs local
+//! evidence recorded in docs/qa/login-results.md.
 //!
 //! EDITING EVIDENCE: all evidence / applicability text lives in the `const` tables
 //! below (`CAPS_*`, `CHANNELS`). To record new findings (e.g. from A01's research),
@@ -14,38 +14,38 @@ use crate::contract::*;
 type CapRow = (CapabilityKind, CapabilityLevel, &'static str);
 
 /// Capabilities shared by every channel (渠道服, route `MobileScan`).
-/// The PC client does not pick a channel itself: which channel it enters depends on
+/// The login window does not ask for a channel: which one the game enters depends on
 /// which channel's mobile client scans the QR code.
 pub const CAPS_CHANNEL: [CapRow; 6] = [
     (
         CapabilityKind::SelectChannel,
         CapabilityLevel::UserAction,
-        "夜函记录所选渠道；客户端进入哪个渠道取决于你用哪个渠道版手机客户端扫码",
+        "夜函记录所选渠道；进入哪个渠道由扫码的手机客户端决定",
     ),
     (
         CapabilityKind::OpenAuth,
-        CapabilityLevel::Unverified,
-        "夜函可打开游戏客户端的登录界面；尚未在本机抵达登录界面完成验证",
+        CapabilityLevel::Direct,
+        "夜函直接打开网易的登录窗口并显示二维码（本机实测）",
     ),
     (
         CapabilityKind::ReuseSession,
         CapabilityLevel::Unverified,
-        "取决于客户端是否保留登录状态，未实号验证",
+        "登录窗口能记住账号；渠道账号的再次登录待实号验证",
     ),
     (
         CapabilityKind::PickAccount,
         CapabilityLevel::UserAction,
-        "用登录目标账号的对应渠道版手机客户端扫码",
+        "每个档案单独保存账号；首次用目标账号的渠道版手机客户端扫码",
     ),
     (
         CapabilityKind::Reauth,
         CapabilityLevel::UserAction,
-        "在电脑客户端刷新二维码，用手机端重新扫码确认",
+        "登录失效时在登录窗口重新扫码",
     ),
     (
         CapabilityKind::ConfirmResult,
-        CapabilityLevel::UserAction,
-        "客户端不向第三方提供登录结果，由你在夜函中确认",
+        CapabilityLevel::Unverified,
+        "由游戏自己的日志判断是否登录成功；渠道账号待实号验证",
     ),
 ];
 
@@ -58,33 +58,35 @@ pub const CAPS_OFFICIAL: [CapRow; 6] = [
     ),
     (
         CapabilityKind::OpenAuth,
-        CapabilityLevel::Unverified,
-        "夜函可打开游戏客户端的登录界面；尚未在本机抵达登录界面完成验证",
+        CapabilityLevel::Direct,
+        "夜函直接打开网易的登录窗口：手机号、邮箱或扫码（实号验证）",
     ),
     (
         CapabilityKind::ReuseSession,
-        CapabilityLevel::Unverified,
-        "客户端可能沿用其保留的登录状态，未实号验证",
+        CapabilityLevel::Direct,
+        "登录窗口记住账号，保存在本机、按档案分开",
     ),
     (
         CapabilityKind::PickAccount,
-        CapabilityLevel::UserAction,
-        "在客户端内切换网易账号",
+        CapabilityLevel::Direct,
+        "每个档案对应自己的账号，切换档案即切换账号",
     ),
     (
         CapabilityKind::Reauth,
         CapabilityLevel::UserAction,
-        "在客户端内用网易账号重新登录",
+        "登录失效时在登录窗口重新登录",
     ),
     (
         CapabilityKind::ConfirmResult,
-        CapabilityLevel::UserAction,
-        "客户端不向第三方提供登录结果，由你在夜函中确认",
+        CapabilityLevel::Direct,
+        "由游戏自己的日志判断是否登录成功（实号验证）",
     ),
 ];
 
-/// Delivery status for every provider until the on-machine entry test is recorded.
-pub const VERIFICATION: VerificationStatus = VerificationStatus::Partial;
+/// Signed in with a real account on 2026-12-22, see docs/qa/login-results.md.
+pub const VERIFICATION_OFFICIAL: VerificationStatus = VerificationStatus::Verified;
+/// Complete, but nobody with a channel account has tried it yet.
+pub const VERIFICATION_CHANNEL: VerificationStatus = VerificationStatus::ImplementedUnverified;
 
 // ───────────────────────────── channel table ─────────────────────────────
 
@@ -104,9 +106,7 @@ const EV_LENOVO: &str = "上游云配置含第五人格（h55）该渠道参数�
 struct ChannelRow {
     channel: ChannelId,
     display: &'static str,
-    /// Name used inside sentences (GameBusy detail etc.).
-    short: &'static str,
-    /// What the user scans with (used in guidance and the AwaitingClient hint).
+    /// What the user scans with (used in guidance and the login window hint).
     scan_with: &'static str,
     monogram: &'static str,
     category: ProviderCategory,
@@ -122,7 +122,6 @@ const CHANNELS: [ChannelRow; 14] = [
     ChannelRow {
         channel: ChannelId::Bilibili,
         display: "哔哩哔哩",
-        short: "哔哩哔哩",
         scan_with: "哔哩哔哩版第五人格手机客户端",
         monogram: "哔",
         category: ProviderCategory::Publisher,
@@ -133,7 +132,6 @@ const CHANNELS: [ChannelRow; 14] = [
     ChannelRow {
         channel: ChannelId::Xiaomi,
         display: "小米",
-        short: "小米",
         scan_with: "小米版第五人格手机客户端",
         monogram: "米",
         category: ProviderCategory::Publisher,
@@ -144,7 +142,6 @@ const CHANNELS: [ChannelRow; 14] = [
     ChannelRow {
         channel: ChannelId::Huawei,
         display: "华为",
-        short: "华为",
         scan_with: "华为版第五人格手机客户端",
         monogram: "华",
         category: ProviderCategory::Publisher,
@@ -155,7 +152,6 @@ const CHANNELS: [ChannelRow; 14] = [
     ChannelRow {
         channel: ChannelId::Oppo,
         display: "OPPO",
-        short: "OPPO",
         scan_with: "OPPO 版第五人格手机客户端",
         monogram: "O",
         category: ProviderCategory::Publisher,
@@ -166,7 +162,6 @@ const CHANNELS: [ChannelRow; 14] = [
     ChannelRow {
         channel: ChannelId::Vivo,
         display: "vivo",
-        short: "vivo",
         scan_with: "vivo 版第五人格手机客户端",
         monogram: "v",
         category: ProviderCategory::Publisher,
@@ -177,7 +172,6 @@ const CHANNELS: [ChannelRow; 14] = [
     ChannelRow {
         channel: ChannelId::Honor,
         display: "荣耀",
-        short: "荣耀",
         scan_with: "荣耀版第五人格手机客户端",
         monogram: "荣",
         category: ProviderCategory::Publisher,
@@ -188,7 +182,6 @@ const CHANNELS: [ChannelRow; 14] = [
     ChannelRow {
         channel: ChannelId::M4399,
         display: "4399",
-        short: "4399",
         scan_with: "4399 版第五人格手机客户端",
         monogram: "4",
         category: ProviderCategory::Publisher,
@@ -199,7 +192,6 @@ const CHANNELS: [ChannelRow; 14] = [
     ChannelRow {
         channel: ChannelId::Qq,
         display: "应用宝 · QQ",
-        short: "应用宝（QQ 登录）",
         scan_with: "以 QQ 登录的应用宝版第五人格手机客户端",
         monogram: "Q",
         category: ProviderCategory::LoginMethod,
@@ -218,7 +210,6 @@ const CHANNELS: [ChannelRow; 14] = [
     ChannelRow {
         channel: ChannelId::Wechat,
         display: "应用宝 · 微信",
-        short: "应用宝（微信登录）",
         scan_with: "以微信登录的应用宝版第五人格手机客户端",
         monogram: "微",
         category: ProviderCategory::LoginMethod,
@@ -242,7 +233,6 @@ const CHANNELS: [ChannelRow; 14] = [
     ChannelRow {
         channel: ChannelId::Uc,
         display: "九游/UC",
-        short: "九游",
         scan_with: "九游版第五人格手机客户端",
         monogram: "九",
         category: ProviderCategory::Publisher,
@@ -253,7 +243,6 @@ const CHANNELS: [ChannelRow; 14] = [
     ChannelRow {
         channel: ChannelId::Qihoo,
         display: "360",
-        short: "360",
         scan_with: "360 版第五人格手机客户端",
         monogram: "36",
         category: ProviderCategory::Publisher,
@@ -264,7 +253,6 @@ const CHANNELS: [ChannelRow; 14] = [
     ChannelRow {
         channel: ChannelId::Baidu,
         display: "百度（旧版）",
-        short: "百度",
         scan_with: "百度版第五人格手机客户端",
         monogram: "百",
         category: ProviderCategory::Publisher,
@@ -275,7 +263,6 @@ const CHANNELS: [ChannelRow; 14] = [
     ChannelRow {
         channel: ChannelId::Lenovo,
         display: "联想",
-        short: "联想",
         scan_with: "联想版第五人格手机客户端",
         monogram: "联",
         category: ProviderCategory::Publisher,
@@ -286,7 +273,6 @@ const CHANNELS: [ChannelRow; 14] = [
     ChannelRow {
         channel: ChannelId::Guopan,
         display: "果盘",
-        short: "果盘",
         scan_with: "果盘版第五人格手机客户端",
         monogram: "果",
         category: ProviderCategory::Publisher,
@@ -299,19 +285,15 @@ const CHANNELS: [ChannelRow; 14] = [
 const OFFICIAL_ALIASES: &[&str] = &["官服", "网易", "netease", "wy", "guanfu", "gf"];
 const OFFICIAL_APPLICABILITY: &str = "本机已安装第五人格 PC 客户端";
 
-const COMMON_CHANNEL_LIMITATIONS: [&str; 4] = [
-    "电脑端无法代替手机端扫码",
-    "夜函无法得知客户端当前登录的账号",
-    "不提供免扫码",
+const COMMON_CHANNEL_LIMITATIONS: [&str; 3] = [
+    "首次登录需要手机上的渠道版客户端扫码，电脑端不能代替",
+    "渠道登录尚未用真实渠道账号验证",
     "社区资料称部分渠道可能无法登录 PC 版（未经官方证实）",
 ];
 
-const OFFICIAL_LIMITATIONS: [&str; 5] = [
-    "夜函无法得知客户端当前登录的账号",
-    "客户端是否沿用上次登录由客户端决定，夜函不保存也不读取任何凭据",
-    "切换账号需在客户端内完成，夜函不会显示「已切换」",
-    "登录结果只能由你在夜函中确认",
-    "PC 端如何区分安卓与 iOS 角色未经实号验证",
+const OFFICIAL_LIMITATIONS: [&str; 2] = [
+    "密码和验证码只在网易的登录窗口输入，夜函看不到，也不保存",
+    "选择安卓或 iOS 角色在游戏内完成",
 ];
 
 // ───────────────────────────── assembly ─────────────────────────────
@@ -336,24 +318,24 @@ fn step(title: &str, detail: impl Into<String>) -> GuideStep {
 fn official_guide() -> Vec<GuideStep> {
     vec![
         step(
-            "打开登录界面",
-            "点击「继续登录」，夜函会直接启动第五人格 PC 客户端；若 Windows 询问是否允许更改，请选择「是」，然后等待出现登录界面。",
+            "打开登录窗口",
+            "点击「继续登录」，夜函会打开网易的登录窗口。若 Windows 询问是否允许更改，请选择「是」：第五人格需要管理员权限才能启动。",
         ),
         step(
-            "用网易账号登录",
-            "在客户端登录界面用手机号、邮箱或网易账号登录。若客户端沿用了上次的登录，请先核对界面显示的账号是否为本档案。",
+            "登录网易账号",
+            "可用手机验证码、手机密码、邮箱密码或扫码。保持勾选「记住账号」和「免密登录」，下次不用再输入。",
         ),
         step(
-            "核对角色平台",
-            "官服的安卓角色与 iOS 角色彼此独立。PC 端如何区分两者尚未实号验证，请以客户端界面为准，按档案备注进入对应平台的角色。",
+            "自动进入游戏",
+            "登录后夜函会启动第五人格并自动登录。随后在游戏里选择安卓或 iOS 角色，两者彼此独立。",
         ),
         step(
-            "切换账号",
-            "在客户端内注销或切换当前账号，再用目标网易账号登录；夜函只切换本地档案，不会替你切号。",
+            "切换账号与多开",
+            "每个档案各自保存一个账号。游戏运行时换一个档案再点「继续登录」，就会多开一个客户端。",
         ),
         step(
-            "登录过期时",
-            "客户端提示需重新登录时，在夜函点击「客户端提示需重新登录」，再在客户端内重新登录；进入游戏后点击「我已进入游戏」。",
+            "登录失效时",
+            "登录窗口会要求重新登录，照做即可。想让档案换用另一个账号，请在「管理账号」里清除已保存的登录。",
         ),
     ]
 }
@@ -362,32 +344,28 @@ fn channel_guide(row: &ChannelRow) -> Vec<GuideStep> {
     let scan_with = row.scan_with;
     let mut guide = vec![
         step(
-            "打开登录界面",
-            "点击「继续登录」，夜函会直接启动第五人格 PC 客户端；若 Windows 询问是否允许更改，请选择「是」，然后等待出现登录界面。",
-        ),
-        step(
-            "选择扫码登录",
-            "在客户端登录界面选择扫码登录，电脑上会显示二维码。进入哪个渠道取决于你用哪个渠道版手机客户端扫码；夜函不会显示、保存或识别这个二维码。",
+            "打开登录窗口",
+            "点击「继续登录」，夜函会打开网易的登录窗口并显示二维码。若 Windows 询问是否允许更改，请选择「是」：第五人格需要管理员权限才能启动。",
         ),
         step(
             "用手机扫码",
-            format!(
-                "在手机上打开已登录目标账号的{scan_with}，用其扫码功能扫描电脑上的二维码并在手机上确认。"
-            ),
+            format!("在手机上打开已登录目标账号的{scan_with}，扫描电脑上的二维码，并在手机上确认。"),
         ),
         step(
-            "切换账号",
-            format!(
-                "先在手机端{scan_with}切换到目标账号，再在电脑客户端退出当前账号，重新扫码。"
-            ),
+            "自动进入游戏",
+            "确认后夜函会启动第五人格并自动登录。进入哪个渠道由扫码的手机客户端决定。",
         ),
         step(
-            "二维码或登录过期时",
-            "在电脑客户端刷新二维码后重新扫描；若客户端提示需重新登录，在夜函点击「客户端提示需重新登录」再按提示操作。",
+            "切换账号与多开",
+            "每个档案各自保存一个账号。游戏运行时换一个档案再点「继续登录」，就会多开一个客户端。",
+        ),
+        step(
+            "二维码或登录失效时",
+            "在登录窗口刷新二维码后重新扫码。",
         ),
     ];
     if row.channel == ChannelId::Baidu {
-        guide[2].detail.push_str("仅旧版百度渠道账号适用。");
+        guide[1].detail.push_str("仅旧版百度渠道账号适用。");
     }
     guide
 }
@@ -397,14 +375,6 @@ fn channel_row(channel: ChannelId) -> &'static ChannelRow {
         .iter()
         .find(|r| r.channel == channel)
         .expect("every ChannelId has a catalog row")
-}
-
-/// Short name for use inside sentences (e.g. `百度` rather than `百度（旧版）`).
-pub fn short_name(provider: ProviderRef) -> &'static str {
-    match provider {
-        ProviderRef::Official => "网易官服",
-        ProviderRef::Channel { channel } => channel_row(channel).short,
-    }
 }
 
 /// The phrase naming what the user scans with, e.g. `小米版第五人格手机客户端`.
@@ -427,7 +397,7 @@ fn official_info() -> ProviderInfo {
         monogram: "网".to_string(),
         route: LoginRoute::ClientAccount,
         capabilities: caps(&CAPS_OFFICIAL),
-        verification: VERIFICATION,
+        verification: VERIFICATION_OFFICIAL,
         applicability: Applicability::Confirmed {
             evidence: OFFICIAL_APPLICABILITY.to_string(),
         },
@@ -457,7 +427,7 @@ fn channel_info(row: &ChannelRow) -> ProviderInfo {
         monogram: row.monogram.to_string(),
         route: LoginRoute::MobileScan,
         capabilities: caps(&CAPS_CHANNEL),
-        verification: VERIFICATION,
+        verification: VERIFICATION_CHANNEL,
         applicability: match row.applicability {
             Appl::Confirmed(e) => Applicability::Confirmed {
                 evidence: e.to_string(),

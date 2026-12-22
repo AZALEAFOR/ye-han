@@ -4471,6 +4471,7 @@ dependencies = [
  "tracing",
  "yehan-core",
  "yehan-diag",
+ "yehan-mpay",
  "yehan-platform",
  "yehan-store",
 ]
@@ -4496,6 +4497,17 @@ dependencies = [
  "tracing-subscriber",
  "yehan-core",
  "zip",
+]
+
+[[package]]
+name = "yehan-mpay"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "windows-sys 0.61.2",
+ "yehan-platform",
 ]
 
 [[package]]

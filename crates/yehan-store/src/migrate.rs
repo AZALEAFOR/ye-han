@@ -1,8 +1,8 @@
 //! Schema migrations (`PRAGMA user_version`).
 //!
 //! Each step N→N+1:
-//! 1. if the database already holds anything (version > 0 or any schema object),
-//!    copy it with the SQLite backup API to `backups/yehan-v{N}-{ts}.db`;
+//! 1. if the file held anything before (version > 0 or any schema object), copy it with
+//!    the SQLite backup API to `backups/yehan-v{N}-{ts}.db`;
 //! 2. run the step's SQL and set `user_version = N+1` in ONE transaction.
 //!
 //! On error the transaction rolls back (user_version is part of the database
@@ -51,11 +51,12 @@ pub(crate) fn migrate(
     now: i64,
 ) -> Result<MigrationOutcome, StoreError> {
     let from = user_version(conn).map_err(db)?;
+    let worth_keeping = from > 0 || has_schema_objects(conn).map_err(db)?;
     let mut current = from;
     let mut first_backup = None;
     for step in steps.iter().filter(|s| s.to > from) {
         debug_assert_eq!(step.to, current + 1, "migrations must be consecutive");
-        if current > 0 || has_schema_objects(conn).map_err(db)? {
+        if worth_keeping {
             let name = format!("yehan-v{current}-{now}.db");
             let info = backup::backup_to(conn, backup_dir, &name)?;
             tracing::info!(from = current, to = step.to, backup = %info, "migration backup written");
@@ -100,7 +101,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let backups = dir.path().join("backups");
         let mut conn = Connection::open(dir.path().join("t.db")).unwrap();
-        migrate(&mut conn, &backups, MIGRATIONS, 1).unwrap();
+        migrate(&mut conn, &backups, &MIGRATIONS[..1], 1).unwrap();
         conn.execute(
             "INSERT INTO settings(key, value) VALUES ('motion', '\"full\"')",
             [],
