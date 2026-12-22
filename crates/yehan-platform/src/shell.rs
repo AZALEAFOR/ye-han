@@ -1,7 +1,8 @@
-//! ShellExecuteExW wrappers: platform protocol, allow-listed URLs, Explorer, installer.
+//! ShellExecuteExW wrappers: allow-listed URLs, Explorer, installer, elevated start.
 
 use std::path::Path;
 
+use windows_sys::Win32::Foundation::{GetLastError, ERROR_CANCELLED};
 use windows_sys::Win32::UI::Shell::{
     ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW,
 };
@@ -39,9 +40,20 @@ pub fn is_allowed_url(url: &str) -> bool {
     })
 }
 
-/// `ShellExecuteExW(verb, file)` on a private COM thread, synchronous, no error UI.
+/// `ShellExecuteExW(open, file)` on a private COM thread, synchronous, no error UI.
 pub(crate) fn shell_open(file: &std::ffi::OsStr) -> Result<()> {
+    execute(file, None).map_err(PlatformError::Os)
+}
+
+/// Start a program whose manifest demands administrator rights. Windows shows its own
+/// elevation prompt; returns when the user has answered it.
+pub(crate) fn start_elevated(exe: &Path, dir: &Path) -> Result<()> {
+    execute(exe.as_os_str(), Some(dir)).map_err(PlatformError::Launch)
+}
+
+fn execute(file: &std::ffi::OsStr, dir: Option<&Path>) -> std::result::Result<(), String> {
     let file = wide(file);
+    let dir = dir.map(wide);
     let verb = wide("open");
     let res = with_com_thread(move || {
         // SAFETY: zeroed POD; cbSize set below as required.
@@ -50,21 +62,21 @@ pub(crate) fn shell_open(file: &std::ffi::OsStr) -> Result<()> {
         sei.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
         sei.lpVerb = verb.as_ptr();
         sei.lpFile = file.as_ptr();
+        sei.lpDirectory = dir.as_ref().map_or(std::ptr::null(), |d| d.as_ptr());
         sei.nShow = SW_SHOWNORMAL;
-        // SAFETY: `verb`/`file` are NUL-terminated and live until the call returns;
+        // SAFETY: `verb`/`file`/`dir` are NUL-terminated and live until the call returns;
         // SEE_MASK_NOCLOSEPROCESS is not set, so no process handle is returned to close.
         let ok = unsafe { ShellExecuteExW(&mut sei) };
-        if ok == 0 {
+        // SAFETY: reads the thread's last error, set by the call directly above.
+        if ok == 0 && unsafe { GetLastError() } == ERROR_CANCELLED {
+            Err("你没有允许 Windows 的权限提示".to_string())
+        } else if ok == 0 {
             Err(crate::util::last_error_text("系统未能打开目标"))
         } else {
             Ok(())
         }
     });
-    match res {
-        Some(Ok(())) => Ok(()),
-        Some(Err(e)) => Err(PlatformError::Os(e)),
-        None => Err(PlatformError::Os("无法创建系统调用线程".into())),
-    }
+    res.unwrap_or_else(|| Err("无法创建系统调用线程".into()))
 }
 
 pub(crate) fn open_allowed_url(url: &str) -> Result<()> {
@@ -72,10 +84,6 @@ pub(crate) fn open_allowed_url(url: &str) -> Result<()> {
         return Err(PlatformError::UrlNotAllowed);
     }
     shell_open(std::ffi::OsStr::new(url))
-}
-
-pub(crate) fn platform_url(game_id: u32) -> String {
-    format!("fevergames://mygame/?gameId={game_id}")
 }
 
 pub(crate) fn reveal_in_explorer(path: &Path) -> Result<()> {
@@ -104,14 +112,4 @@ pub(crate) fn launch_installer(path: &Path) -> Result<()> {
         PlatformError::Os(m) => PlatformError::Launch(m),
         other => other,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn platform_url_format() {
-        assert_eq!(platform_url(73), "fevergames://mygame/?gameId=73");
-    }
 }

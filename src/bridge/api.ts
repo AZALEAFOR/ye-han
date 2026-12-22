@@ -83,6 +83,7 @@ export const EVENTS = {
   ui: "yehan://ui",
   profiles: "yehan://profiles",
   settings: "yehan://settings",
+  visibility: "yehan://visibility",
 } as const;
 
 export const api = {
@@ -146,4 +147,8 @@ export async function onProfiles(handler: (p: Profile[]) => void) {
 }
 export async function onSettings(handler: (s: Settings) => void) {
   return (await backend()).listen<Settings>(EVENTS.settings, handler);
+}
+/** Window hidden to tray / minimised, or shown again. */
+export async function onVisibility(handler: (visible: boolean) => void) {
+  return (await backend()).listen<{ visible: boolean }>(EVENTS.visibility, (p) => handler(p.visible));
 }

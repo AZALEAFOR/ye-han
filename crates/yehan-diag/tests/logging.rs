@@ -13,7 +13,7 @@ fn init_writes_redacted_filtered_lines_and_rejects_second_init() {
 
     // Targets are `yehan*` (info) vs others (warn). Integration-test crate
     // name is `logging`, so use explicit targets.
-    tracing::info!(target: "yehan_core::flow", "打开 fevergames://mygame/?gameId=73 手机13812345678");
+    tracing::info!(target: "yehan_core::flow", "打开 example://open/?id=73 手机13812345678");
     tracing::debug!(target: "yehan_core::flow", "debug is filtered");
     tracing::info!(target: "hyper::client", "foreign info is filtered");
     tracing::warn!(target: "hyper::client", "foreign warn kept");
@@ -29,10 +29,10 @@ fn init_writes_redacted_filtered_lines_and_rejects_second_init() {
     assert_eq!(name, format!("yehan.{}.log", rolling::utc_date_now()));
     let text = fs::read_to_string(&files[0]).unwrap();
     assert!(!text.contains('\u{1b}'), "no ANSI escapes");
-    assert!(text.contains("fevergames://mygame/?<redacted>"), "{text}");
+    assert!(text.contains("example://open/?<redacted>"), "{text}");
     assert!(text.contains("<phone>"));
     assert!(!text.contains("13812345678"));
-    assert!(!text.contains("gameId=73"));
+    assert!(!text.contains("id=73"));
     assert!(!text.contains("张三"));
     assert!(!text.contains("debug is filtered"));
     assert!(!text.contains("foreign info is filtered"));
@@ -46,7 +46,7 @@ fn init_writes_redacted_filtered_lines_and_rejects_second_init() {
     assert!(lines[0].at.ends_with('Z'));
     assert!(lines[0]
         .message
-        .starts_with("打开 fevergames://mygame/?<redacted>"));
+        .starts_with("打开 example://open/?<redacted>"));
     assert_eq!(lines[2].level, "ERROR");
     assert_eq!(lines[2].target, "yehan_store");
     assert!(

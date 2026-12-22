@@ -10,7 +10,6 @@ use yehan_core::contract::{ChannelId, Settings};
 use crate::StoreError;
 
 pub(crate) const K_GAME_DIR: &str = "game_dir";
-pub(crate) const K_LAUNCH_MODE: &str = "launch_mode";
 pub(crate) const K_CLOSE_BEHAVIOR: &str = "close_behavior";
 pub(crate) const K_TRAY_AFTER_LAUNCH: &str = "tray_after_launch";
 pub(crate) const K_MOTION: &str = "motion";
@@ -57,7 +56,6 @@ pub(crate) fn load(conn: &Connection) -> Result<Settings, StoreError> {
         let raw = raw.as_str();
         match key.as_str() {
             K_GAME_DIR => parse(&key, raw, &mut s.game_dir),
-            K_LAUNCH_MODE => parse(&key, raw, &mut s.launch_mode),
             K_CLOSE_BEHAVIOR => parse(&key, raw, &mut s.close_behavior),
             K_TRAY_AFTER_LAUNCH => parse(&key, raw, &mut s.tray_after_launch),
             K_MOTION => parse(&key, raw, &mut s.motion),

@@ -26,7 +26,7 @@ fn url_allowlist() {
         "https://go.microsoft.com/fwlink/p/?LinkId=21247030",
         "https://go.microsoft.com/fwlink/p/?LinkId=2124703&x=1",
         "file:///C:/Windows/System32/cmd.exe",
-        "fevergames://mygame/?gameId=73",
+        "other-app://open",
         "https://id5.163.com/ \"--x\"",
         "https://id5.163.com/\nx",
     ] {
@@ -119,15 +119,4 @@ fn version_strings() {
     let f = tmp.path().join("空 文件.exe");
     std::fs::write(&f, b"").unwrap();
     assert!(exe_version_strings(&f).is_none());
-}
-
-#[test]
-fn launch_via_platform_only_when_ready() {
-    if detect_platform().status != yehan_core::contract::PlatformStatus::Ready {
-        assert!(matches!(
-            launch_via_platform(IDV_GAME_ID),
-            Err(PlatformError::PlatformMissing)
-        ));
-    }
-    // When the platform is Ready we deliberately do NOT open it from tests.
 }

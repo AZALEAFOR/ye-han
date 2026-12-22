@@ -120,6 +120,27 @@ fn new_process_restart_and_stale_log() {
     );
 }
 
+/// Game already running when 夜函 starts: history is not replayed, news is.
+#[test]
+fn restart_at_end_reports_only_new_lines() {
+    let tmp = tempfile::tempdir().unwrap();
+    let log = tmp.path().join("log.txt");
+    append(&log, "BOOT\nSDK\nPATCH\n");
+    let mut t = LogTailer::new(log.clone(), fake());
+    t.restart_at_end();
+    assert!(t.poll().is_empty(), "history skipped");
+    append(&log, "EXIT\n");
+    assert_eq!(t.poll(), vec![ClientStage::Exiting]);
+
+    // The file appears only after the first poll: all of it is new.
+    let late = tmp.path().join("late.txt");
+    let mut t = LogTailer::new(late.clone(), fake());
+    t.restart_at_end();
+    assert!(t.poll().is_empty());
+    append(&late, "BOOT\n");
+    assert_eq!(t.poll(), vec![ClientStage::Booting]);
+}
+
 #[test]
 fn file_stays_writable_and_deletable_while_tailing() {
     let tmp = tempfile::tempdir().unwrap();

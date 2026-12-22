@@ -4,15 +4,16 @@
 //! from the page, and returns `CommandError { code, message }` on failure.
 //! Native dialogs (folders, files, save locations) are opened here, in Rust.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
-use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_dialog::{DialogExt, FileDialogBuilder};
 use yehan_core::contract::*;
 use yehan_core::flow::FlowInput;
-use yehan_store::StoreError;
+use yehan_store::{Store, StoreError};
 
 use crate::desktop;
 use crate::runtime::{self, now_ms, Shared, UiEffect};
@@ -50,17 +51,55 @@ fn st(app: &AppHandle) -> tauri::State<'_, Shared> {
     app.state::<Shared>()
 }
 
+/// Run blocking work off the async workers; a panic becomes an error, not a dead button.
+async fn blocking<T: Send + 'static>(
+    app: &AppHandle,
+    what: &'static str,
+    f: impl FnOnce(&AppHandle) -> CmdResult<T> + Send + 'static,
+) -> CmdResult<T> {
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || f(&app))
+        .await
+        .map_err(|_| err("internal", what))?
+}
+
+/// Show one native file dialog, modal to the main window when that is on screen.
+/// Blocking; worker threads only.
+fn with_dialog<T>(
+    app: &AppHandle,
+    show: impl FnOnce(FileDialogBuilder<tauri::Wry>) -> T,
+) -> CmdResult<T> {
+    struct Open<'a>(tauri::State<'a, Shared>);
+    impl Drop for Open<'_> {
+        fn drop(&mut self) {
+            self.0.dialog_open.store(false, Ordering::SeqCst);
+        }
+    }
+    let state = st(app);
+    if state.dialog_open.swap(true, Ordering::SeqCst) {
+        return Err(err("busy", "已经打开了一个选择窗口，请先完成或关闭它。"));
+    }
+    let _open = Open(state);
+    let mut dialog = app.dialog().file();
+    if let Some(w) = app.get_webview_window(desktop::MAIN_WINDOW) {
+        if w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(true) {
+            dialog = dialog.set_parent(&w);
+        }
+    }
+    Ok(show(dialog))
+}
+
 // ───────────────────────────── bootstrap ─────────────────────────────
 
 #[tauri::command(rename_all = "snake_case")]
 async fn bootstrap(app: AppHandle) -> CmdResult<Bootstrap> {
-    let (health, settings, profiles, providers, data_dir, log_dir) = {
+    let profiles = st(&app).store().list_profiles().map_err(store_err)?;
+    let (health, settings, providers, data_dir, log_dir) = {
         let state = st(&app);
         let core = state.core();
         (
             core.health.clone(),
             core.settings.clone(),
-            core.store.list_profiles().map_err(store_err)?,
             core.providers.clone(),
             state.paths.data_dir.display().to_string(),
             state.paths.log_dir.display().to_string(),
@@ -97,10 +136,10 @@ async fn ui_ready(app: AppHandle) -> CmdResult<()> {
 
 /// Resolve what the page asked for against the store (the page cannot invent
 /// a profile, and a profile always dictates its own mode and channel).
-fn normalize_selection(core: &runtime::Core, wanted: Selection) -> CmdResult<Selection> {
+fn normalize_selection(store: &Store, wanted: Selection) -> CmdResult<Selection> {
     match &wanted.profile_id {
         Some(id) => {
-            let p = core.store.get_profile(id).map_err(store_err)?;
+            let p = store.get_profile(id).map_err(store_err)?;
             if p.deleted_at.is_some() {
                 return Err(err("profile_not_found", "找不到该档案，它可能已被移除。"));
             }
@@ -130,32 +169,33 @@ fn normalize_selection(core: &runtime::Core, wanted: Selection) -> CmdResult<Sel
 
 #[tauri::command(rename_all = "snake_case")]
 async fn select(app: AppHandle, selection: Selection) -> CmdResult<AppSnapshot> {
-    let normalized = {
+    {
         let state = st(&app);
-        let mut core = state.core();
-        let normalized = normalize_selection(&core, selection)?;
-        match core.store.record_selection(&normalized, now_ms()) {
-            Ok(settings) => core.settings = settings,
+        let mut store = state.store();
+        let normalized = normalize_selection(&store, selection)?;
+        let settings = match store.record_selection(&normalized, now_ms()) {
+            Ok(settings) => Some(settings),
             // Read-only data: keep the choice in memory for this session.
-            Err(StoreError::ReadOnly) => {}
+            Err(StoreError::ReadOnly) => None,
             Err(e) => return Err(store_err(e)),
+        };
+        let mut core = state.core();
+        if let Some(settings) = settings {
+            core.settings = settings;
         }
-        core.selection = normalized.clone();
-        normalized
-    };
-    runtime::feed(
-        &app,
-        FlowInput::SelectionChanged {
-            selection: normalized,
-        },
-    );
+        core.set_selection(normalized);
+    }
+    runtime::publish(&app);
     runtime::emit_settings(&app);
     runtime::emit_profiles(&app);
     Ok(runtime::snapshot(&app))
 }
 
-fn begin_input(core: &runtime::Core) -> CmdResult<FlowInput> {
-    let selection = core.selection.clone();
+fn begin_input(app: &AppHandle) -> CmdResult<FlowInput> {
+    let state = st(app);
+    // Held throughout: the selection cannot change between the two reads below.
+    let store = state.store();
+    let selection = state.core().selection.clone();
     let provider = match (selection.mode, selection.channel) {
         (ServerMode::Official, _) => ProviderRef::Official,
         (ServerMode::Channel, Some(channel)) => ProviderRef::Channel { channel },
@@ -166,26 +206,31 @@ fn begin_input(core: &runtime::Core) -> CmdResult<FlowInput> {
     let role_platform = selection
         .profile_id
         .as_deref()
-        .and_then(|id| core.store.get_profile(id).ok())
+        .and_then(|id| store.get_profile(id).ok())
         .and_then(|p| p.role_platform);
+    let core = state.core();
     Ok(FlowInput::Begin {
         selection,
         provider,
         install: core.install.clone(),
-        launch_mode: core.settings.launch_mode,
         network_check: core.settings.network_check,
         role_platform,
     })
 }
 
+/// A new attempt needs a finished detection.
+async fn settled_install(app: &AppHandle) -> CmdResult<()> {
+    if runtime::wait_for_detection(app, Duration::from_secs(6)).await {
+        Ok(())
+    } else {
+        Err(err("busy", "还在检测游戏位置，请稍候再试。"))
+    }
+}
+
 #[tauri::command(rename_all = "snake_case")]
 async fn begin_login(app: AppHandle) -> CmdResult<AppSnapshot> {
-    runtime::wait_for_detection(&app, Duration::from_secs(6)).await;
-    let input = {
-        let state = st(&app);
-        let core = state.core();
-        begin_input(&core)?
-    };
+    settled_install(&app).await?;
+    let input = begin_input(&app)?;
     if let Some(ui) = runtime::feed(&app, input) {
         let _ = tauri::Emitter::emit(&app, runtime::EV_UI, &ui);
     }
@@ -213,12 +258,9 @@ async fn perform_action(
     // Actions that start a new attempt need a settled installation report.
     if matches!(
         action,
-        UserAction::ContinueLogin
-            | UserAction::Relogin
-            | UserAction::Retry
-            | UserAction::LaunchGame
+        UserAction::ContinueLogin | UserAction::Relogin | UserAction::Retry
     ) {
-        runtime::wait_for_detection(&app, Duration::from_secs(6)).await;
+        settled_install(&app).await?;
     }
     // ContinueLogin / Retry / Relogin without an active request start a fresh attempt
     // with the current settings and installation (never replay stale parameters).
@@ -226,14 +268,15 @@ async fn perform_action(
         action,
         UserAction::ContinueLogin | UserAction::Retry | UserAction::Relogin
     );
-    let input = if fresh {
+    // A button of an outdated view goes to the state machine, which drops it.
+    let fresh = fresh && {
         let state = st(&app);
         let core = state.core();
-        if core.flow.active_request().is_none() {
-            begin_input(&core)?
-        } else {
-            FlowInput::User { request_id, action }
-        }
+        core.flow.active_request().is_none()
+            && (request_id.is_none() || request_id == core.flow.login().request_id)
+    };
+    let input = if fresh {
+        begin_input(&app)?
     } else {
         FlowInput::User { request_id, action }
     };
@@ -248,19 +291,18 @@ async fn perform_action(
 
 #[tauri::command(rename_all = "snake_case")]
 async fn list_profiles(app: AppHandle) -> CmdResult<Vec<Profile>> {
-    st(&app).core().store.list_profiles().map_err(store_err)
+    st(&app).store().list_profiles().map_err(store_err)
 }
 
 #[tauri::command(rename_all = "snake_case")]
 async fn list_removed_profiles(app: AppHandle) -> CmdResult<Vec<Profile>> {
-    st(&app).core().store.list_removed().map_err(store_err)
+    st(&app).store().list_removed().map_err(store_err)
 }
 
 #[tauri::command(rename_all = "snake_case")]
 async fn create_profile(app: AppHandle, input: ProfileInput) -> CmdResult<Profile> {
     let p = st(&app)
-        .core()
-        .store
+        .store()
         .create_profile(input, now_ms())
         .map_err(store_err)?;
     tracing::info!(target: "yehan::commands", "profile created ({:?})", p.mode);
@@ -272,30 +314,30 @@ async fn create_profile(app: AppHandle, input: ProfileInput) -> CmdResult<Profil
 async fn update_profile(app: AppHandle, id: ProfileId, input: ProfileInput) -> CmdResult<Profile> {
     let (p, reselect) = {
         let state = st(&app);
-        let mut core = state.core();
-        let p = core
-            .store
+        let mut store = state.store();
+        let p = store
             .update_profile(&id, input, now_ms())
             .map_err(store_err)?;
         // If the selected profile changed mode/channel, the selection follows it.
-        let reselect = core.selection.profile_id.as_deref() == Some(p.id.as_str())
-            && (core.selection.mode != p.mode || core.selection.channel != p.channel);
+        let current = state.core().selection.clone();
+        let reselect = current.profile_id.as_deref() == Some(p.id.as_str())
+            && (current.mode != p.mode || current.channel != p.channel);
         if reselect {
             let sel = Selection {
                 mode: p.mode,
                 profile_id: Some(p.id.clone()),
                 channel: p.channel,
             };
-            if let Ok(settings) = core.store.record_selection(&sel, now_ms()) {
+            let settings = store.record_selection(&sel, now_ms());
+            let mut core = state.core();
+            if let Ok(settings) = settings {
                 core.settings = settings;
             }
-            core.selection = sel;
+            core.set_selection(sel);
         }
         (p, reselect)
     };
     if reselect {
-        let selection = st(&app).core().selection.clone();
-        runtime::feed(&app, FlowInput::SelectionChanged { selection });
         runtime::emit_settings(&app);
     }
     runtime::emit_profiles(&app);
@@ -305,40 +347,36 @@ async fn update_profile(app: AppHandle, id: ProfileId, input: ProfileInput) -> C
 
 #[tauri::command(rename_all = "snake_case")]
 async fn remove_profile(app: AppHandle, id: ProfileId) -> CmdResult<Profile> {
-    let (p, new_selection) = {
+    let p = {
         let state = st(&app);
-        let mut core = state.core();
-        let p = core
-            .store
-            .remove_profile(&id, now_ms())
-            .map_err(store_err)?;
-        let mut new_selection = None;
-        if core.selection.profile_id.as_deref() == Some(id.as_str()) {
-            // Keep the tab; fall back to a guest selection on the same channel.
-            let sel = Selection {
-                mode: core.selection.mode,
-                profile_id: None,
-                channel: if core.selection.mode == ServerMode::Channel {
-                    core.selection.channel
-                } else {
-                    None
-                },
-            };
-            if let Ok(settings) = core.store.record_selection(&sel, now_ms()) {
-                core.settings = settings;
+        let mut store = state.store();
+        let p = store.remove_profile(&id, now_ms()).map_err(store_err)?;
+        let current = state.core().selection.clone();
+        // Keep the tab; fall back to a guest selection on the same channel.
+        let fallback = (current.profile_id.as_deref() == Some(id.as_str())).then(|| Selection {
+            mode: current.mode,
+            profile_id: None,
+            channel: current
+                .channel
+                .filter(|_| current.mode == ServerMode::Channel),
+        });
+        if let Some(sel) = &fallback {
+            if let Err(e) = store.record_selection(sel, now_ms()) {
+                tracing::warn!(target: "yehan::commands", "record selection failed: {e}");
             }
-            core.selection = sel.clone();
-            new_selection = Some(sel);
         }
-        if let Ok(settings) = core.store.settings() {
+        let settings = store.settings();
+        let mut core = state.core();
+        if let Ok(settings) = settings {
             core.settings = settings;
         }
-        (p, new_selection)
+        if let Some(sel) = fallback {
+            core.set_selection(sel);
+        }
+        p
     };
     tracing::info!(target: "yehan::commands", "profile removed (soft, restorable)");
-    if let Some(selection) = new_selection {
-        runtime::feed(&app, FlowInput::SelectionChanged { selection });
-    }
+    runtime::publish(&app);
     runtime::emit_profiles(&app);
     runtime::emit_settings(&app);
     Ok(p)
@@ -347,8 +385,7 @@ async fn remove_profile(app: AppHandle, id: ProfileId) -> CmdResult<Profile> {
 #[tauri::command(rename_all = "snake_case")]
 async fn restore_profile(app: AppHandle, id: ProfileId) -> CmdResult<Profile> {
     let p = st(&app)
-        .core()
-        .store
+        .store()
         .restore_profile(&id, now_ms())
         .map_err(store_err)?;
     runtime::emit_profiles(&app);
@@ -357,7 +394,7 @@ async fn restore_profile(app: AppHandle, id: ProfileId) -> CmdResult<Profile> {
 
 #[tauri::command(rename_all = "snake_case")]
 async fn reorder_profiles(app: AppHandle, ids: Vec<ProfileId>) -> CmdResult<()> {
-    st(&app).core().store.reorder(&ids).map_err(store_err)?;
+    st(&app).store().reorder(&ids).map_err(store_err)?;
     runtime::emit_profiles(&app);
     Ok(())
 }
@@ -373,94 +410,95 @@ async fn get_settings(app: AppHandle) -> CmdResult<Settings> {
 async fn update_settings(app: AppHandle, patch: SettingsPatch) -> CmdResult<Settings> {
     let settings = {
         let state = st(&app);
-        let mut core = state.core();
-        let settings = core.store.update_settings(patch).map_err(store_err)?;
-        core.settings = settings.clone();
+        let mut store = state.store();
+        let settings = store.update_settings(patch).map_err(store_err)?;
+        state.core().settings = settings.clone();
         settings
     };
     runtime::settings_changed(&app);
     Ok(settings)
 }
 
-fn pick_folder(app: &AppHandle) -> Option<PathBuf> {
-    app.dialog()
-        .file()
-        .set_title("选择第五人格安装位置（包含 dwrg.exe 的文件夹）")
-        .blocking_pick_folder()
-        .and_then(|p| p.into_path().ok())
+/// Store the game folder; memory and disk change together.
+fn save_game_dir(app: &AppHandle, dir: Option<&str>) -> CmdResult<()> {
+    let state = st(app);
+    let mut store = state.store();
+    let settings = store.set_game_dir(dir).map_err(store_err)?;
+    state.core().settings = settings;
+    Ok(())
 }
 
 #[tauri::command(rename_all = "snake_case")]
 async fn choose_game_dir(app: AppHandle) -> CmdResult<Option<InstallationReport>> {
-    let handle = app.clone();
-    let picked = tauri::async_runtime::spawn_blocking(move || pick_folder(&handle))
-        .await
-        .map_err(|_| err("internal", "无法打开选择窗口。"))?;
-    let Some(dir) = picked else {
-        return Ok(None);
-    };
-    let report =
-        tauri::async_runtime::spawn_blocking(move || yehan_platform::validate_game_dir(&dir))
-            .await
-            .map_err(|_| err("internal", "校验所选位置时出错。"))?;
-    if report.status == InstallStatus::Ready {
-        let dir = report.game_dir.clone();
-        {
-            let state = st(&app);
-            let mut core = state.core();
-            let settings = core.store.set_game_dir(dir.as_deref()).map_err(store_err)?;
-            core.settings = settings;
+    blocking(&app, "校验所选位置时出错，请重试。", |app| {
+        let picked = with_dialog(app, |d| {
+            d.set_title("选择第五人格安装位置（包含 dwrg.exe 的文件夹）")
+                .blocking_pick_folder()
+        })?;
+        let Some(dir) = picked.and_then(|p| p.into_path().ok()) else {
+            return Ok(None);
+        };
+        let report = yehan_platform::validate_game_dir(&dir);
+        // `Running` is a valid folder too: the game may be open while the user picks it.
+        if runtime::is_usable(report.status) {
+            save_game_dir(app, report.game_dir.as_deref())?;
+            let token = runtime::begin_detection(app);
+            runtime::apply_install(app, token, report.clone());
+            runtime::emit_settings(app);
+        } else {
+            tracing::info!(target: "yehan::commands", "picked folder rejected: {:?}", report.issues);
         }
-        runtime::apply_install(&app, report.clone());
-        runtime::emit_settings(&app);
-    } else {
-        tracing::info!(target: "yehan::commands", "picked folder rejected: {:?}", report.issues);
-    }
-    Ok(Some(report))
+        Ok(Some(report))
+    })
+    .await
 }
 
 #[tauri::command(rename_all = "snake_case")]
 async fn clear_game_dir(app: AppHandle) -> CmdResult<InstallationReport> {
-    {
-        let state = st(&app);
-        let mut core = state.core();
-        let settings = core.store.set_game_dir(None).map_err(store_err)?;
-        core.settings = settings;
-    }
+    save_game_dir(&app, None)?;
     runtime::emit_settings(&app);
-    redetect_now(&app).await
-}
-
-async fn redetect_now(app: &AppHandle) -> CmdResult<InstallationReport> {
-    let configured = st(app).core().settings.game_dir.clone();
-    let report = tauri::async_runtime::spawn_blocking(move || {
-        yehan_platform::detect_installation(configured.as_deref().map(Path::new))
-    })
-    .await
-    .map_err(|_| err("internal", "检测游戏位置时出错。"))?;
-    runtime::apply_install(app, report.clone());
-    Ok(report)
+    redetect_installation(app).await
 }
 
 #[tauri::command(rename_all = "snake_case")]
 async fn redetect_installation(app: AppHandle) -> CmdResult<InstallationReport> {
-    redetect_now(&app).await
+    blocking(&app, "检测游戏位置时出错，请重试。", |app| {
+        Ok(runtime::detect_and_apply(app))
+    })
+    .await
 }
 
 // ───────────────────────────── diagnostics & data ─────────────────────────────
 
+/// Paths leave the app through the diagnostics (export, copy): hide the account name.
+/// `redact` knows `X:\Users\<name>`; a relocated profile folder is handled here.
+fn private_path(path: String, profile_dir: Option<&str>) -> String {
+    let profile_dir = profile_dir.map(|d| d.trim_end_matches('\\')).unwrap_or("");
+    let path = match path.get(..profile_dir.len()) {
+        Some(head)
+            if !profile_dir.is_empty()
+                && head.to_lowercase() == profile_dir.to_lowercase()
+                && matches!(path.as_bytes().get(profile_dir.len()), None | Some(b'\\')) =>
+        {
+            format!("%USERPROFILE%{}", &path[profile_dir.len()..])
+        }
+        _ => path,
+    };
+    yehan_diag::redact(&path).into_owned()
+}
+
 fn build_report(app: &AppHandle) -> DiagnosticsReport {
     let scale_factor = app
-        .get_webview_window("main")
+        .get_webview_window(desktop::MAIN_WINDOW)
         .and_then(|w| w.scale_factor().ok());
-    let (install, network, health, profile_count, providers_summary, log_dir) = {
+    let profile_count = st(app).store().list_profiles().map(|l| l.len());
+    let (mut install, network, health, providers_summary, log_dir) = {
         let state = st(app);
         let core = state.core();
         (
             core.install.clone(),
             core.network,
             core.health.clone(),
-            core.store.list_profiles().map(|l| l.len()).unwrap_or(0),
             core.providers
                 .iter()
                 .map(|p| (p.display_name.clone(), p.verification))
@@ -468,6 +506,10 @@ fn build_report(app: &AppHandle) -> DiagnosticsReport {
             state.paths.log_dir.clone(),
         )
     };
+    let profile_dir = std::env::var("USERPROFILE").ok();
+    for path in [&mut install.game_dir, &mut install.exe_path] {
+        *path = path.take().map(|p| private_path(p, profile_dir.as_deref()));
+    }
     DiagnosticsReport {
         env: EnvInfo {
             app_version: format!("{} ({})", env!("CARGO_PKG_VERSION"), env!("YEHAN_BUILD")),
@@ -479,7 +521,7 @@ fn build_report(app: &AppHandle) -> DiagnosticsReport {
         install,
         network,
         health,
-        profile_count,
+        profile_count: profile_count.unwrap_or(0),
         providers_summary,
         recent: yehan_diag::recent_lines(&log_dir, 200),
     }
@@ -487,30 +529,27 @@ fn build_report(app: &AppHandle) -> DiagnosticsReport {
 
 #[tauri::command(rename_all = "snake_case")]
 async fn diagnostics(app: AppHandle) -> CmdResult<DiagnosticsReport> {
-    let handle = app.clone();
-    tauri::async_runtime::spawn_blocking(move || build_report(&handle))
-        .await
-        .map_err(|_| err("internal", "无法生成诊断信息。"))
+    blocking(&app, "无法生成诊断信息，请重试。", |app| {
+        Ok(build_report(app))
+    })
+    .await
 }
 
 #[tauri::command(rename_all = "snake_case")]
 async fn export_diagnostics(app: AppHandle) -> CmdResult<Option<String>> {
-    let handle = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(&app, "导出诊断包时出错，请重试。", |app| {
         let name = format!("夜函诊断-{}.zip", now_ms());
-        let dest = handle
-            .dialog()
-            .file()
-            .set_title("导出诊断包")
-            .set_file_name(&name)
-            .add_filter("ZIP 压缩包", &["zip"])
-            .blocking_save_file()
-            .and_then(|p| p.into_path().ok());
-        let Some(dest) = dest else {
+        let picked = with_dialog(app, |d| {
+            d.set_title("导出诊断包")
+                .set_file_name(&name)
+                .add_filter("ZIP 压缩包", &["zip"])
+                .blocking_save_file()
+        })?;
+        let Some(dest) = picked.and_then(|p| p.into_path().ok()) else {
             return Ok(None);
         };
-        let report = build_report(&handle);
-        let log_dir = st(&handle).paths.log_dir.clone();
+        let report = build_report(app);
+        let log_dir = st(app).paths.log_dir.clone();
         let written = yehan_diag::export_bundle(&log_dir, &report, &dest).map_err(|e| {
             tracing::warn!(target: "yehan::commands", "export failed: {e}");
             err("export_failed", "诊断包没有写入成功，请换一个位置重试。")
@@ -519,7 +558,6 @@ async fn export_diagnostics(app: AppHandle) -> CmdResult<Option<String>> {
         Ok(Some(written.display().to_string()))
     })
     .await
-    .map_err(|_| err("internal", "导出诊断包时出错。"))?
 }
 
 #[derive(serde::Deserialize, Clone, Copy, Debug)]
@@ -535,59 +573,71 @@ enum FolderKind {
 async fn open_folder(app: AppHandle, kind: FolderKind) -> CmdResult<()> {
     let path: Option<PathBuf> = {
         let state = st(&app);
-        let core = state.core();
         match kind {
             FolderKind::Data => Some(state.paths.data_dir.clone()),
             FolderKind::Logs => Some(state.paths.log_dir.clone()),
-            FolderKind::Backups => Some(core.store.backup_dir()),
-            FolderKind::Game => core.install.game_dir.clone().map(PathBuf::from),
+            FolderKind::Backups => Some(state.store().backup_dir()),
+            FolderKind::Game => state.core().install.game_dir.clone().map(PathBuf::from),
         }
     };
     let Some(path) = path else {
         return Err(err("not_found", "还没有可打开的游戏位置。"));
     };
-    if matches!(kind, FolderKind::Logs | FolderKind::Backups) {
-        let _ = std::fs::create_dir_all(&path);
-    }
-    tauri::async_runtime::spawn_blocking(move || yehan_platform::reveal_in_explorer(&path))
-        .await
-        .map_err(|_| err("internal", "无法打开文件夹。"))?
-        .map_err(platform_err)
+    blocking(&app, "无法打开文件夹，请重试。", move |_| {
+        // Only our own folders are ever created.
+        if matches!(kind, FolderKind::Logs | FolderKind::Backups) {
+            let _ = std::fs::create_dir_all(&path);
+        }
+        yehan_platform::reveal_in_explorer(&path).map_err(platform_err)
+    })
+    .await
 }
 
 #[tauri::command(rename_all = "snake_case")]
 async fn list_backups(app: AppHandle) -> CmdResult<Vec<BackupInfo>> {
-    st(&app).core().store.list_backups().map_err(store_err)
+    blocking(&app, "无法读取备份列表，请重试。", |app| {
+        st(app).store().list_backups().map_err(store_err)
+    })
+    .await
 }
 
 #[tauri::command(rename_all = "snake_case")]
 async fn backup_now(app: AppHandle) -> CmdResult<BackupInfo> {
-    st(&app)
-        .core()
-        .store
-        .backup_now("manual", now_ms())
-        .map_err(store_err)
+    blocking(&app, "备份时出错，请重试。", |app| {
+        st(app)
+            .store()
+            .backup_now("manual", now_ms())
+            .map_err(store_err)
+    })
+    .await
 }
 
 #[tauri::command(rename_all = "snake_case")]
 async fn restore_backup(app: AppHandle, file_name: String) -> CmdResult<DataHealth> {
-    let (health, selection) = {
-        let state = st(&app);
-        let mut core = state.core();
-        let health = core
-            .store
-            .restore_backup(&file_name, now_ms())
-            .map_err(store_err)?;
-        core.health = health.clone();
-        core.settings = core.store.settings().unwrap_or_default();
-        core.selection = core.store.restore_selection().unwrap_or_default();
-        (health, core.selection.clone())
-    };
-    tracing::info!(target: "yehan::commands", "backup restored");
-    runtime::feed(&app, FlowInput::SelectionChanged { selection });
-    runtime::settings_changed(&app);
-    runtime::emit_profiles(&app);
-    Ok(health)
+    blocking(&app, "恢复备份时出错，请重试。", move |app| {
+        let health = {
+            let state = st(app);
+            let mut store = state.store();
+            let health = store
+                .restore_backup(&file_name, now_ms())
+                .map_err(store_err)?;
+            let settings = store.settings().unwrap_or_default();
+            let selection = store.restore_selection().unwrap_or_default();
+            let mut core = state.core();
+            core.health = health.clone();
+            core.settings = settings;
+            core.set_selection(selection);
+            health
+        };
+        tracing::info!(target: "yehan::commands", "backup restored");
+        runtime::publish(app);
+        runtime::settings_changed(app);
+        runtime::emit_profiles(app);
+        // The backup may name another game folder.
+        runtime::redetect(app.clone());
+        Ok(health)
+    })
+    .await
 }
 
 #[derive(Serialize)]
@@ -597,19 +647,15 @@ struct UpdatePackageResult {
 
 #[tauri::command(rename_all = "snake_case")]
 async fn install_update_package(app: AppHandle) -> CmdResult<UpdatePackageResult> {
-    let handle = app.clone();
-    let picked = tauri::async_runtime::spawn_blocking(move || {
-        handle
-            .dialog()
-            .file()
-            .set_title("选择夜函安装包")
-            .add_filter("夜函安装包", &["exe"])
-            .blocking_pick_file()
-            .and_then(|p| p.into_path().ok())
+    let picked = blocking(&app, "无法打开选择窗口，请重试。", |app| {
+        with_dialog(app, |d| {
+            d.set_title("选择夜函安装包")
+                .add_filter("夜函安装包", &["exe"])
+                .blocking_pick_file()
+        })
     })
-    .await
-    .map_err(|_| err("internal", "无法打开选择窗口。"))?;
-    let Some(path) = picked else {
+    .await?;
+    let Some(path) = picked.and_then(|p| p.into_path().ok()) else {
         return Ok(UpdatePackageResult {
             status: "cancelled",
         });
@@ -629,15 +675,17 @@ async fn install_update_package(app: AppHandle) -> CmdResult<UpdatePackageResult
         return Err(err("not_installer", "所选文件不是夜函安装包。"));
     }
     // Keep a pre-update copy of the data so a rollback can restore it.
-    {
-        let state = st(&app);
-        let core = state.core();
-        if !core.store.is_read_only() {
-            if let Err(e) = core.store.backup_now("pre-update", now_ms()) {
+    blocking(&app, "更新前备份时出错，请重试。", |app| {
+        let state = st(app);
+        let store = state.store();
+        if !store.is_read_only() {
+            if let Err(e) = store.backup_now("pre-update", now_ms()) {
                 tracing::warn!(target: "yehan::commands", "pre-update backup failed: {e}");
             }
         }
-    }
+        Ok(())
+    })
+    .await?;
     tracing::info!(
         target: "yehan::commands",
         "starting update package (version {:?})",
@@ -670,24 +718,29 @@ async fn open_official_site() -> CmdResult<()> {
 
 // ───────────────────────────── window ─────────────────────────────
 
+fn window_err(e: tauri::Error) -> CommandError {
+    tracing::warn!(target: "yehan::commands", "window operation failed: {e}");
+    err("window", "窗口操作没有完成，请重试。")
+}
+
 #[tauri::command(rename_all = "snake_case")]
 async fn window_minimize(app: AppHandle) -> CmdResult<()> {
-    if let Some(w) = app.get_webview_window("main") {
-        w.minimize().map_err(|e| err("window", e.to_string()))?;
+    if let Some(w) = app.get_webview_window(desktop::MAIN_WINDOW) {
+        w.minimize().map_err(window_err)?;
     }
     Ok(())
 }
 
 #[tauri::command(rename_all = "snake_case")]
 async fn window_toggle_maximize(app: AppHandle) -> CmdResult<()> {
-    if let Some(w) = app.get_webview_window("main") {
+    if let Some(w) = app.get_webview_window(desktop::MAIN_WINDOW) {
         let maximized = w.is_maximized().unwrap_or(false);
         let r = if maximized {
             w.unmaximize()
         } else {
             w.maximize()
         };
-        r.map_err(|e| err("window", e.to_string()))?;
+        r.map_err(window_err)?;
     }
     Ok(())
 }
@@ -738,4 +791,29 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         window_close,
         quit_app,
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::private_path;
+
+    #[test]
+    fn diagnostics_paths_hide_the_account_name() {
+        let p = |s: &str, home: &str| private_path(s.to_string(), Some(home));
+        assert_eq!(
+            p(r"C:\Users\Zhang San\Games\dwrg.exe", r"E:\x"),
+            r"C:\Users\<user>\Games\dwrg.exe"
+        );
+        // Relocated profile folder, other letter case.
+        assert_eq!(
+            p(r"d:\用户\张三\游戏\dwrg.exe", r"D:\用户\张三"),
+            r"%USERPROFILE%\游戏\dwrg.exe"
+        );
+        // Only whole components match.
+        assert_eq!(
+            p(r"D:\用户\张三丰\dwrg.exe", r"D:\用户\张三"),
+            r"D:\用户\张三丰\dwrg.exe"
+        );
+        assert_eq!(p(r"D:\FeverApps\dwrg2", ""), r"D:\FeverApps\dwrg2");
+    }
 }

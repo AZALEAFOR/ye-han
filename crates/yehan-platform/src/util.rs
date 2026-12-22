@@ -12,7 +12,10 @@ use windows_sys::Win32::Foundation::{
 use windows_sys::Win32::System::Com::{
     CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
 };
-use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY, RRF_RT_REG_DWORD, RRF_RT_REG_SZ};
+use windows_sys::Win32::System::Registry::{
+    RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, HKEY, KEY_READ, RRF_RT_REG_DWORD,
+    RRF_RT_REG_SZ,
+};
 
 use yehan_core::contract::Millis;
 
@@ -122,6 +125,43 @@ pub(crate) fn reg_string(root: HKEY, subkey: &str, value: Option<&str>) -> Optio
     None
 }
 
+/// Names of the direct subkeys (at most 256); empty when the key does not exist.
+pub(crate) fn reg_subkeys(root: HKEY, subkey: &str) -> Vec<String> {
+    let sub = wide(subkey);
+    let mut key: HKEY = std::ptr::null_mut();
+    // SAFETY: NUL-terminated path and valid out-pointer; read-only access.
+    let rc = unsafe { RegOpenKeyExW(root, sub.as_ptr(), 0, KEY_READ, &mut key) };
+    if rc != ERROR_SUCCESS {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for index in 0..256 {
+        // Key names have at most 255 characters.
+        let mut buf = [0u16; 256];
+        let mut len = buf.len() as u32;
+        // SAFETY: open key; `buf` holds `len` u16s; the optional outputs are null.
+        let rc = unsafe {
+            RegEnumKeyExW(
+                key,
+                index,
+                buf.as_mut_ptr(),
+                &mut len,
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        if rc != ERROR_SUCCESS {
+            break;
+        }
+        out.push(from_wide(&buf).to_string_lossy().into_owned());
+    }
+    // SAFETY: opened above, closed once.
+    unsafe { RegCloseKey(key) };
+    out
+}
+
 /// Read a `REG_DWORD` value.
 pub(crate) fn reg_dword(root: HKEY, subkey: &str, value: &str) -> Option<u32> {
     let sub = wide(subkey);
@@ -171,13 +211,6 @@ pub(crate) fn path_key(p: &Path) -> String {
 
 pub(crate) fn same_path(a: &Path, b: &Path) -> bool {
     path_key(a) == path_key(b)
-}
-
-/// Is `child` inside (or equal to) `root`? Component-wise, case-insensitive.
-pub(crate) fn is_under(child: &Path, root: &Path) -> bool {
-    let c = path_key(child);
-    let r = path_key(root);
-    !r.is_empty() && (c == r || c.starts_with(&format!("{r}\\")))
 }
 
 pub(crate) fn file_name_is(p: &Path, name: &str) -> bool {
@@ -238,14 +271,6 @@ mod tests {
         assert!(same_path(
             Path::new(r"D:\A\b.exe"),
             Path::new(r"\\?\d:/a/B.EXE")
-        ));
-        assert!(is_under(
-            Path::new(r"D:\Games\Fever\1.2\x.exe"),
-            Path::new(r"d:\games\fever")
-        ));
-        assert!(!is_under(
-            Path::new(r"D:\Games\FeverX\x.exe"),
-            Path::new(r"d:\games\fever")
         ));
         assert!(file_name_is(Path::new(r"C:\x\DWRG.exe"), "dwrg.exe"));
         assert_eq!(

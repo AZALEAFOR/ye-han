@@ -13,6 +13,8 @@ fn main() {
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "dev".to_string());
     println!("cargo:rustc-env=YEHAN_BUILD={hash}");
+    // HEAD only names the branch; the reflog changes with every commit on it.
     println!("cargo:rerun-if-changed=../.git/HEAD");
+    println!("cargo:rerun-if-changed=../.git/logs/HEAD");
     tauri_build::build()
 }

@@ -15,11 +15,12 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "夜函",
-        "width": 960,
-        "height": 600,
-        "minWidth": 640,
-        "minHeight": 360,
+        "width": 1120,
+        "height": 700,
+        "minWidth": 720,
+        "minHeight": 450,
         "center": true,
         "resizable": true,
         "decorations": false,
@@ -27,17 +28,22 @@
         "visible": false,
         "transparent": false,
         "backgroundColor": "#0D1E21",
-        "dragDropEnabled": false
+        "dragDropEnabled": false,
+        "zoomHotkeysEnabled": false,
+        "browserAcceleratorKeys": false,
+        "generalAutofillEnabled": false
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; script-src 'self'; connect-src ipc: http://ipc.localhost",
+      "csp": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; script-src 'self'; connect-src ipc: http://ipc.localhost; object-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
       "freezePrototype": true
     }
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
+    "targets": [
+      "nsis"
+    ],
     "publisher": "夜函",
     "copyright": "© 2026 夜函 contributors",
     "category": "Utility",
@@ -50,12 +56,21 @@
       "icons/icon.ico"
     ],
     "windows": {
-      "webviewInstallMode": { "type": "embedBootstrapper" },
+      "webviewInstallMode": {
+        "type": "embedBootstrapper"
+      },
       "nsis": {
         "installMode": "currentUser",
-        "languages": ["SimpChinese"],
+        "languages": [
+          "SimpChinese"
+        ],
         "displayLanguageSelector": false
       }
+    },
+    "license": "GPL-3.0-or-later",
+    "resources": {
+      "../LICENSE": "LICENSE.txt",
+      "../docs/THIRD-PARTY-NOTICES.md": "THIRD-PARTY-NOTICES.md"
     }
   }
 }

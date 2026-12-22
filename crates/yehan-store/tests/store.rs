@@ -497,14 +497,12 @@ fn settings_defaults_patch_and_invalid_values() {
     let (mut s, _) = open(tmp.path());
     let st = s
         .update_settings(SettingsPatch {
-            launch_mode: Some(LaunchMode::Platform),
             close_behavior: Some(CloseBehavior::Tray),
             motion: Some(MotionPref::Reduced),
             first_run_done: Some(true),
             ..Default::default()
         })
         .unwrap();
-    assert_eq!(st.launch_mode, LaunchMode::Platform);
     assert_eq!(st.close_behavior, CloseBehavior::Tray);
     assert_eq!(st.motion, MotionPref::Reduced);
     assert!(st.first_run_done);
@@ -523,7 +521,6 @@ fn settings_defaults_patch_and_invalid_values() {
     let conn = Connection::open(tmp.path().join("yehan.db")).unwrap();
     conn.execute_batch(
         "INSERT OR REPLACE INTO settings VALUES ('motion', 'not json');
-         INSERT OR REPLACE INTO settings VALUES ('launch_mode', '\"teleport\"');
          INSERT OR REPLACE INTO settings VALUES ('recent_channels', '[\"bilibili\",\"future_store\",\"qq\",\"bilibili\"]');
          INSERT OR REPLACE INTO settings VALUES ('last_channel_guest', '\"future_store\"');
          INSERT OR REPLACE INTO settings VALUES ('some_future_key', '{\"a\":1}');",
@@ -533,7 +530,6 @@ fn settings_defaults_patch_and_invalid_values() {
     let (s, _) = open(tmp.path());
     let st = s.settings().unwrap();
     assert_eq!(st.motion, MotionPref::System);
-    assert_eq!(st.launch_mode, LaunchMode::Auto);
     assert_eq!(st.close_behavior, CloseBehavior::Tray);
     assert_eq!(st.recent_channels, vec![ChannelId::Bilibili, ChannelId::Qq]);
     assert_eq!(st.last_channel_guest, None);

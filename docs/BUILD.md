@@ -31,11 +31,14 @@ npm.cmd ci
 
 ```powershell
 cargo fmt --all -- --check
+npm.cmd run build
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 npm.cmd run typecheck
 npm.cmd run test:ui
 ```
+
+`npm.cmd run build` 生成 `dist\`，编译 `src-tauri` 时需要它存在。
 
 ## 4. 开发运行
 
@@ -47,18 +50,39 @@ npm.cmd run tauri -- dev
 
 ## 5. 发布构建
 
+正式发布使用发布脚本：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\release.ps1
+```
+
+脚本依次执行：核对版本号 → 第 3 节的全部检查 → 重新生成 `docs\THIRD-PARTY-NOTICES.md` → Tauri 构建 → 核验产物（产品名与版本信息、EXE 为 GUI 子系统）→ 收集到 `release\<版本>\`。PATH 中没有 cargo 时自动使用第 1 节的便携工具链，无需先设置 PATH。任何一步失败都会以非零退出码结束，不留下不完整的版本目录。Windows PowerShell 5.1 与 PowerShell 7（`pwsh`）均可运行。
+
+| 参数 | 作用 |
+|---|---|
+| `-SkipChecks` | 跳过格式、静态检查与测试，仅用于试构建；`build-info.json` 会记录 `checksSkipped` |
+| `-Force` | 替换已存在的 `release\<版本>\`；默认拒绝覆盖 |
+
+首次构建时 Tauri 会联网下载 NSIS 与 WebView2 引导程序。
+
+只构建、不收集：
+
 ```powershell
 npm.cmd run tauri -- build
 ```
 
-产物：
-
-| 文件 | 位置 |
+| 产物 | 位置 |
 |---|---|
 | 可直接双击运行的 EXE | `target\release\yehan.exe` |
 | Windows 安装包（NSIS，当前用户安装） | `target\release\bundle\nsis\夜函_<版本>_x64-setup.exe` |
 
-发布前执行 `scripts/release.ps1`（见 `docs/RELEASE.md`）生成 `release\<版本>\` 目录、SHA-256 校验文件与版本说明。
+设置了 `CARGO_TARGET_DIR` 时，以上 `target` 换成该目录；发布脚本同样遵循它。
+
+单独重新生成第三方声明（许可证缺失或与 GPL-3.0-or-later 不兼容时退出码为 1）：
+
+```powershell
+node scripts\third-party.mjs
+```
 
 ## 6. 中文路径
 

@@ -5,25 +5,29 @@
 //! `FlowInput`s, and publishes `AppSnapshot`s to the UI.
 //!
 //! Concurrency rules
-//! - All mutable state lives in `Core` behind one `Mutex`. It is held only for
-//!   short, non-blocking sections and NEVER across a platform call or an await.
+//! - In-memory state lives in `Core` behind one `Mutex`. It is held only for short,
+//!   non-blocking sections and NEVER across a platform call, disk I/O, a Tauri/WebView
+//!   call or an await.
+//! - The database has its own `Mutex` (`Shared::store`). Lock order: store → core, never
+//!   the other way round. Whoever changes `settings`/`selection` holds the store lock
+//!   until `Core` matches, so memory and disk cannot diverge.
 //! - Blocking Windows calls (launch, focus, signature checks, network probe,
 //!   install detection) run on `spawn_blocking` / dedicated threads.
 //! - Every asynchronous result re-enters through `feed`, so late results are
 //!   filtered by the state machine's request ids.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, RunEvent};
 use yehan_core::contract::*;
-use yehan_core::flow::{status_line, Effect, FlowInput, LaunchKind, LoginFlow};
+use yehan_core::flow::{status_line, Effect, FlowInput, LoginFlow};
 use yehan_core::providers;
 use yehan_diag::LogGuard;
-use yehan_platform::GameMonitor;
+use yehan_platform::{GameMonitor, MonitorWaiter};
 use yehan_store::Store;
 
 use crate::{commands, desktop};
@@ -35,6 +39,10 @@ pub const EV_SETTINGS: &str = "yehan://settings";
 
 /// Soft-deleted profiles are purged after this many days.
 const PURGE_AFTER_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+/// How long the first detection waits for the monitor to say whether the game runs.
+const FIRST_POLL_WAIT: Duration = Duration::from_millis(1500);
+/// Upper bound for stopping the monitor on exit (Windows logoff allows about 5 s).
+const MONITOR_STOP_WAIT: Duration = Duration::from_millis(1000);
 
 pub fn now_ms() -> Millis {
     SystemTime::now()
@@ -60,7 +68,6 @@ pub struct Paths {
 }
 
 pub struct Core {
-    pub store: Store,
     pub health: DataHealth,
     pub settings: Settings,
     pub flow: LoginFlow,
@@ -71,20 +78,45 @@ pub struct Core {
     pub providers: Vec<ProviderInfo>,
     revision: u64,
     last: Option<AppSnapshot>,
+    /// Revision and phase last sent to the UI. Separate from `last`, because a command
+    /// may build (and return) a snapshot before `publish` gets to emit it.
+    published_revision: u64,
+    published_phase: LoginPhase,
+}
+
+impl Core {
+    /// Change the selection in memory and in the state machine in one step.
+    pub fn set_selection(&mut self, selection: Selection) {
+        self.selection = selection.clone();
+        // `SelectionChanged` never produces effects.
+        let _ = self
+            .flow
+            .handle(FlowInput::SelectionChanged { selection }, now_ms());
+    }
 }
 
 pub struct Shared {
     core: Mutex<Core>,
+    store: Mutex<Store>,
     pub paths: Paths,
     monitor: Mutex<Option<GameMonitor>>,
     log_guard: Mutex<Option<LogGuard>>,
     exiting: Arc<AtomicBool>,
+    /// Newest detection; results of older ones are dropped.
+    detection: AtomicU64,
+    /// A native file dialog is open.
+    pub dialog_open: AtomicBool,
 }
 
 impl Shared {
     pub fn core(&self) -> MutexGuard<'_, Core> {
         // A panic while holding the lock must not brick the app: recover the data.
         self.core.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The database. Never call this while holding `core()`.
+    pub fn store(&self) -> MutexGuard<'_, Store> {
+        self.store.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 
@@ -101,12 +133,6 @@ pub fn checking_install() -> InstallationReport {
         source: None,
         signature_ok: false,
         issues: Vec::new(),
-        platform: PlatformReport {
-            status: PlatformStatus::Missing,
-            launcher_path: None,
-            protocol_registered: false,
-            game_id: yehan_platform::IDV_GAME_ID,
-        },
         checked_at: now_ms(),
     }
 }
@@ -145,44 +171,53 @@ fn same_ignoring_revision(a: &AppSnapshot, b: &AppSnapshot) -> bool {
 pub fn snapshot(app: &AppHandle) -> AppSnapshot {
     let state = shared(app);
     let mut core = state.core();
-    refresh_snapshot(&mut core).0
+    refresh_snapshot(&mut core)
 }
 
-/// Rebuild; bump revision only when something changed. Returns (snapshot, changed, previous).
-fn refresh_snapshot(core: &mut Core) -> (AppSnapshot, bool, Option<AppSnapshot>) {
+/// Rebuild; bump the revision only when something changed.
+fn refresh_snapshot(core: &mut Core) -> AppSnapshot {
     let mut snap = build_snapshot(core);
-    let changed = match &core.last {
-        Some(prev) => !same_ignoring_revision(prev, &snap),
-        None => true,
-    };
-    if changed {
-        core.revision += 1;
-        snap.revision = core.revision;
-        let prev = core.last.replace(snap.clone());
-        (snap, true, prev)
-    } else {
-        (core.last.clone().unwrap_or(snap), false, None)
+    match &core.last {
+        Some(prev) if same_ignoring_revision(prev, &snap) => prev.clone(),
+        _ => {
+            core.revision += 1;
+            snap.revision = core.revision;
+            core.last = Some(snap.clone());
+            snap
+        }
     }
+}
+
+/// Record that `snap` is about to be emitted. Returns (needs emitting, the login has just
+/// entered `AwaitingClient` from the UI's point of view).
+fn mark_published(core: &mut Core, snap: &AppSnapshot) -> (bool, bool) {
+    let changed = snap.revision != core.published_revision;
+    core.published_revision = snap.revision;
+    let before = std::mem::replace(&mut core.published_phase, snap.login.phase);
+    let entered =
+        snap.login.phase == LoginPhase::AwaitingClient && before != LoginPhase::AwaitingClient;
+    (changed, entered)
 }
 
 /// Emit the snapshot if it changed and apply window side effects of phase changes.
 pub fn publish(app: &AppHandle) -> AppSnapshot {
     let state = shared(app);
-    let (snap, changed, prev, tray_after_launch) = {
+    let (snap, changed, entered_client, tray_after_launch) = {
         let mut core = state.core();
-        let (snap, changed, prev) = refresh_snapshot(&mut core);
-        (snap, changed, prev, core.settings.tray_after_launch)
+        let snap = refresh_snapshot(&mut core);
+        let (changed, entered_client) = mark_published(&mut core, &snap);
+        (
+            snap,
+            changed,
+            entered_client,
+            core.settings.tray_after_launch,
+        )
     };
     if changed {
         if let Err(e) = app.emit(EV_STATE, &snap) {
             tracing::warn!(target: "yehan::runtime", "emit state failed: {e}");
         }
         // 「启动游戏后隐藏到托盘」: hide once the client window is up for the current request.
-        let entered_client = snap.login.phase == LoginPhase::AwaitingClient
-            && prev
-                .as_ref()
-                .map(|p| p.login.phase != LoginPhase::AwaitingClient)
-                .unwrap_or(true);
         if tray_after_launch && entered_client && desktop::tray_available(app) {
             desktop::hide_to_tray(app);
         }
@@ -191,11 +226,7 @@ pub fn publish(app: &AppHandle) -> AppSnapshot {
 }
 
 pub fn emit_profiles(app: &AppHandle) {
-    let list = {
-        let state = shared(app);
-        let core = state.core();
-        core.store.list_profiles()
-    };
+    let list = shared(app).store().list_profiles();
     match list {
         Ok(list) => {
             let _ = app.emit(EV_PROFILES, &list);
@@ -248,28 +279,23 @@ fn dispatch(app: &AppHandle, effects: Vec<Effect>) -> Option<UiEffect> {
                     feed_bg(&app, FlowInput::NetworkProbed { request_id, state });
                 });
             }
-            Effect::Launch { request_id, kind } => {
+            Effect::Launch { request_id } => {
                 let app = app.clone();
-                let exe = shared(&app).core().install.exe_path.clone();
                 tauri::async_runtime::spawn(async move {
-                    let result = tauri::async_runtime::spawn_blocking(move || match kind {
-                        LaunchKind::Platform => {
-                            yehan_platform::launch_via_platform(yehan_platform::IDV_GAME_ID)
-                                .map(|_| None)
-                        }
-                        LaunchKind::Direct => match exe {
-                            Some(exe) => yehan_platform::launch_direct(Path::new(&exe)).map(Some),
-                            None => Err(yehan_platform::PlatformError::GameMissing),
-                        },
-                    })
-                    .await;
+                    let worker = app.clone();
+                    let result =
+                        tauri::async_runtime::spawn_blocking(move || launch(&worker, request_id))
+                            .await;
                     let ok = match result {
-                        Ok(Ok(pid)) => {
-                            tracing::info!(target: "yehan::runtime", "launch {kind:?} ok (pid {pid:?})");
+                        Ok(Ok(outcome)) => {
+                            tracing::info!(target: "yehan::runtime", "launch: {outcome:?}");
+                            if outcome == LaunchOutcome::Skipped {
+                                return; // already settled in the state machine
+                            }
                             true
                         }
                         Ok(Err(e)) => {
-                            tracing::warn!(target: "yehan::runtime", "launch {kind:?} failed: {e}");
+                            tracing::warn!(target: "yehan::runtime", "launch failed: {e}");
                             false
                         }
                         Err(e) => {
@@ -277,14 +303,7 @@ fn dispatch(app: &AppHandle, effects: Vec<Effect>) -> Option<UiEffect> {
                             false
                         }
                     };
-                    feed_bg(
-                        &app,
-                        FlowInput::LaunchResult {
-                            request_id,
-                            kind,
-                            ok,
-                        },
-                    );
+                    feed_bg(&app, FlowInput::LaunchResult { request_id, ok });
                 });
             }
             Effect::FocusGame => {
@@ -297,16 +316,8 @@ fn dispatch(app: &AppHandle, effects: Vec<Effect>) -> Option<UiEffect> {
                     });
                 }
             }
-            Effect::FocusPlatform => {
-                let platform = shared(app).core().install.platform.clone();
-                tauri::async_runtime::spawn_blocking(move || {
-                    if !yehan_platform::focus_platform_window(&platform) {
-                        tracing::info!(target: "yehan::runtime", "platform window not found for focus");
-                    }
-                });
-            }
             Effect::RecordConfirmed { profile_id, at } => {
-                let res = shared(app).core().store.mark_confirmed(&profile_id, at);
+                let res = shared(app).store().mark_confirmed(&profile_id, at);
                 match res {
                     Ok(()) => emit_profiles(app),
                     Err(e) => {
@@ -329,12 +340,42 @@ fn dispatch(app: &AppHandle, effects: Vec<Effect>) -> Option<UiEffect> {
     ui
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum LaunchOutcome {
+    Started(yehan_platform::StartedBy),
+    /// The client was started by someone else in the meantime; the monitor reports it.
+    AlreadyRunning,
+    /// Cancelled, or the selection changed, before the start.
+    Skipped,
+}
+
+/// Start the game. Runs on a worker thread; may block on the Windows elevation prompt.
+fn launch(app: &AppHandle, request_id: RequestId) -> yehan_platform::Result<LaunchOutcome> {
+    let state = shared(app);
+    let exe = {
+        let mut core = state.core();
+        if state.exiting.load(Ordering::SeqCst) || !core.flow.launch_wanted(request_id) {
+            // Settled under the same lock: a new request must launch by itself instead of
+            // adopting a launch that will never happen.
+            let ok = false;
+            core.flow
+                .handle(FlowInput::LaunchResult { request_id, ok }, now_ms());
+            return Ok(LaunchOutcome::Skipped);
+        }
+        core.install.exe_path.clone()
+    };
+    let exe = PathBuf::from(exe.ok_or(yehan_platform::PlatformError::GameMissing)?);
+    if !yehan_platform::find_game_processes(Some(&exe)).is_empty() {
+        return Ok(LaunchOutcome::AlreadyRunning);
+    }
+    yehan_platform::launch_direct(&exe).map(LaunchOutcome::Started)
+}
+
 fn effect_name(e: &Effect) -> &'static str {
     match e {
         Effect::ProbeNetwork { .. } => "probe_network",
         Effect::Launch { .. } => "launch",
         Effect::FocusGame => "focus_game",
-        Effect::FocusPlatform => "focus_platform",
         Effect::RecordConfirmed { .. } => "record_confirmed",
         Effect::OpenProfilePicker => "open_profile_picker",
         Effect::OpenChannelPicker => "open_channel_picker",
@@ -349,105 +390,188 @@ fn effect_name(e: &Effect) -> &'static str {
 
 /// Detect the installation on a worker thread and apply the result.
 pub fn redetect(app: AppHandle) {
-    tauri::async_runtime::spawn(async move {
-        let configured = shared(&app).core().settings.game_dir.clone();
-        let report = tauri::async_runtime::spawn_blocking(move || {
-            yehan_platform::detect_installation(configured.as_deref().map(Path::new))
-        })
-        .await;
-        match report {
-            Ok(report) => apply_install(&app, report),
-            Err(e) => tracing::error!(target: "yehan::runtime", "detection task failed: {e}"),
-        }
-    });
+    tauri::async_runtime::spawn_blocking(move || detect_and_apply(&app));
 }
 
-/// Store a new installation report, retarget the monitor and inform the flow.
-pub fn apply_install(app: &AppHandle, report: InstallationReport) {
+/// Start a detection (or a manual choice): results of all earlier ones become stale.
+pub fn begin_detection(app: &AppHandle) -> u64 {
+    shared(app).detection.fetch_add(1, Ordering::SeqCst) + 1
+}
+
+/// Blocking: detect with the current settings and apply. Returns what is now in effect.
+pub fn detect_and_apply(app: &AppHandle) -> InstallationReport {
+    let token = begin_detection(app);
+    let configured = shared(app).core().settings.game_dir.clone();
+    let report = std::panic::catch_unwind(|| {
+        yehan_platform::detect_installation(configured.as_deref().map(Path::new))
+    });
+    let report = match report {
+        Ok(report) => report,
+        Err(_) => {
+            // Without a result the UI would stay on "正在检测游戏…" for ever.
+            tracing::error!(target: "yehan::runtime", "detection panicked");
+            let state = shared(app);
+            let core = state.core();
+            if core.install_detected {
+                core.install.clone()
+            } else {
+                InstallationReport {
+                    status: InstallStatus::Missing,
+                    ..checking_install()
+                }
+            }
+        }
+    };
+    apply_install(app, token, report);
+    let state = shared(app);
+    let core = state.core();
+    core.install.clone()
+}
+
+/// Can the game be started from this installation? (`Running` = valid and running now.)
+pub fn is_usable(status: InstallStatus) -> bool {
+    matches!(status, InstallStatus::Ready | InstallStatus::Running)
+}
+
+fn monitor_target(install: &InstallationReport) -> Option<PathBuf> {
+    install
+        .exe_path
+        .as_deref()
+        .filter(|_| is_usable(install.status))
+        .map(PathBuf::from)
+}
+
+/// `Running` is a momentary fact that only the monitor keeps current; storing it would
+/// leave the installation "running" after the game was closed.
+fn settle(mut report: InstallationReport) -> InstallationReport {
+    if report.status == InstallStatus::Running {
+        report.status = InstallStatus::Ready;
+    }
+    report
+}
+
+/// Store a new installation report, inform the flow and retarget the monitor. Blocks (at
+/// most `FIRST_POLL_WAIT`) until the monitor has looked once, so that nothing can be
+/// launched before we know whether the game is already running. Worker threads only.
+pub fn apply_install(app: &AppHandle, token: u64, report: InstallationReport) {
     tracing::info!(
         target: "yehan::runtime",
-        "install: {:?} via {:?}, platform {:?}, issues {:?}",
+        "install: {:?} via {:?}, issues {:?}",
         report.status,
         report.source,
-        report.platform.status,
         report.issues
     );
-    let (exe, observe) = {
-        let state = shared(app);
-        let mut core = state.core();
-        core.install = report.clone();
-        core.install_detected = true;
-        (
-            report
-                .exe_path
-                .clone()
-                .filter(|_| report.status == InstallStatus::Ready)
-                .map(PathBuf::from),
-            core.settings.observe_client_log,
-        )
-    };
-    retarget_monitor(app, exe, observe);
-    feed_bg(app, FlowInput::InstallChanged(report));
-}
-
-fn retarget_monitor(app: &AppHandle, exe: Option<PathBuf>, observe: bool) {
+    let report = settle(report);
     let state = shared(app);
-    let mut slot = state.monitor.lock().unwrap_or_else(|e| e.into_inner());
-    match slot.as_ref() {
-        Some(m) => m.set_target(exe, observe),
-        None => {
-            let handle = app.clone();
-            let exiting = state.exiting.clone();
-            let sink = Box::new(move |ev: GameEvent| {
-                if exiting.load(Ordering::SeqCst) {
-                    return;
-                }
-                feed_bg(&handle, FlowInput::Game(ev));
-            });
-            *slot = Some(GameMonitor::start(exe, observe, sink));
+    let observe = {
+        let mut core = state.core();
+        if state.detection.load(Ordering::SeqCst) != token {
+            tracing::info!(target: "yehan::runtime", "superseded detection result dropped");
+            return;
+        }
+        core.install = report.clone();
+        // `InstallChanged` never produces effects.
+        let _ = core
+            .flow
+            .handle(FlowInput::InstallChanged(report.clone()), now_ms());
+        core.settings.observe_client_log
+    };
+    if let Some(waiter) = retarget_monitor(app, monitor_target(&report), observe) {
+        if !waiter.wait(FIRST_POLL_WAIT) {
+            tracing::warn!(target: "yehan::runtime", "game monitor did not answer in time");
         }
     }
+    state.core().install_detected = true;
+    publish(app);
+}
+
+fn retarget_monitor(app: &AppHandle, exe: Option<PathBuf>, observe: bool) -> Option<MonitorWaiter> {
+    let state = shared(app);
+    let mut slot = state.monitor.lock().unwrap_or_else(|e| e.into_inner());
+    // Checked under the lock: `shutdown` sets the flag before it empties the slot.
+    if state.exiting.load(Ordering::SeqCst) {
+        return None;
+    }
+    if let Some(m) = slot.as_ref().filter(|m| m.is_running()) {
+        m.set_target(exe, observe);
+        return Some(m.waiter());
+    }
+    let handle = app.clone();
+    let exiting = state.exiting.clone();
+    let sink = Box::new(move |ev: GameEvent| {
+        if !exiting.load(Ordering::SeqCst) {
+            feed_bg(&handle, FlowInput::Game(ev));
+        }
+    });
+    let monitor = GameMonitor::start(exe, observe, sink);
+    let waiter = monitor.waiter();
+    *slot = Some(monitor);
+    Some(waiter)
 }
 
 /// Re-apply settings that affect running services.
 pub fn settings_changed(app: &AppHandle) {
-    let (close_to_tray, exe, observe) = {
+    let (close_to_tray, exe, observe, detected) = {
         let state = shared(app);
         let core = state.core();
-        let exe = core
-            .install
-            .exe_path
-            .clone()
-            .filter(|_| core.install.status == InstallStatus::Ready)
-            .map(PathBuf::from);
         (
             core.settings.close_behavior == CloseBehavior::Tray,
-            exe,
+            monitor_target(&core.install),
             core.settings.observe_client_log,
+            core.install_detected,
         )
     };
     desktop::set_close_to_tray(app, close_to_tray);
-    if shared(app).core().install_detected {
+    if detected {
         retarget_monitor(app, exe, observe);
     }
     emit_settings(app);
 }
 
-/// Block (on a worker) until the first detection finished, at most `timeout`.
-pub async fn wait_for_detection(app: &AppHandle, timeout: Duration) {
+/// Wait (on a worker) until the first detection finished, at most `timeout`. Returns
+/// whether it did.
+pub async fn wait_for_detection(app: &AppHandle, timeout: Duration) -> bool {
     let app = app.clone();
-    let _ = tauri::async_runtime::spawn_blocking(move || {
+    tauri::async_runtime::spawn_blocking(move || {
         let start = std::time::Instant::now();
         while !shared(&app).core().install_detected && start.elapsed() < timeout {
             std::thread::sleep(Duration::from_millis(40));
         }
+        let state = shared(&app);
+        let core = state.core();
+        core.install_detected
     })
-    .await;
+    .await
+    .unwrap_or(false)
 }
 
 // ───────────────────────────── startup ─────────────────────────────
 
-fn init(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+/// Panics have nowhere to print in a GUI process: put them into the (redacted) log.
+fn log_panics() {
+    std::panic::set_hook(Box::new(|info| {
+        let payload = info.payload();
+        let text = payload
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+            .unwrap_or("(no message)");
+        let at = info
+            .location()
+            .map(|l| format!("{}:{}", l.file(), l.line()))
+            .unwrap_or_default();
+        let thread = std::thread::current();
+        tracing::error!(
+            target: "yehan::panic",
+            "thread {} panicked at {at}: {text}",
+            thread.name().unwrap_or("?")
+        );
+    }));
+}
+
+/// Load data and register the shared state. Runs before the window exists, so no command
+/// can ever arrive before its state.
+fn init(app: &mut tauri::App) -> Result<(), String> {
     let base = app
         .path()
         .app_local_data_dir()
@@ -459,6 +583,7 @@ fn init(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
     // Logging is best-effort; the app must still start (there is no console to report to).
     let log_guard = yehan_diag::init_logging(&paths.log_dir).ok();
+    log_panics();
     tracing::info!(
         target: "yehan::runtime",
         "夜函 {} ({}) starting",
@@ -466,16 +591,10 @@ fn init(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         env!("YEHAN_BUILD")
     );
 
-    let (mut store, health) = match Store::open(&paths.data_dir) {
-        Ok(v) => v,
-        Err(e) => {
-            yehan_platform::native_error_box(
-                "夜函无法启动",
-                &format!("无法打开本地数据目录。\n\n{e}\n\n请检查磁盘空间与权限后重试。"),
-            );
-            return Err(Box::new(e));
-        }
-    };
+    let (mut store, health) = Store::open(&paths.data_dir).map_err(|e| {
+        tracing::error!(target: "yehan::runtime", "store open failed: {e}");
+        format!("无法打开本地数据目录。\n\n{e}\n\n请检查磁盘空间与权限后重试。")
+    })?;
     tracing::info!(target: "yehan::runtime", "data health: {health:?}");
     if !store.is_read_only() {
         match store.purge_removed(now_ms() - PURGE_AFTER_MS) {
@@ -501,7 +620,6 @@ fn init(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     );
 
     let core = Core {
-        store,
         health,
         settings: settings.clone(),
         flow,
@@ -512,19 +630,20 @@ fn init(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         providers: providers::catalog(),
         revision: 0,
         last: None,
+        published_revision: 0,
+        published_phase: LoginPhase::Idle,
     };
     app.manage(Shared {
         core: Mutex::new(core),
+        store: Mutex::new(store),
         paths,
         monitor: Mutex::new(None),
         log_guard: Mutex::new(log_guard),
         exiting: Arc::new(AtomicBool::new(false)),
+        detection: AtomicU64::new(0),
+        dialog_open: AtomicBool::new(false),
     });
-
-    let handle = app.handle().clone();
-    desktop::set_close_to_tray(&handle, settings.close_behavior == CloseBehavior::Tray);
-    redetect(handle.clone());
-    start_ticker(handle);
+    desktop::set_close_to_tray(app.handle(), settings.close_behavior == CloseBehavior::Tray);
     Ok(())
 }
 
@@ -539,10 +658,13 @@ fn start_ticker(app: AppHandle) {
                 if exiting.load(Ordering::SeqCst) {
                     break;
                 }
-                let active = shared(&app).core().flow.active_request().is_some();
-                if active {
-                    feed_bg(&app, FlowInput::Tick);
-                }
+                // Contained: without the heartbeat a stalled launch would never be reported.
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let active = shared(&app).core().flow.active_request().is_some();
+                    if active {
+                        feed_bg(&app, FlowInput::Tick);
+                    }
+                }));
             }
         });
     if let Err(e) = spawned {
@@ -564,7 +686,10 @@ fn shutdown(app: &AppHandle) {
         .unwrap_or_else(|e| e.into_inner())
         .take();
     if let Some(m) = monitor {
-        m.stop();
+        // Bounded: this runs on the UI thread, also during Windows logoff.
+        if !m.stop(MONITOR_STOP_WAIT) {
+            tracing::warn!(target: "yehan::runtime", "game monitor still busy at exit");
+        }
     }
     // Dropping the guard flushes the log writer.
     let guard = state
@@ -575,14 +700,35 @@ fn shutdown(app: &AppHandle) {
     drop(guard);
 }
 
+fn setup(app: &mut tauri::App) -> Result<(), String> {
+    desktop::manage_state(app);
+    init(app)?;
+    desktop::setup(app).map_err(|e| {
+        tracing::error!(target: "yehan::runtime", "window setup failed: {e}");
+        format!("窗口初始化失败。\n\n{e}\n\n{REINSTALL_HINT}")
+    })?;
+    let handle = app.handle().clone();
+    redetect(handle.clone());
+    start_ticker(handle);
+    Ok(())
+}
+
+const REINSTALL_HINT: &str = "如果问题持续，请重新安装夜函或 Microsoft Edge WebView2 运行时。";
+
 pub fn run_app() {
     let builder = desktop::register_single_instance(tauri::Builder::default());
     let built = builder
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(commands::handler())
         .setup(|app| {
-            desktop::setup(app)?;
-            init(app)?;
+            // Tauri turns an `Err` from here into a panic, i.e. a silent disappearance in
+            // a GUI process. Tell the user and leave cleanly instead.
+            if let Err(message) = setup(app) {
+                yehan_platform::native_error_box("夜函无法启动", &message);
+                shutdown(app.handle());
+                app.handle().cleanup_before_exit();
+                std::process::exit(1);
+            }
             Ok(())
         })
         .build(tauri::generate_context!());
@@ -596,8 +742,80 @@ pub fn run_app() {
         Err(e) => {
             yehan_platform::native_error_box(
                 "夜函无法启动",
-                &format!("窗口初始化失败。\n\n{e}\n\n如果问题持续，请重新安装夜函或 Microsoft Edge WebView2 运行时。"),
+                &format!("程序初始化失败。\n\n{e}\n\n{REINSTALL_HINT}"),
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn report(status: InstallStatus) -> InstallationReport {
+        InstallationReport {
+            status,
+            exe_path: Some(r"D:\游戏 目录\dwrg.exe".into()),
+            ..checking_install()
+        }
+    }
+
+    fn core() -> Core {
+        Core {
+            health: DataHealth::Healthy,
+            settings: Settings::default(),
+            flow: LoginFlow::default(),
+            selection: Selection::default(),
+            install: checking_install(),
+            install_detected: false,
+            network: NetworkState::Unknown,
+            providers: Vec::new(),
+            revision: 0,
+            last: None,
+            published_revision: 0,
+            published_phase: LoginPhase::Idle,
+        }
+    }
+
+    #[test]
+    fn running_installation_is_monitored_and_running_is_not_sticky() {
+        let running = report(InstallStatus::Running);
+        assert!(monitor_target(&running).is_some());
+        assert!(monitor_target(&report(InstallStatus::Invalid)).is_none());
+
+        let mut c = core();
+        c.install = settle(running);
+        assert_eq!(build_snapshot(&c).install.status, InstallStatus::Ready);
+        let game = |c: &mut Core, ev| {
+            c.flow.handle(FlowInput::Game(ev), now_ms());
+        };
+        game(&mut c, GameEvent::ProcessStarted { pid: 5, at: 1 });
+        game(&mut c, GameEvent::WindowShown { pid: 5, at: 1 });
+        assert_eq!(build_snapshot(&c).install.status, InstallStatus::Running);
+        assert_eq!(build_snapshot(&c).status_text, "游戏运行中");
+        game(
+            &mut c,
+            GameEvent::ProcessExited {
+                pid: 5,
+                at: 2,
+                ran_for_ms: EARLY_EXIT_MS,
+            },
+        );
+        assert_eq!(build_snapshot(&c).install.status, InstallStatus::Ready);
+    }
+
+    /// A command reading the snapshot must not swallow the event for everyone else.
+    #[test]
+    fn snapshot_read_before_publish_still_gets_published() {
+        let mut c = core();
+        let first = refresh_snapshot(&mut c);
+        assert_eq!(mark_published(&mut c, &first), (true, false));
+        c.network = NetworkState::Offline;
+        let read = refresh_snapshot(&mut c); // e.g. `get_snapshot`
+        let published = refresh_snapshot(&mut c);
+        assert_eq!(read.revision, published.revision);
+        assert_eq!(mark_published(&mut c, &published), (true, false));
+        let again = refresh_snapshot(&mut c);
+        assert_eq!(mark_published(&mut c, &again), (false, false));
     }
 }

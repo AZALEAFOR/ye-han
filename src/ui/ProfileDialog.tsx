@@ -1,0 +1,271 @@
+// Add / edit a local profile (a note about which real account it is — never credentials).
+import { useEffect, useId, useRef, useState } from "react";
+import { api } from "../bridge/api";
+import type { AvatarKind, ChannelId, Profile, ProfileInput, ProviderInfo, RolePlatform, ServerMode } from "../bridge/types";
+import { reportError } from "../state/controller";
+import { showToast } from "../state/toasts";
+import { ChannelChooser } from "./ChannelChooser";
+import { Field, Segmented } from "./controls";
+import { Icon } from "./icons/Icon";
+import { AVATAR_KINDS, AVATAR_LABEL, Medallion, MonogramSeal } from "./icons/Brass";
+import { Overlay } from "./Overlay";
+import { SERIF } from "./serif";
+import { channelName } from "./text";
+
+export interface ProfileDialogState {
+  editing: Profile | null;
+  defaultMode: ServerMode;
+  defaultChannel: ChannelId | null;
+}
+
+const REMARK_MAX = 24;
+const NOTE_MAX = 60;
+
+export function ProfileDialog({
+  state,
+  onClose,
+  providers,
+  recent,
+  onSaved,
+  onShowDetails,
+}: {
+  state: ProfileDialogState | null;
+  onClose: () => void;
+  providers: ProviderInfo[];
+  recent: ChannelId[];
+  onSaved: (p: Profile, created: boolean) => void;
+  onShowDetails: (p: ProviderInfo) => void;
+}) {
+  const titleId = useId();
+  const remarkId = useId();
+  const noteId = useId();
+  const [remark, setRemark] = useState("");
+  const [note, setNote] = useState("");
+  const [mode, setMode] = useState<ServerMode>("official");
+  const [channel, setChannel] = useState<ChannelId | null>(null);
+  const [platform, setPlatform] = useState<RolePlatform | null>(null);
+  const [avatar, setAvatar] = useState<AvatarKind>("moon");
+  const [errors, setErrors] = useState<Record<string, string | null>>({});
+  const [saving, setSaving] = useState(false);
+  const [chooser, setChooser] = useState(false);
+  const composing = useRef(false);
+  const remarkRef = useRef<HTMLInputElement>(null);
+  const channelBtn = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!state) return;
+    const e = state.editing;
+    setRemark(e?.remark ?? "");
+    setNote(e?.note ?? "");
+    setMode(e?.mode ?? state.defaultMode);
+    setChannel(e?.channel ?? state.defaultChannel);
+    setPlatform(e?.role_platform ?? null);
+    setAvatar(e?.avatar ?? AVATAR_KINDS[Math.floor(Math.random() * AVATAR_KINDS.length)]);
+    setErrors({});
+    setSaving(false);
+  }, [state]);
+
+  const validate = (): Record<string, string | null> => {
+    const r = remark.trim();
+    return {
+      remark: !r ? "请填写备注名，方便在列表中认出这个账号。" : [...r].length > REMARK_MAX ? `备注名最多 ${REMARK_MAX} 个字。` : null,
+      note: [...note.trim()].length > NOTE_MAX ? `说明最多 ${NOTE_MAX} 个字。` : null,
+      channel: mode === "channel" && !channel ? "请选择这个账号所属的渠道。" : null,
+      platform: mode === "official" && !platform ? "请选择角色所在平台：安卓和 iOS 的角色数据不互通。" : null,
+    };
+  };
+
+  const submit = async () => {
+    if (composing.current || saving || !state) return;
+    const errs = validate();
+    setErrors(errs);
+    if (Object.values(errs).some(Boolean)) return;
+    const input: ProfileInput = {
+      remark: remark.trim(),
+      note: note.trim() || null,
+      mode,
+      channel: mode === "channel" ? channel : null,
+      role_platform: platform,
+      avatar,
+    };
+    setSaving(true);
+    try {
+      const saved = state.editing ? await api.updateProfile(state.editing.id, input) : await api.createProfile(input);
+      showToast({ text: state.editing ? `已保存「${saved.remark}」。` : `已添加「${saved.remark}」。`, tone: "ok" });
+      onSaved(saved, !state.editing);
+      onClose();
+    } catch (e) {
+      reportError(e);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const channelInfo = channel ? providers.find((p) => p.provider.kind === "channel" && p.provider.channel === channel) : null;
+  const imeGuard = {
+    onCompositionStart: () => (composing.current = true),
+    onCompositionEnd: () => (composing.current = false),
+    onKeyDown: (e: React.KeyboardEvent) => {
+      if (e.key === "Enter" && (e.nativeEvent.isComposing || e.keyCode === 229)) e.preventDefault();
+    },
+  };
+
+  return (
+    <Overlay
+      open={!!state}
+      onClose={onClose}
+      variant="dialog"
+      width={460}
+      height={600}
+      labelledBy={titleId}
+      initialFocus={remarkRef}
+      className="panel form-dialog"
+    >
+      <header className="panel__head panel__head--center">
+        <h2 id={titleId} className="panel__title serif">
+          {state?.editing ? SERIF.editProfile : SERIF.addProfile}
+        </h2>
+        <button type="button" className="iconbtn panel__close" aria-label="关闭" data-tip="关闭" data-tip-align="end" onClick={onClose}>
+          <Icon name="close" size={18} />
+        </button>
+      </header>
+      <form
+        className="panel__body form"
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit();
+        }}
+      >
+        <p className="form__lead">只在本机记录备注和所属服务器，不保存密码或任何登录凭据。官服的安卓与 iOS 角色分开保存。</p>
+        <Field label="备注名" htmlFor={remarkId} error={errors.remark}>
+          <input
+            ref={remarkRef}
+            id={remarkId}
+            className="input"
+            value={remark}
+            maxLength={40}
+            autoComplete="off"
+            placeholder="例如：晚枫"
+            aria-invalid={!!errors.remark || undefined}
+            onChange={(e) => setRemark(e.target.value)}
+            {...imeGuard}
+          />
+        </Field>
+        <Field label="说明" htmlFor={noteId} optional error={errors.note}>
+          <input
+            id={noteId}
+            className="input"
+            value={note}
+            autoComplete="off"
+            placeholder="例如：主号，常玩监管者"
+            onChange={(e) => setNote(e.target.value)}
+            {...imeGuard}
+          />
+        </Field>
+        <div className="form__row">
+          <Field label="服务器" id={`${titleId}-mode`}>
+            <Segmented
+              labelledBy={`${titleId}-mode`}
+              value={mode}
+              onChange={(m) => setMode(m)}
+              options={[
+                { value: "official", label: "官服" },
+                { value: "channel", label: "渠道服" },
+              ]}
+            />
+          </Field>
+          <Field label="角色平台" id={`${titleId}-pf`} optional={mode === "channel"} error={errors.platform}>
+            <Segmented
+              labelledBy={`${titleId}-pf`}
+              value={platform}
+              invalid={!!errors.platform}
+              onChange={(v) => setPlatform(v === platform && mode === "channel" ? null : v)}
+              options={[
+                { value: "android", label: "安卓" },
+                { value: "ios", label: "iOS" },
+              ]}
+            />
+          </Field>
+        </div>
+        {mode === "channel" && (
+          <Field label="渠道" id={`${titleId}-ch`} error={errors.channel}>
+            <button
+              ref={channelBtn}
+              type="button"
+              className={`input input--button${errors.channel ? " is-invalid" : ""}`}
+              aria-labelledby={`${titleId}-ch`}
+              aria-haspopup="dialog"
+              onClick={() => setChooser(true)}
+            >
+              {channelInfo ? (
+                <>
+                  <MonogramSeal text={channelInfo.monogram} size={24} />
+                  <span>{channelName(providers, channel)}</span>
+                </>
+              ) : (
+                <span className="input__placeholder">选择渠道</span>
+              )}
+              <Icon name="chevron-down" size={16} className="input__chev" />
+            </button>
+          </Field>
+        )}
+        <Field label="头像" id={`${titleId}-av`}>
+          <div
+            className="avatars"
+            role="radiogroup"
+            aria-labelledby={`${titleId}-av`}
+            onKeyDown={(e) => {
+              const i = AVATAR_KINDS.indexOf(avatar);
+              const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : e.key === "ArrowDown" ? 5 : e.key === "ArrowUp" ? -5 : 0;
+              if (!d) return;
+              e.preventDefault();
+              const n = AVATAR_KINDS[(i + d + AVATAR_KINDS.length) % AVATAR_KINDS.length];
+              setAvatar(n);
+              (e.currentTarget.querySelector(`[data-kind="${n}"]`) as HTMLElement | null)?.focus();
+            }}
+          >
+            {AVATAR_KINDS.map((k) => (
+              <button
+                key={k}
+                type="button"
+                role="radio"
+                data-kind={k}
+                aria-checked={avatar === k}
+                aria-label={AVATAR_LABEL[k]}
+                data-tip={AVATAR_LABEL[k]}
+                tabIndex={avatar === k ? 0 : -1}
+                className={`avatar-opt${avatar === k ? " is-on" : ""}`}
+                onClick={() => setAvatar(k)}
+              >
+                <Medallion kind={k} size={40} />
+              </button>
+            ))}
+          </div>
+        </Field>
+        <div className="form__foot">
+          <button type="button" className="quiet quiet--lg" onClick={onClose}>
+            取消
+          </button>
+          <button type="submit" className="goldbtn" aria-busy={saving || undefined}>
+            <span className="serif">{saving ? "正在保存…" : "保存"}</span>
+          </button>
+        </div>
+      </form>
+      <ChannelChooser
+        open={chooser}
+        variant="dialog"
+        anchor={channelBtn}
+        onClose={() => setChooser(false)}
+        providers={providers}
+        recent={recent}
+        current={channel}
+        onChoose={(c) => {
+          setChannel(c);
+          setErrors((er) => ({ ...er, channel: null }));
+        }}
+        onDetails={onShowDetails}
+      />
+    </Overlay>
+  );
+}

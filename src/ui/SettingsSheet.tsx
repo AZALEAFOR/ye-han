@@ -1,0 +1,330 @@
+// Settings center (gear): a full-height sheet with calm sections.
+import { useEffect, useId, useRef, useState } from "react";
+import { api } from "../bridge/api";
+import type { AppInfo, BackupInfo, InstallationReport, Settings, SettingsPatch } from "../bridge/types";
+import { reportError, useController } from "../state/controller";
+import { showToast } from "../state/toasts";
+import { Segmented, Switch } from "./controls";
+import { Icon } from "./icons/Icon";
+import { LogoMark } from "./icons/Brass";
+import { Overlay } from "./Overlay";
+import { SERIF } from "./serif";
+import { INSTALL_ISSUE, INSTALL_SOURCE, INSTALL_STATUS, formatBytes, formatTime } from "./text";
+
+export type SettingsSection = "game" | "data" | null;
+
+export function SettingsSheet({
+  open,
+  focusSection,
+  onClose,
+  settings,
+  install,
+  app,
+  readOnly,
+  onDiagnostics,
+}: {
+  open: boolean;
+  focusSection: SettingsSection;
+  onClose: () => void;
+  settings: Settings;
+  install: InstallationReport;
+  app: AppInfo | null;
+  readOnly: boolean;
+  onDiagnostics: () => void;
+}) {
+  const titleId = useId();
+  const controller = useController();
+  const [backups, setBackups] = useState<BackupInfo[] | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [licences, setLicences] = useState(false);
+  const bodyRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    api
+      .listBackups()
+      .then(setBackups)
+      .catch(() => setBackups([]));
+    if (focusSection) {
+      requestAnimationFrame(() => {
+        const el = bodyRef.current?.querySelector<HTMLElement>(`[data-section="${focusSection}"]`);
+        el?.scrollIntoView?.({ block: "start" });
+      });
+    }
+  }, [open, focusSection]);
+
+  const patch = async (p: SettingsPatch) => {
+    try {
+      await api.updateSettings(p);
+    } catch (e) {
+      reportError(e);
+    }
+  };
+  const task = async (key: string, fn: () => Promise<unknown>) => {
+    if (busy) return;
+    setBusy(key);
+    try {
+      await fn();
+    } catch (e) {
+      reportError(e);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const st = INSTALL_STATUS[install.status];
+  return (
+    <Overlay open={open} onClose={onClose} variant="sheet" width={480} labelledBy={titleId} className="sheet settings">
+      <header className="sheet__head">
+        <h2 id={titleId} className="sheet__title serif">
+          {SERIF.settings}
+        </h2>
+        <button type="button" className="iconbtn" aria-label="关闭设置" data-tip="关闭" data-tip-align="end" onClick={onClose}>
+          <Icon name="close" size={18} />
+        </button>
+      </header>
+      <div className="sheet__body" ref={bodyRef}>
+        <section className="sset" data-section="game" aria-labelledby={`${titleId}-game`}>
+          <h3 id={`${titleId}-game`} className="sset__title serif">
+            {SERIF.secGame}
+          </h3>
+          <div className="pathcard">
+            <span className={`pathcard__state tone-${st.tone}`}>
+              <span className="dot" aria-hidden="true" />
+              {st.label}
+              {install.source && <span className="pathcard__src"> · {INSTALL_SOURCE[install.source]}</span>}
+            </span>
+            <code className="pathcard__path" title={install.game_dir ?? undefined}>
+              {install.game_dir ?? "尚未找到游戏目录"}
+            </code>
+            {install.issues.length > 0 && (
+              <ul className="pathcard__issues">
+                {install.issues.map((i) => (
+                  <li key={i}>{INSTALL_ISSUE[i]}</li>
+                ))}
+              </ul>
+            )}
+            <p className="pathcard__meta">
+              夜函直接启动该目录中的游戏程序。{install.checked_at ? `检测于 ${formatTime(install.checked_at)}` : ""}
+            </p>
+          </div>
+          <div className="btnrow">
+            <button
+              type="button"
+              className="outlinebtn outlinebtn--sm"
+              aria-busy={busy === "choose" || undefined}
+              onClick={() => task("choose", () => controller.chooseGameDir())}
+            >
+              <Icon name="folder" size={16} />
+              选择位置
+            </button>
+            <button
+              type="button"
+              className="outlinebtn outlinebtn--sm"
+              aria-busy={busy === "redetect" || undefined}
+              onClick={() =>
+                task("redetect", async () => {
+                  const r = await controller.redetect();
+                  if (r)
+                    showToast({
+                      text: r.status === "ready" || r.status === "running" ? "已重新检测，游戏可用。" : "已重新检测，仍未找到游戏。",
+                      tone: r.status === "ready" || r.status === "running" ? "ok" : "neutral",
+                    });
+                })
+              }
+            >
+              <Icon name="refresh" size={16} />
+              重新检测
+            </button>
+            {settings.game_dir && (
+              <button
+                type="button"
+                className="quiet"
+                onClick={() =>
+                  task("clear", async () => {
+                    await api.clearGameDir();
+                    await controller.refresh();
+                    showToast({ text: "已恢复自动识别。", tone: "ok" });
+                  })
+                }
+              >
+                恢复自动识别
+              </button>
+            )}
+          </div>
+        </section>
+
+        <section className="sset" aria-labelledby={`${titleId}-win`}>
+          <h3 id={`${titleId}-win`} className="sset__title serif">
+            {SERIF.secWindow}
+          </h3>
+          <div className="sset__row">
+            <span className="sset__label" id={`${titleId}-close`}>
+              关闭按钮
+            </span>
+            <Segmented
+              labelledBy={`${titleId}-close`}
+              value={settings.close_behavior}
+              onChange={(v) => patch({ close_behavior: v })}
+              options={[
+                { value: "exit", label: "退出" },
+                { value: "tray", label: "最小化到托盘" },
+              ]}
+            />
+          </div>
+          <Switch checked={settings.tray_after_launch} onChange={(v) => patch({ tray_after_launch: v })} label="启动游戏后隐藏到托盘" />
+        </section>
+
+        <section className="sset" aria-labelledby={`${titleId}-motion`}>
+          <h3 id={`${titleId}-motion`} className="sset__title serif">
+            {SERIF.secMotion}
+          </h3>
+          <Segmented
+            labelledBy={`${titleId}-motion`}
+            value={settings.motion}
+            onChange={(v) => patch({ motion: v })}
+            options={[
+              { value: "system", label: "跟随系统" },
+              { value: "reduced", label: "减少" },
+              { value: "full", label: "完整" },
+            ]}
+          />
+        </section>
+
+        <section className="sset" aria-labelledby={`${titleId}-client`}>
+          <h3 id={`${titleId}-client`} className="sset__title serif">
+            {SERIF.secClient}
+          </h3>
+          <Switch
+            checked={settings.observe_client_log}
+            onChange={(v) => patch({ observe_client_log: v })}
+            label="读取游戏日志以显示客户端阶段"
+            hint="只读游戏自身的日志，用于提示启动中、更新资源等阶段，不提取任何账号信息。"
+          />
+          <Switch checked={settings.network_check} onChange={(v) => patch({ network_check: v })} label="启动前检查网络" />
+        </section>
+
+        <section className="sset" data-section="data" aria-labelledby={`${titleId}-data`}>
+          <h3 id={`${titleId}-data`} className="sset__title serif">
+            {SERIF.secData}
+          </h3>
+          {backups === null ? (
+            <p className="sset__hint">正在读取备份…</p>
+          ) : backups.length === 0 ? (
+            <p className="sset__hint">还没有备份。</p>
+          ) : (
+            <ul className="backups">
+              {backups.map((b) => (
+                <li key={b.file_name}>
+                  <span className="backups__name">{formatTime(b.created_at)}</span>
+                  <span className="backups__meta">
+                    {formatBytes(b.size_bytes)} · 数据版本 {b.schema_version}
+                  </span>
+                  <button
+                    type="button"
+                    className="quiet"
+                    disabled={readOnly || !!busy}
+                    onClick={() =>
+                      task(`restore-${b.file_name}`, async () => {
+                        const h = await api.restoreBackup(b.file_name);
+                        showToast({ text: h.state === "healthy" ? "已从备份恢复。" : "已恢复，部分数据需要检查。", tone: "ok" });
+                      })
+                    }
+                  >
+                    恢复
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="btnrow">
+            <button
+              type="button"
+              className="outlinebtn outlinebtn--sm"
+              disabled={readOnly}
+              aria-busy={busy === "backup" || undefined}
+              onClick={() =>
+                task("backup", async () => {
+                  const b = await api.backupNow();
+                  setBackups((x) => [b, ...(x ?? [])]);
+                  showToast({ text: "已备份。", tone: "ok" });
+                })
+              }
+            >
+              立即备份
+            </button>
+            <button type="button" className="quiet" onClick={() => task("folder", () => api.openFolder("data"))}>
+              <Icon name="folder" size={15} />
+              打开数据目录
+            </button>
+          </div>
+        </section>
+
+        <section className="sset" aria-labelledby={`${titleId}-upd`}>
+          <h3 id={`${titleId}-upd`} className="sset__title serif">
+            {SERIF.secUpdate}
+          </h3>
+          <p className="sset__row sset__row--plain">
+            <span className="sset__label">当前版本</span>
+            <span className="sset__value">{app ? `${app.version}（${app.build}）` : "—"}</span>
+          </p>
+          <div className="btnrow">
+            <button
+              type="button"
+              className="outlinebtn outlinebtn--sm"
+              aria-busy={busy === "update" || undefined}
+              onClick={() =>
+                task("update", async () => {
+                  const r = await api.installUpdatePackage();
+                  if (r.status === "started") showToast({ text: "正在安装更新，夜函将关闭。", tone: "ok" });
+                })
+              }
+            >
+              安装更新包
+            </button>
+          </div>
+          <p className="sset__hint">选择下载好的夜函安装程序，校验后开始安装。</p>
+        </section>
+
+        <section className="sset" aria-labelledby={`${titleId}-diag`}>
+          <h3 id={`${titleId}-diag`} className="sset__title serif">
+            {SERIF.diagnostics}
+          </h3>
+          <p className="sset__hint">遇到问题时查看环境、安装和网络状态，并可导出脱敏的诊断包。</p>
+          <div className="btnrow">
+            <button type="button" className="outlinebtn outlinebtn--sm" onClick={onDiagnostics}>
+              打开诊断
+            </button>
+          </div>
+        </section>
+
+        <section className="sset about" aria-labelledby={`${titleId}-about`}>
+          <h3 id={`${titleId}-about`} className="sset__title serif">
+            {SERIF.about}
+          </h3>
+          <div className="about__brand">
+            <LogoMark size={22} />
+            <span>
+              {app?.name ?? "夜函"} {app?.version ?? ""}
+            </span>
+          </div>
+          <p className="sset__hint">独立的第五人格 Windows 登录器。只走官方客户端流程，不保存密码，不读取或复制任何登录凭据。与网易无隶属关系。</p>
+          <button type="button" className="quiet" aria-expanded={licences} onClick={() => setLicences((v) => !v)}>
+            开源许可
+            <Icon name={licences ? "chevron-up" : "chevron-down"} size={14} />
+          </button>
+          {licences && (
+            <ul className="licences">
+              <li>夜函 — GPL-3.0-or-later</li>
+              <li>标题字体：Noto Serif SC（思源宋体）子集 — SIL Open Font License 1.1，© Adobe，保留字体名称 “Source”</li>
+              <li>正文字体：系统自带微软雅黑，未随应用分发</li>
+              <li>界面插画：取自本项目设计稿（内置图像生成工具生成），仅保留绘画区域</li>
+              <li>图标、头像与渠道印章：夜函原创线稿，不含第三方标志</li>
+              <li>Tauri、React — MIT / Apache-2.0</li>
+            </ul>
+          )}
+        </section>
+      </div>
+    </Overlay>
+  );
+}

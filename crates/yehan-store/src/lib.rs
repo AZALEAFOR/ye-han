@@ -777,9 +777,6 @@ impl Store {
     pub fn update_settings(&mut self, patch: SettingsPatch) -> Result<Settings> {
         self.ensure_writable()?;
         let tx = self.conn.transaction()?;
-        if let Some(v) = patch.launch_mode {
-            kv::put(&tx, kv::K_LAUNCH_MODE, &v)?;
-        }
         if let Some(v) = patch.close_behavior {
             kv::put(&tx, kv::K_CLOSE_BEHAVIOR, &v)?;
         }

@@ -2,10 +2,11 @@
 
 use std::path::{Path, PathBuf};
 
-use windows_sys::Win32::Foundation::FILETIME;
+use windows_sys::Win32::Foundation::{GetLastError, ERROR_ELEVATION_REQUIRED, FILETIME};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
+use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows_sys::Win32::System::Threading::{
     CreateProcessW, GetProcessTimes, OpenProcess, QueryFullProcessImageNameW,
     CREATE_DEFAULT_ERROR_MODE, CREATE_UNICODE_ENVIRONMENT, PROCESS_INFORMATION, PROCESS_NAME_WIN32,
@@ -16,7 +17,7 @@ use crate::signature::{verify, SignatureVerdict};
 use crate::util::{
     file_name_is, filetime_to_millis, from_wide, pathbuf_from_wide, same_path, wide, OwnedHandle,
 };
-use crate::{PlatformError, ProcInfo, Result, GAME_EXE};
+use crate::{PlatformError, ProcInfo, Result, StartedBy, GAME_EXE};
 use yehan_core::contract::Millis;
 
 /// (pid, executable file name) for every process visible to us.
@@ -77,6 +78,18 @@ pub(crate) fn start_time(pid: u32) -> Option<Millis> {
     filetime_to_millis(&c)
 }
 
+fn session_of(pid: u32) -> Option<u32> {
+    let mut id = 0u32;
+    // SAFETY: valid out-pointer; the call needs no process handle.
+    (unsafe { ProcessIdToSessionId(pid, &mut id) } != 0).then_some(id)
+}
+
+/// Same logon session as 夜函 (another Windows user's game is none of our business).
+fn in_own_session(pid: u32) -> bool {
+    let own = session_of(std::process::id());
+    own.is_some() && session_of(pid) == own
+}
+
 pub(crate) fn find_game_processes(exe: Option<&Path>) -> Vec<ProcInfo> {
     let mut out: Vec<ProcInfo> = snapshot()
         .into_iter()
@@ -85,6 +98,7 @@ pub(crate) fn find_game_processes(exe: Option<&Path>) -> Vec<ProcInfo> {
             let image = image_path(pid);
             match (exe, image) {
                 (Some(want), Some(img)) if same_path(want, &img) => Some((pid, img)),
+                (Some(want), None) if in_own_session(pid) => Some((pid, want.to_path_buf())),
                 (Some(_), _) => None,
                 (None, Some(img)) => Some((pid, img)),
                 (None, None) => Some((pid, PathBuf::from(name))),
@@ -100,18 +114,7 @@ pub(crate) fn find_game_processes(exe: Option<&Path>) -> Vec<ProcInfo> {
     out
 }
 
-/// Pids of processes whose image lives under `root`.
-pub(crate) fn pids_under(root: &Path) -> Vec<u32> {
-    snapshot()
-        .into_iter()
-        .filter_map(|(pid, _)| {
-            let img = image_path(pid)?;
-            crate::util::is_under(&img, root).then_some(pid)
-        })
-        .collect()
-}
-
-pub(crate) fn launch_direct(exe: &Path) -> Result<u32> {
+pub(crate) fn launch_direct(exe: &Path) -> Result<StartedBy> {
     let meta = std::fs::metadata(exe).map_err(|_| PlatformError::GameMissing)?;
     if !meta.is_file() || !file_name_is(exe, GAME_EXE) {
         return Err(PlatformError::GameMissing);
@@ -148,6 +151,13 @@ pub(crate) fn launch_direct(exe: &Path) -> Result<u32> {
         )
     };
     if ok == 0 {
+        // SAFETY: reads the thread's last error, set by the call directly above.
+        if unsafe { GetLastError() } == ERROR_ELEVATION_REQUIRED {
+            // `dwrg.exe` asks for administrator rights. Only the shell can show the
+            // elevation prompt; the user decides there.
+            crate::shell::start_elevated(exe, dir)?;
+            return Ok(StartedBy::Elevation);
+        }
         return Err(PlatformError::Launch(crate::util::last_error_text(
             "无法启动游戏程序",
         )));
@@ -155,7 +165,7 @@ pub(crate) fn launch_direct(exe: &Path) -> Result<u32> {
     // Close both handles immediately; we track the game by pid.
     drop(OwnedHandle::new(pi.hThread));
     drop(OwnedHandle::new(pi.hProcess));
-    Ok(pi.dwProcessId)
+    Ok(StartedBy::CreateProcess)
 }
 
 #[cfg(test)]
@@ -170,8 +180,7 @@ mod tests {
         assert!(img.is_file());
         let started = start_time(me).expect("own start time");
         assert!(started > 1_600_000_000_000);
-        let root = img.parent().unwrap();
-        assert!(pids_under(root).contains(&me));
+        assert!(in_own_session(me));
     }
 
     #[test]

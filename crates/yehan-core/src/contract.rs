@@ -179,7 +179,7 @@ pub enum CapabilityKind {
 pub struct Capability {
     pub kind: CapabilityKind,
     pub level: CapabilityLevel,
-    /// Short Chinese evidence note, e.g. "本机已验证：协议入口可唤起发烧平台".
+    /// Short Chinese evidence note, e.g. "官服无需选择渠道".
     pub evidence: String,
 }
 
@@ -316,18 +316,6 @@ pub struct Selection {
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
-pub enum LaunchMode {
-    /// Use the platform when present, else start the game directly.
-    #[default]
-    Auto,
-    /// Always go through 网易发烧游戏平台 (`fevergames://mygame/?gameId=73`).
-    Platform,
-    /// Start `dwrg.exe` directly.
-    Direct,
-}
-
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
-#[serde(rename_all = "snake_case")]
 pub enum CloseBehavior {
     #[default]
     Exit,
@@ -347,7 +335,6 @@ pub enum MotionPref {
 pub struct Settings {
     /// User-confirmed game directory (display string). `None` = auto-detect.
     pub game_dir: Option<String>,
-    pub launch_mode: LaunchMode,
     pub close_behavior: CloseBehavior,
     /// Hide to tray after the game has been started from the launcher.
     pub tray_after_launch: bool,
@@ -370,7 +357,6 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             game_dir: None,
-            launch_mode: LaunchMode::Auto,
             close_behavior: CloseBehavior::Exit,
             tray_after_launch: false,
             motion: MotionPref::System,
@@ -389,7 +375,6 @@ impl Default for Settings {
 /// Partial update. `Some(None)` clears an optional field.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 pub struct SettingsPatch {
-    pub launch_mode: Option<LaunchMode>,
     pub close_behavior: Option<CloseBehavior>,
     pub tray_after_launch: Option<bool>,
     pub motion: Option<MotionPref>,
@@ -417,8 +402,8 @@ pub enum InstallStatus {
 pub enum InstallSource {
     /// Directory saved in settings by the user.
     Manual,
-    /// The platform's uninstall entry / game record.
-    PlatformRecord,
+    /// Install location recorded in the registry by the official game installer.
+    InstallRecord,
     /// A shortcut that points to the game.
     Shortcut,
     /// Well-known folder layout such as `<drive>:\FeverApps\dwrg*`.
@@ -442,25 +427,6 @@ pub enum InstallIssue {
     NotGameFolder,
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum PlatformStatus {
-    Missing,
-    Ready,
-    Invalid,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
-pub struct PlatformReport {
-    pub status: PlatformStatus,
-    /// `FeverGamesLauncher.exe` path, for display.
-    pub launcher_path: Option<String>,
-    /// `fevergames:` protocol registered and pointing to a NetEase-signed launcher.
-    pub protocol_registered: bool,
-    /// Game id used with the platform protocol (observed: 73).
-    pub game_id: u32,
-}
-
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct InstallationReport {
     pub status: InstallStatus,
@@ -469,7 +435,6 @@ pub struct InstallationReport {
     pub source: Option<InstallSource>,
     pub signature_ok: bool,
     pub issues: Vec<InstallIssue>,
-    pub platform: PlatformReport,
     pub checked_at: Millis,
 }
 
@@ -556,8 +521,6 @@ pub enum LoginPhase {
     Idle,
     /// Checking installation / network before launching.
     Preparing,
-    /// Platform protocol opened; waiting for the game process to appear.
-    OpeningPlatform,
     /// Game process launched or detected; waiting for its window / stage.
     StartingGame,
     /// The client is up; the user completes the official login inside it.
@@ -577,11 +540,10 @@ pub enum LoginPhase {
 pub enum FailureReason {
     GameNotFound,
     InstallInvalid,
-    PlatformMissing,
     LaunchFailed,
     ExitedEarly,
     NetworkUnavailable,
-    /// The platform/client was closed before any result.
+    /// The client was closed before any result.
     ClientClosed,
     Internal,
 }
@@ -614,8 +576,6 @@ pub enum UserAction {
     Cancel,
     /// 返回登录窗口 (focus the client window)
     FocusClient,
-    /// 返回平台 / 在平台中继续
-    FocusPlatform,
     /// 查看登录步骤 / 查看切换步骤
     ShowSteps,
     /// 我已进入游戏 (user-asserted confirmation)
@@ -628,8 +588,6 @@ pub enum UserAction {
     Retry,
     /// 切换账号 (opens the profile picker)
     SwitchAccount,
-    /// 启动游戏 (launch without a login flow)
-    LaunchGame,
     /// 返回游戏 (focus a running game)
     ReturnToGame,
     /// 查看详情 (diagnostics)

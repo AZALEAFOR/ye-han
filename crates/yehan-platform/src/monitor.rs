@@ -7,17 +7,17 @@ use std::io::{Read, Seek, SeekFrom};
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use windows_sys::Win32::Storage::FileSystem::{
     GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_SHARE_DELETE, FILE_SHARE_READ,
     FILE_SHARE_WRITE,
 };
 
-use yehan_core::contract::{ClientStage, GameEvent, Millis};
+use yehan_core::contract::{ClientStage, GameEvent, Millis, EARLY_EXIT_MS};
 
 use crate::util::now_millis;
 use crate::ProcInfo;
@@ -43,6 +43,8 @@ pub struct LogTailer {
     pending: Vec<u8>,
     /// Content older than this belongs to a previous run and is skipped.
     not_before: Option<SystemTime>,
+    /// Skip whatever the file holds at the first poll.
+    skip_existing: bool,
     last_stage: Option<ClientStage>,
     classifier: StageClassifier,
     classifier_broken: bool,
@@ -56,6 +58,7 @@ impl LogTailer {
             file_id: None,
             pending: Vec::new(),
             not_before: None,
+            skip_existing: false,
             last_stage: None,
             classifier,
             classifier_broken: false,
@@ -74,7 +77,16 @@ impl LogTailer {
         self.file_id = None;
         self.pending.clear();
         self.not_before = not_before;
+        self.skip_existing = false;
         self.last_stage = None;
+    }
+
+    /// Start over but report only lines appended from now on. For a client that was
+    /// already running: its old lines describe the past, and replaying them would show
+    /// e.g. "updating resources" for a game that has been playable for hours.
+    pub fn restart_at_end(&mut self) {
+        self.restart(None);
+        self.skip_existing = true;
     }
 
     /// Read newly appended bytes and return the stage *changes* they produced.
@@ -85,6 +97,8 @@ impl LogTailer {
             .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
             .open(&self.path)
         else {
+            // No file yet: whatever appears later is new.
+            self.skip_existing &= self.path.exists();
             return changes;
         };
         let Ok(meta) = f.metadata() else {
@@ -97,7 +111,9 @@ impl LogTailer {
             self.offset = 0;
             self.pending.clear();
         }
-        if self.file_id.is_none() {
+        if std::mem::take(&mut self.skip_existing) {
+            self.offset = len;
+        } else if self.file_id.is_none() {
             if let (Some(nb), Ok(m)) = (self.not_before, meta.modified()) {
                 if m < nb {
                     // Stale log from an earlier run: skip what is there now.
@@ -180,6 +196,8 @@ struct Tracked {
     pid: u32,
     exe: PathBuf,
     started_at: Millis,
+    /// Was running before the monitor's first look (夜函 did not launch it).
+    preexisting: bool,
     window_seen: bool,
 }
 
@@ -187,11 +205,17 @@ struct Tracked {
 #[derive(Default)]
 pub(crate) struct Tracker {
     current: Option<Tracked>,
+    /// At least one snapshot has been processed.
+    looked: bool,
 }
 
 pub(crate) enum TrackerChange {
     None,
-    Started { exe: PathBuf, started_at: Millis },
+    Started {
+        exe: PathBuf,
+        started_at: Millis,
+        preexisting: bool,
+    },
     Exited,
 }
 
@@ -207,9 +231,14 @@ impl Tracker {
         has_window: &dyn Fn(u32) -> bool,
         emit: &mut dyn FnMut(GameEvent),
     ) -> TrackerChange {
+        let first_look = !std::mem::replace(&mut self.looked, true);
         if let Some(t) = &self.current {
             if !procs.iter().any(|p| p.pid == t.pid) {
-                let ran = (now - t.started_at).max(0);
+                let mut ran = (now - t.started_at).max(0);
+                if t.preexisting {
+                    // "Failed to stay running" is only meaningful for a launch we saw.
+                    ran = ran.max(EARLY_EXIT_MS);
+                }
                 emit(GameEvent::ProcessExited {
                     pid: t.pid,
                     at: now,
@@ -228,11 +257,13 @@ impl Tracker {
                     pid: p.pid,
                     exe: p.exe.clone(),
                     started_at: at,
+                    preexisting: first_look,
                     window_seen: false,
                 });
                 change = TrackerChange::Started {
                     exe: p.exe.clone(),
                     started_at: at,
+                    preexisting: first_look,
                 };
             }
         }
@@ -274,6 +305,10 @@ struct Target {
 
 struct Shared {
     stop: AtomicBool,
+    /// Bumped by every `set_target` (starts at 1).
+    target_gen: AtomicU64,
+    /// Newest target generation that a completed poll has looked at.
+    polled_gen: AtomicU64,
     target: Mutex<Target>,
     wake: Condvar,
     wake_lock: Mutex<bool>,
@@ -299,6 +334,8 @@ impl GameMonitor {
     ) -> GameMonitor {
         let shared = Arc::new(Shared {
             stop: AtomicBool::new(false),
+            target_gen: AtomicU64::new(1),
+            polled_gen: AtomicU64::new(0),
             target: Mutex::new(Target { exe, observe_log }),
             wake: Condvar::new(),
             wake_lock: Mutex::new(false),
@@ -315,8 +352,10 @@ impl GameMonitor {
     /// Retarget after the install changed (takes effect on the next poll, which
     /// happens immediately).
     pub fn set_target(&self, exe: Option<PathBuf>, observe_log: bool) {
-        if let Ok(mut t) = self.shared.target.lock() {
+        {
+            let mut t = lock(&self.shared.target);
             *t = Target { exe, observe_log };
+            self.shared.target_gen.fetch_add(1, Ordering::SeqCst);
         }
         self.poke();
     }
@@ -326,20 +365,82 @@ impl GameMonitor {
         self.thread.as_ref().is_some_and(|t| !t.is_finished())
     }
 
-    pub fn stop(self) {}
+    /// Ask the thread to stop and wait at most `timeout` for it. Unlike dropping, this
+    /// can never hang the caller (exit and Windows logoff run on the UI thread).
+    /// Returns whether the thread has ended.
+    pub fn stop(mut self, timeout: Duration) -> bool {
+        self.signal_stop();
+        let Some(t) = self.thread.take() else {
+            return true;
+        };
+        let deadline = Instant::now() + timeout;
+        while !t.is_finished() {
+            if Instant::now() >= deadline {
+                return false; // detached; it ends after its current step
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let _ = t.join();
+        true
+    }
+
+    /// Handle to wait until the current target has been polled once.
+    pub fn waiter(&self) -> MonitorWaiter {
+        MonitorWaiter {
+            gen: self.shared.target_gen.load(Ordering::SeqCst),
+            shared: self.shared.clone(),
+        }
+    }
+
+    fn signal_stop(&self) {
+        self.shared.stop.store(true, Ordering::SeqCst);
+        self.poke();
+    }
 
     fn poke(&self) {
-        if let Ok(mut w) = self.shared.wake_lock.lock() {
-            *w = true;
-            self.shared.wake.notify_all();
+        *lock(&self.shared.wake_lock) = true;
+        self.shared.wake.notify_all();
+    }
+}
+
+/// See [`GameMonitor::waiter`]. Holds no lock and does not keep the monitor alive.
+pub struct MonitorWaiter {
+    shared: Arc<Shared>,
+    gen: u64,
+}
+
+impl MonitorWaiter {
+    /// Block until a poll with the target has completed and its events were delivered.
+    /// `false` on timeout or when the monitor stops.
+    pub fn wait(&self, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if self.shared.polled_gen.load(Ordering::SeqCst) >= self.gen {
+                return true;
+            }
+            if self.shared.stop.load(Ordering::SeqCst) || Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(5));
         }
+    }
+}
+
+/// A poisoned lock only means some thread panicked; the plain data inside stays usable.
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Deliver one event; a panicking sink must not end the monitor thread.
+fn deliver(sink: &EventSink, event: GameEvent) {
+    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sink(event))).is_err() {
+        tracing::error!("处理游戏事件时出现内部错误，已继续监视");
     }
 }
 
 impl Drop for GameMonitor {
     fn drop(&mut self) {
-        self.shared.stop.store(true, Ordering::SeqCst);
-        self.poke();
+        self.signal_stop();
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
@@ -350,21 +451,30 @@ fn run(shared: Arc<Shared>, sink: EventSink, options: MonitorOptions) {
     let mut tracker = Tracker::default();
     let mut tailer: Option<LogTailer> = None;
     while !shared.stop.load(Ordering::SeqCst) {
-        let (exe, observe_log) = match shared.target.lock() {
-            Ok(t) => (t.exe.clone(), t.observe_log),
-            Err(_) => break,
+        let (exe, observe_log, gen) = {
+            let t = lock(&shared.target);
+            let gen = shared.target_gen.load(Ordering::SeqCst);
+            (t.exe.clone(), t.observe_log, gen)
         };
         let procs = crate::process::find_game_processes(exe.as_deref());
         let now = now_millis();
-        let mut emit = |e: GameEvent| sink(e);
+        let mut emit = |e: GameEvent| deliver(&sink, e);
         match tracker.step(&procs, now, &crate::window::has_visible_window, &mut emit) {
-            TrackerChange::Started { exe, started_at } => {
+            TrackerChange::Started {
+                exe,
+                started_at,
+                preexisting,
+            } => {
                 let log = exe.parent().map(crate::client_log_path);
                 tailer = log.map(|p| {
                     let mut t = LogTailer::new(p, options.classifier.clone());
-                    let nb = SystemTime::UNIX_EPOCH
-                        + Duration::from_millis(started_at.saturating_sub(2_000).max(0) as u64);
-                    t.restart(Some(nb));
+                    if preexisting {
+                        t.restart_at_end();
+                    } else {
+                        let nb = SystemTime::UNIX_EPOCH
+                            + Duration::from_millis(started_at.saturating_sub(2_000).max(0) as u64);
+                        t.restart(Some(nb));
+                    }
                     t
                 });
             }
@@ -374,23 +484,21 @@ fn run(shared: Arc<Shared>, sink: EventSink, options: MonitorOptions) {
         if observe_log && tracker.current_exe().is_some() {
             if let Some(t) = tailer.as_mut() {
                 for stage in t.poll() {
-                    sink(GameEvent::Stage {
-                        stage,
-                        at: now_millis(),
-                    });
+                    let at = now_millis();
+                    deliver(&sink, GameEvent::Stage { stage, at });
                 }
             }
         }
+        shared.polled_gen.fetch_max(gen, Ordering::SeqCst);
         // Sleep until the next poll, a retarget or stop.
-        if let Ok(mut woke) = shared.wake_lock.lock() {
-            if !*woke && !shared.stop.load(Ordering::SeqCst) {
-                woke = match shared.wake.wait_timeout(woke, options.poll) {
-                    Ok((g, _)) => g,
-                    Err(_) => break,
-                };
-            }
-            *woke = false;
+        let mut woke = lock(&shared.wake_lock);
+        if !*woke && !shared.stop.load(Ordering::SeqCst) {
+            woke = match shared.wake.wait_timeout(woke, options.poll) {
+                Ok((g, _)) => g,
+                Err(e) => e.into_inner().0,
+            };
         }
+        *woke = false;
     }
 }
 
@@ -431,6 +539,80 @@ mod tests {
         );
         t.step(&[proc(9, 6_000)], 6_000, &no_win, &mut |e| ev.push(e));
         assert_eq!(ev[3], GameEvent::ProcessStarted { pid: 9, at: 6_000 });
+    }
+
+    /// 夜函 starts while the game is already running.
+    #[test]
+    fn preexisting_game_is_reported_running_and_never_as_early_exit() {
+        // Started two hours ago: the real start time is reported, not "just now".
+        let mut t = Tracker::default();
+        let mut ev = Vec::new();
+        let win = |_: u32| true;
+        let now = 10_000_000;
+        let change = t.step(&[proc(7, now - 7_200_000)], now, &win, &mut |e| ev.push(e));
+        assert!(matches!(
+            change,
+            TrackerChange::Started {
+                preexisting: true,
+                ..
+            }
+        ));
+        assert_eq!(
+            ev,
+            vec![
+                GameEvent::ProcessStarted {
+                    pid: 7,
+                    at: now - 7_200_000
+                },
+                GameEvent::WindowShown { pid: 7, at: now },
+            ]
+        );
+
+        // Start time unreadable, closed two seconds after 夜函 opened.
+        let mut t = Tracker::default();
+        let mut ev = Vec::new();
+        let mut p = proc(8, 0);
+        p.started_at = None;
+        t.step(&[p], now, &win, &mut |e| ev.push(e));
+        t.step(&[], now + 2_000, &win, &mut |e| ev.push(e));
+        let Some(GameEvent::ProcessExited { ran_for_ms, .. }) = ev.last() else {
+            panic!("{ev:?}");
+        };
+        assert!(*ran_for_ms >= EARLY_EXIT_MS);
+
+        // A game that appears later is a real launch and may still exit early.
+        let mut ev = Vec::new();
+        t.step(&[proc(9, now + 3_000)], now + 3_000, &win, &mut |e| {
+            ev.push(e)
+        });
+        t.step(&[], now + 5_000, &win, &mut |e| ev.push(e));
+        assert!(matches!(
+            ev.last(),
+            Some(GameEvent::ProcessExited {
+                ran_for_ms: 2_000,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn waiter_sees_first_poll_and_stop_is_bounded() {
+        let m = GameMonitor::start(
+            Some(PathBuf::from(r"Z:\不存在\dwrg.exe")),
+            false,
+            Box::new(|_| {}),
+        );
+        assert!(m.waiter().wait(Duration::from_secs(5)));
+        m.set_target(None, false);
+        let w = m.waiter();
+        assert!(w.wait(Duration::from_secs(5)));
+        assert!(m.stop(Duration::from_secs(5)));
+    }
+
+    #[test]
+    fn panicking_sink_is_contained() {
+        let sink: EventSink = Box::new(|_| panic!("sink"));
+        deliver(&sink, GameEvent::ProcessStarted { pid: 1, at: 0 });
     }
 
     #[test]

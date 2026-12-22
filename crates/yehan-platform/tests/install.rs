@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use yehan_core::contract::{InstallIssue, InstallSource, InstallStatus, PlatformStatus};
+use yehan_core::contract::{InstallIssue, InstallSource, InstallStatus};
 use yehan_platform::*;
 
 fn game_dir(root: &Path) -> PathBuf {
@@ -150,26 +150,6 @@ fn real_local_install_if_present() {
 
     let configured = detect_installation(Some(dir));
     assert_eq!(configured.source, Some(InstallSource::Manual));
-}
-
-#[test]
-fn platform_detection_is_consistent() {
-    let p = detect_platform();
-    println!("platform: {p:?}");
-    assert_eq!(p.game_id, IDV_GAME_ID);
-    match p.status {
-        PlatformStatus::Ready => {
-            assert!(p.protocol_registered);
-            assert!(is_netease_signed(Path::new(
-                p.launcher_path.as_deref().unwrap()
-            )));
-        }
-        PlatformStatus::Invalid => assert!(!p.protocol_registered),
-        PlatformStatus::Missing => {
-            assert!(!p.protocol_registered);
-            assert!(p.launcher_path.is_none());
-        }
-    }
 }
 
 #[test]

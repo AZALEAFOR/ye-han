@@ -41,8 +41,8 @@ const CASES: &[(&str, &str)] = &[
     ("gameId 73，渠道 bilibili", "gameId 73，渠道 bilibili"),
     // URLs
     (
-        "打开 fevergames://mygame/?gameId=73",
-        "打开 fevergames://mygame/?<redacted>",
+        "打开 example://open/?id=73",
+        "打开 example://open/?<redacted>",
     ),
     (
         "https://a.example.com/login?ticket=abc&uid=9#frag 之后",

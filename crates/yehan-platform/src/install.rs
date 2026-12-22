@@ -1,15 +1,17 @@
-//! Game installation validation and auto-detection; 网易发烧游戏平台 detection.
+//! Game installation validation and auto-detection.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 
 use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
-use windows_sys::Win32::System::Registry::{HKEY_CLASSES_ROOT, HKEY_CURRENT_USER};
+use windows_sys::Win32::System::Registry::HKEY_CURRENT_USER;
 
 use yehan_core::contract::*;
 
 use crate::signature::{verify, SignatureVerdict};
-use crate::util::{display_path, file_name_is, now_millis, reg_string, same_path, wide};
-use crate::{GAME_EXE, IDV_GAME_ID};
+use crate::util::{
+    display_path, file_name_is, now_millis, reg_string, reg_subkeys, same_path, wide,
+};
+use crate::GAME_EXE;
 
 /// GetDriveTypeW result for a fixed disk.
 const DRIVE_FIXED: u32 = 3;
@@ -17,7 +19,7 @@ const DRIVE_FIXED: u32 = 3;
 /// Files / folders that mark the reference (third-party) launcher's folder.
 const REFERENCE_MARKERS: &[&str] = &["点我启动工具.bat", "python-embed"];
 
-/// Result of checking one candidate directory (without platform info).
+/// Result of checking one candidate directory.
 #[derive(Clone, Debug)]
 pub(crate) struct Candidate {
     pub dir: PathBuf,
@@ -85,11 +87,7 @@ pub(crate) fn check_candidate(input: &Path) -> Candidate {
     c
 }
 
-fn report(
-    c: Option<&Candidate>,
-    source: Option<InstallSource>,
-    platform: PlatformReport,
-) -> InstallationReport {
+fn report(c: Option<&Candidate>, source: Option<InstallSource>) -> InstallationReport {
     let Some(c) = c else {
         return InstallationReport {
             status: InstallStatus::Missing,
@@ -98,7 +96,6 @@ fn report(
             source: None,
             signature_ok: false,
             issues: Vec::new(),
-            platform,
             checked_at: now_millis(),
         };
     };
@@ -121,14 +118,13 @@ fn report(
         source,
         signature_ok: c.signature_ok,
         issues: c.issues.clone(),
-        platform,
         checked_at: now_millis(),
     }
 }
 
 pub(crate) fn validate_game_dir(input: &Path) -> InstallationReport {
     let c = check_candidate(input);
-    report(Some(&c), Some(InstallSource::Manual), detect_platform())
+    report(Some(&c), Some(InstallSource::Manual))
 }
 
 /// Fixed drives' `X:\FeverApps\dwrg*\dwrg.exe`.
@@ -169,12 +165,11 @@ fn common_path_candidates() -> Vec<PathBuf> {
 }
 
 pub(crate) fn detect_installation(configured: Option<&Path>) -> InstallationReport {
-    let platform = detect_platform();
     let mut configured_report: Option<Candidate> = None;
     if let Some(cfg) = configured {
         let c = check_candidate(cfg);
         if c.is_ready() {
-            return report(Some(&c), Some(InstallSource::Manual), platform);
+            return report(Some(&c), Some(InstallSource::Manual));
         }
         configured_report = Some(c);
     }
@@ -200,85 +195,85 @@ pub(crate) fn detect_installation(configured: Option<&Path>) -> InstallationRepo
     for p in crate::process::find_game_processes(None) {
         if let Some(dir) = p.exe.parent().filter(|d| d.is_absolute()) {
             if let Some(c) = try_dir(dir.to_path_buf(), InstallSource::RunningProcess) {
-                return report(Some(&c), Some(InstallSource::RunningProcess), platform);
+                return report(Some(&c), Some(InstallSource::RunningProcess));
             }
         }
     }
-    // 2. shortcuts
+    // 2. the installer's record
+    for dir in recorded_dirs() {
+        if let Some(c) = try_dir(dir, InstallSource::InstallRecord) {
+            return report(Some(&c), Some(InstallSource::InstallRecord));
+        }
+    }
+    // 3. shortcuts
     for target in crate::shortcut::shortcut_targets(GAME_EXE) {
         if let Some(dir) = target.parent() {
             if let Some(c) = try_dir(dir.to_path_buf(), InstallSource::Shortcut) {
-                return report(Some(&c), Some(InstallSource::Shortcut), platform);
+                return report(Some(&c), Some(InstallSource::Shortcut));
             }
         }
     }
-    // 3. common layout
+    // 4. common layout
     for dir in common_path_candidates() {
         if let Some(c) = try_dir(dir, InstallSource::CommonPath) {
-            return report(Some(&c), Some(InstallSource::CommonPath), platform);
+            return report(Some(&c), Some(InstallSource::CommonPath));
         }
     }
 
     // Nothing valid: show the user's configured folder with its issues, else the
     // first invalid candidate, else "missing".
     if let Some(c) = configured_report {
-        return report(Some(&c), Some(InstallSource::Manual), platform);
+        return report(Some(&c), Some(InstallSource::Manual));
     }
     if let Some((c, source)) = first_invalid {
-        return report(Some(&c), Some(source), platform);
+        return report(Some(&c), Some(source));
     }
-    report(None, None, platform)
+    report(None, None)
 }
 
-// ─────────────────────────────── platform ───────────────────────────────
+// ──────────────────────────── install record ────────────────────────────
 
-/// Extract the executable from a shell `open\command` value such as
-/// `"D:\Games\FeverGames\FeverGamesLauncher.exe" "%1"`.
-pub(crate) fn parse_command_exe(cmd: &str) -> Option<PathBuf> {
-    let cmd = cmd.trim();
-    if let Some(rest) = cmd.strip_prefix('"') {
-        let end = rest.find('"')?;
-        let p = rest[..end].trim();
-        return (!p.is_empty()).then(|| PathBuf::from(p));
-    }
-    // Unquoted: take up to the first ".exe" (paths with spaces are then ambiguous,
-    // but the extension anchors it).
-    let lower = cmd.to_lowercase();
-    let end = lower.find(".exe")? + 4;
-    Some(PathBuf::from(&cmd[..end]))
+/// Where the official installer records installed games (one subkey per game id).
+const INSTALL_RECORDS: &str = r"Software\FeverGames\FeverGamesInstaller\game";
+
+/// Folders the installer recorded for a `dwrg.exe`. Only used to locate the game; every
+/// result still goes through the same exe and signature checks as any other candidate.
+fn recorded_dirs() -> Vec<PathBuf> {
+    reg_subkeys(HKEY_CURRENT_USER, INSTALL_RECORDS)
+        .iter()
+        .filter_map(|id| {
+            let key = format!(r"{INSTALL_RECORDS}\{id}");
+            let install = reg_string(HKEY_CURRENT_USER, &key, Some("LastInstallPath"));
+            let startup = reg_string(HKEY_CURRENT_USER, &key, Some("StartupPath"));
+            record_dir(install.as_deref(), startup.as_deref())
+        })
+        .collect()
 }
 
-pub(crate) fn detect_platform() -> PlatformReport {
-    let cmd = reg_string(HKEY_CLASSES_ROOT, r"fevergames\shell\open\command", None).or_else(|| {
-        reg_string(
-            HKEY_CURRENT_USER,
-            r"Software\Classes\fevergames\shell\open\command",
-            None,
-        )
-    });
-    let Some(cmd) = cmd else {
-        return PlatformReport {
-            status: PlatformStatus::Missing,
-            launcher_path: None,
-            protocol_registered: false,
-            game_id: IDV_GAME_ID,
-        };
+/// Game folder from one record's `LastInstallPath` (folder) and `StartupPath` (program,
+/// normally relative to it). `None` for other games and for anything malformed. Only
+/// local absolute paths count: probing a network path could block for a long time.
+fn record_dir(install: Option<&str>, startup: Option<&str>) -> Option<PathBuf> {
+    let clean = |v: Option<&str>| {
+        let v = v.unwrap_or("").trim().trim_matches('"').trim();
+        (!v.is_empty() && !v.contains(char::is_control)).then(|| PathBuf::from(v))
     };
-    let exe = parse_command_exe(&cmd);
-    let ok = exe
-        .as_deref()
-        .map(|p| p.is_file() && verify(p) == SignatureVerdict::NetEase)
-        .unwrap_or(false);
-    PlatformReport {
-        status: if ok {
-            PlatformStatus::Ready
-        } else {
-            PlatformStatus::Invalid
-        },
-        launcher_path: exe.as_deref().map(display_path),
-        protocol_registered: ok,
-        game_id: IDV_GAME_ID,
+    let exe = clean(startup)?;
+    if !file_name_is(&exe, GAME_EXE) {
+        return None;
     }
+    // Joining an absolute StartupPath replaces the folder, which is what we want.
+    let exe = match clean(install) {
+        Some(dir) => dir.join(exe),
+        None => exe,
+    };
+    let mut parts = exe.components();
+    let local = matches!(parts.next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_)))
+        && matches!(parts.next(), Some(Component::RootDir));
+    if !local || parts.any(|c| c == Component::ParentDir) {
+        return None;
+    }
+    exe.parent().map(Path::to_path_buf)
 }
 
 #[cfg(test)]
@@ -286,18 +281,41 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_quoted_and_unquoted_commands() {
+    fn install_records() {
+        let dir = |i, s| record_dir(i, s).map(|p| p.display().to_string());
+        // As observed on a real installation.
         assert_eq!(
-            parse_command_exe(r#""D:\Games\Fever Games\FeverGamesLauncher.exe" "%1""#),
-            Some(PathBuf::from(
-                r"D:\Games\Fever Games\FeverGamesLauncher.exe"
-            ))
+            dir(Some(r"D:\FeverApps\dwrg2"), Some("dwrg.exe")).as_deref(),
+            Some(r"D:\FeverApps\dwrg2")
         );
         assert_eq!(
-            parse_command_exe(r"C:\x\Launcher.EXE %1"),
-            Some(PathBuf::from(r"C:\x\Launcher.EXE"))
+            dir(Some(r#" "E:\游戏 目录\第五人格\" "#), Some(r"bin\DWRG.exe")).as_deref(),
+            Some(r"E:\游戏 目录\第五人格\bin")
         );
-        assert_eq!(parse_command_exe(r#""""#), None);
-        assert_eq!(parse_command_exe("nothing"), None);
+        assert_eq!(
+            dir(None, Some(r"E:\游戏\dwrg.exe")).as_deref(),
+            Some(r"E:\游戏")
+        );
+        for (i, s) in [
+            (None, None),
+            (Some(""), Some("")),
+            (Some(r"D:\Games\other"), Some("other.exe")),
+            (Some(r"D:\Games\other"), None),
+            (None, Some("dwrg.exe")),
+            (Some("dwrg2"), Some("dwrg.exe")),
+            (Some(r"D:dwrg2"), Some("dwrg.exe")),
+            (Some(r"\dwrg2"), Some("dwrg.exe")),
+            (Some(r"\\server\share\dwrg2"), Some("dwrg.exe")),
+            (Some(r"D:\FeverApps\dwrg2"), Some(r"..\dwrg.exe")),
+            (Some("D:\\a\u{1}b"), Some("dwrg.exe")),
+        ] {
+            assert_eq!(dir(i, s), None, "{i:?} {s:?}");
+        }
+    }
+
+    #[test]
+    fn missing_registry_key_is_no_error() {
+        assert!(reg_subkeys(HKEY_CURRENT_USER, r"Software\夜函 不存在的键").is_empty());
+        let _ = recorded_dirs();
     }
 }

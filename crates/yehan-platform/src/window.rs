@@ -4,7 +4,7 @@ use windows_sys::core::BOOL;
 use windows_sys::Win32::Foundation::{HWND, LPARAM};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetWindow, GetWindowLongW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
-    SetForegroundWindow, ShowWindow, GWL_EXSTYLE, GW_OWNER, SW_RESTORE, SW_SHOW, WS_EX_TOOLWINDOW,
+    SetForegroundWindow, ShowWindowAsync, GWL_EXSTYLE, GW_OWNER, SW_RESTORE, WS_EX_TOOLWINDOW,
 };
 
 struct EnumCtx<'a> {
@@ -63,10 +63,9 @@ pub(crate) fn focus_first(pids: &[u32]) -> bool {
     // SAFETY: `hwnd` was just enumerated; these calls tolerate a window that has
     // meanwhile been destroyed (they simply fail).
     unsafe {
+        // Async: a hung client must not block our worker thread.
         if IsIconic(hwnd) != 0 {
-            ShowWindow(hwnd, SW_RESTORE);
-        } else {
-            ShowWindow(hwnd, SW_SHOW);
+            ShowWindowAsync(hwnd, SW_RESTORE);
         }
         let ok = SetForegroundWindow(hwnd) != 0;
         if !ok {

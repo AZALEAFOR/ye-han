@@ -4,12 +4,10 @@
 //! - Never spawn `cmd.exe`, `powershell.exe`, `conhost.exe`, `wscript`, BAT/VBS, or
 //!   any console program. Use `ShellExecuteExW` / `CreateProcessW` directly. Any
 //!   `std::process::Command` must set `CREATE_NO_WINDOW` (tests included).
-//! - Never write to the game directory, the platform directory or the reference
-//!   launcher directory. Read-only access only.
+//! - Never write to the game directory or the reference launcher directory. Read-only access only.
 //! - Never read credential stores (e.g. `*mpay*.db`), browser profiles or caches.
 //! - All paths are `Path`/`OsStr` (wide APIs) — Chinese and spaces must work.
-//! - The only URL schemes ever opened: `fevergames://mygame/?gameId=<u32>` and
-//!   `https://` URLs from a compile-time allowlist.
+//! - The only URLs ever opened: `https://` URLs from a compile-time allowlist.
 
 #[cfg(not(windows))]
 compile_error!("yehan-platform only supports Windows");
@@ -23,6 +21,7 @@ mod shortcut;
 mod signature;
 mod sysinfo;
 mod util;
+mod webview;
 mod window;
 
 use std::path::{Path, PathBuf};
@@ -30,18 +29,19 @@ use std::time::Duration;
 
 use yehan_core::contract::*;
 
-pub use monitor::{EventSink, GameMonitor, LogTailer, MonitorOptions, StageClassifier};
+pub use monitor::{
+    EventSink, GameMonitor, LogTailer, MonitorOptions, MonitorWaiter, StageClassifier,
+};
 pub use net::{PROBE_HOST, PROBE_PORT};
 pub use shell::{is_allowed_url, ALLOWED_URLS, WEBVIEW2_DOWNLOAD_URL};
 pub use signature::SignatureVerdict;
 pub use sysinfo::VersionStrings;
+pub use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Controller;
 
 #[derive(Debug, thiserror::Error)]
 pub enum PlatformError {
     #[error("没有找到可用的游戏程序")]
     GameMissing,
-    #[error("没有找到网易发烧游戏平台")]
-    PlatformMissing,
     #[error("启动失败：{0}")]
     Launch(String),
     #[error("不允许打开该地址")]
@@ -52,12 +52,10 @@ pub enum PlatformError {
 
 pub type Result<T> = std::result::Result<T, PlatformError>;
 
-/// Observed platform game id for Identity V (desktop `第五人格.url`).
-pub const IDV_GAME_ID: u32 = 73;
 pub const GAME_EXE: &str = "dwrg.exe";
 
 /// Auto-detect, preferring `configured` (validated, never trusted blindly), then
-/// running process, shortcuts, common paths. Read-only.
+/// running process, the installer's registry record, shortcuts, common paths. Read-only.
 ///
 /// When nothing valid is found, the configured folder (with its issues) is
 /// reported if one was given, else the first invalid candidate, else `Missing`.
@@ -68,11 +66,6 @@ pub fn detect_installation(configured: Option<&Path>) -> InstallationReport {
 /// Validate a user-picked directory (or a picked `dwrg.exe`, normalised to its folder).
 pub fn validate_game_dir(dir: &Path) -> InstallationReport {
     install::validate_game_dir(dir)
-}
-
-/// Inspect 网易发烧游戏平台: protocol handler + signed launcher.
-pub fn detect_platform() -> PlatformReport {
-    install::detect_platform()
 }
 
 /// Authenticode check via WinVerifyTrust; `true` only when valid AND the signer
@@ -86,20 +79,20 @@ pub fn signature_verdict(path: &Path) -> SignatureVerdict {
     signature::verify(path)
 }
 
-/// Open `fevergames://mygame/?gameId=<game_id>` via ShellExecuteExW (no console).
-/// Only when the platform is detected as `Ready`.
-pub fn launch_via_platform(game_id: u32) -> Result<()> {
-    if detect_platform().status != PlatformStatus::Ready {
-        return Err(PlatformError::PlatformMissing);
-    }
-    shell::shell_open(std::ffi::OsStr::new(&shell::platform_url(game_id)))
-        .map_err(|e| PlatformError::Launch(e.to_string()))
+/// Start the validated, NetEase-signed `dwrg.exe` with its folder as working dir.
+/// No arguments, unchanged environment. When the program demands administrator rights
+/// that 夜函 does not have, Windows shows its normal elevation prompt; the call then
+/// blocks until the user answers. Worker threads only.
+pub fn launch_direct(exe: &Path) -> Result<StartedBy> {
+    process::launch_direct(exe)
 }
 
-/// Start the validated, NetEase-signed `dwrg.exe` with its folder as working dir.
-/// Returns the pid.
-pub fn launch_direct(exe: &Path) -> Result<u32> {
-    process::launch_direct(exe)
+/// How [`launch_direct`] started the game.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StartedBy {
+    CreateProcess,
+    /// Through the Windows elevation (UAC) prompt.
+    Elevation,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -111,6 +104,9 @@ pub struct ProcInfo {
 
 /// Running processes whose image path equals `exe` (case-insensitive, normalised).
 /// When `exe` is `None`, any process named `dwrg.exe`. Oldest first.
+///
+/// A `dwrg.exe` of the current logon session whose image path cannot be read (protected
+/// or elevated process) counts as the wanted one: missing it would start a second client.
 pub fn find_game_processes(exe: Option<&Path>) -> Vec<ProcInfo> {
     process::find_game_processes(exe)
 }
@@ -124,22 +120,6 @@ pub fn has_visible_window(pid: u32) -> bool {
 /// (or Windows refused the foreground change). Only call in response to a user click.
 pub fn focus_process_window(pid: u32) -> bool {
     window::focus_first(&[pid])
-}
-
-/// Focus the platform's window (any process whose image lives under the folder of
-/// the platform launcher, e.g. `<root>\1.18.47.10\FeverGamesInstaller.exe`).
-pub fn focus_platform_window(platform: &PlatformReport) -> bool {
-    let Some(root) = platform
-        .launcher_path
-        .as_deref()
-        .map(Path::new)
-        .and_then(Path::parent)
-        .filter(|r| r.is_dir())
-    else {
-        return false;
-    };
-    let pids = process::pids_under(root);
-    window::focus_first(&pids)
 }
 
 /// Open a folder in Explorer (ShellExecuteExW "open"); a file path opens its folder.
@@ -173,6 +153,18 @@ pub fn probe_network(timeout: Duration) -> NetworkState {
 /// Same as `probe_network` against an arbitrary host (tests / diagnostics).
 pub fn probe_host(host: &str, port: u16, timeout: Duration) -> NetworkState {
     net::probe(host, port, timeout)
+}
+
+/// Disable the browser context menu, form autofill and password saving of a WebView.
+/// Call on the WebView's own thread (Tauri: inside `with_webview`).
+pub fn harden_webview(controller: &ICoreWebView2Controller) -> Result<()> {
+    webview::harden(controller).map_err(PlatformError::Os)
+}
+
+/// Tell a WebView whether it can be seen. Hidden: rendering stops, `document.hidden`
+/// becomes true and the memory target is lowered. Same thread rule as above.
+pub fn set_webview_visible(controller: &ICoreWebView2Controller, visible: bool) -> Result<()> {
+    webview::set_visible(controller, visible).map_err(PlatformError::Os)
 }
 
 /// Installed Evergreen WebView2 runtime version, if any (registry, both hives).

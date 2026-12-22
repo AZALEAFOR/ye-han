@@ -118,13 +118,11 @@ export interface Selection {
   channel: ChannelId | null;
 }
 
-export type LaunchMode = "auto" | "platform" | "direct";
 export type CloseBehavior = "exit" | "tray";
 export type MotionPref = "system" | "reduced" | "full";
 
 export interface Settings {
   game_dir: string | null;
-  launch_mode: LaunchMode;
   close_behavior: CloseBehavior;
   tray_after_launch: boolean;
   motion: MotionPref;
@@ -139,7 +137,6 @@ export interface Settings {
 }
 
 export interface SettingsPatch {
-  launch_mode?: LaunchMode;
   close_behavior?: CloseBehavior;
   tray_after_launch?: boolean;
   motion?: MotionPref;
@@ -151,7 +148,7 @@ export interface SettingsPatch {
 export type InstallStatus = "checking" | "missing" | "invalid" | "ready" | "running";
 export type InstallSource =
   | "manual"
-  | "platform_record"
+  | "install_record"
   | "shortcut"
   | "common_path"
   | "running_process";
@@ -163,14 +160,6 @@ export type InstallIssue =
   | "signature_invalid"
   | "signer_mismatch"
   | "not_game_folder";
-export type PlatformStatus = "missing" | "ready" | "invalid";
-
-export interface PlatformReport {
-  status: PlatformStatus;
-  launcher_path: string | null;
-  protocol_registered: boolean;
-  game_id: number;
-}
 
 export interface InstallationReport {
   status: InstallStatus;
@@ -179,7 +168,6 @@ export interface InstallationReport {
   source: InstallSource | null;
   signature_ok: boolean;
   issues: InstallIssue[];
-  platform: PlatformReport;
   checked_at: Millis;
 }
 
@@ -199,7 +187,6 @@ export type NetworkState = "unknown" | "online" | "offline";
 export type LoginPhase =
   | "idle"
   | "preparing"
-  | "opening_platform"
   | "starting_game"
   | "awaiting_client"
   | "confirmed"
@@ -211,7 +198,6 @@ export type LoginPhase =
 export type FailureReason =
   | "game_not_found"
   | "install_invalid"
-  | "platform_missing"
   | "launch_failed"
   | "exited_early"
   | "network_unavailable"
@@ -227,14 +213,12 @@ export type UserAction =
   | "redetect"
   | "cancel"
   | "focus_client"
-  | "focus_platform"
   | "show_steps"
   | "confirm_in_game"
   | "report_expired"
   | "relogin"
   | "retry"
   | "switch_account"
-  | "launch_game"
   | "return_to_game"
   | "view_details";
 

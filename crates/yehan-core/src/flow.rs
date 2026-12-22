@@ -15,7 +15,7 @@
 //! - Request ids start at 1, increase by one per new request and are never reused.
 //!   Every `Begin` that produces a visible outcome (launch, failure, `GameBusy`, resume)
 //!   gets a fresh id, so a `Retry` after `Failed` always runs under a new id.
-//! - "Active" = `Preparing | OpeningPlatform | StartingGame | AwaitingClient`.
+//! - "Active" = `Preparing | StartingGame | AwaitingClient`.
 //!   Terminal = `Confirmed | Expired | Cancelled | Failed | GameBusy`; the last request
 //!   stays visible until a new `Begin` or a `SelectionChanged`, which returns to `Idle`.
 //! - `User { request_id: Some(id) }` with an id that is not the current request's is
@@ -24,7 +24,7 @@
 //!   installation report) only while the selection is unchanged; otherwise they do
 //!   nothing and the runtime must send a fresh `Begin`.
 //! - Order of checks on `Begin`: channel chosen → install (Checking/Missing/Invalid) →
-//!   game already running → platform presence (launch mode) → network probe → launch.
+//!   game already running → network probe → launch.
 //! - Game already running on `Begin`:
 //!   * the last *user-confirmed* selection is this one → no request; `FocusGame`.
 //!   * the running client was launched by (or resumed for) this selection but not yet
@@ -38,30 +38,23 @@
 //!   while the process runs (window detection may miss a fullscreen client; the stalled
 //!   view still lists only `redetect`/`cancel`), and in `GameBusy` (the user switched
 //!   accounts inside the running client) — `GameBusy` offers it so it is no dead end.
-//! - Double-launch guard: a pending direct launch (< `STALL_AFTER_MS`) is adopted by a
-//!   new request instead of launching again; `LaunchResult` matches via `launch_ref`.
+//! - Double-launch guard: a pending launch is adopted by a new request instead of
+//!   launching again: as long as its `LaunchResult` is outstanding (the user may leave
+//!   the Windows elevation prompt open for minutes), and `STALL_AFTER_MS` after a
+//!   successful one. `LaunchResult` matches via `launch_ref`.
 //! - A `ProcessStarted` within `STALL_AFTER_MS` of a `Failed(client_closed |
 //!   exited_early)` resumes that same request in `StartingGame` (self-restarting client).
 //! - `Cancel` is a no-op in `GameBusy` (nothing to cancel; the game is never touched).
+//! - `InstallChanged` with a usable installation clears a `Failed(game_not_found |
+//!   install_invalid)` back to `Idle`.
 //! - `ProcessExited` with a pid different from the tracked one is ignored.
 //! - After `ProcessExited`: `Confirmed` and `GameBusy` fall back to `Idle`; `Cancelled`,
 //!   `Expired` and `Failed` stay visible.
-//! - `LaunchGame` (offered on `Failed(platform_missing)`) starts a new request that
-//!   launches directly, without a network probe; it is a no-op while a request is active.
 //! - The stall timer counts from the launch and is reset by any progress: a launch
 //!   result, `ProcessStarted`, `WindowShown`, or a client stage. Ticks never emit effects.
 
 use crate::contract::*;
 use crate::providers;
-
-/// How the runtime should start the game for a request.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LaunchKind {
-    /// ShellExecute `fevergames://mygame/?gameId=<id>`.
-    Platform,
-    /// CreateProcess on the validated `dwrg.exe`.
-    Direct,
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FlowInput {
@@ -70,7 +63,6 @@ pub enum FlowInput {
         selection: Selection,
         provider: ProviderRef,
         install: InstallationReport,
-        launch_mode: LaunchMode,
         network_check: bool,
         /// The selected profile's role platform (official profiles), used only for the
         /// guidance text ("在登录界面使用网易账号登录（安卓角色）"). `None` for guests.
@@ -94,7 +86,6 @@ pub enum FlowInput {
     },
     LaunchResult {
         request_id: RequestId,
-        kind: LaunchKind,
         ok: bool,
     },
     Game(GameEvent),
@@ -108,12 +99,11 @@ pub enum Effect {
     ProbeNetwork {
         request_id: RequestId,
     },
+    /// Start the validated `dwrg.exe`.
     Launch {
         request_id: RequestId,
-        kind: LaunchKind,
     },
     FocusGame,
-    FocusPlatform,
     /// Persist "user confirmed entering the game" for this profile.
     RecordConfirmed {
         profile_id: ProfileId,
@@ -135,7 +125,6 @@ struct BeginParams {
     selection: Selection,
     provider: ProviderRef,
     install: InstallationReport,
-    launch_mode: LaunchMode,
     network_check: bool,
     role_platform: Option<RolePlatform>,
 }
@@ -147,10 +136,8 @@ struct Request {
     provider: ProviderRef,
     role_platform: Option<RolePlatform>,
     phase: LoginPhase,
-    /// Launch kind chosen at `Begin`; `None` for requests that never launch.
-    kind: Option<LaunchKind>,
     /// The request whose `Effect::Launch` this request waits on: itself, or an earlier
-    /// request whose direct launch it adopted (see `LoginFlow::launch`).
+    /// request whose launch it adopted (see `LoginFlow::launch`).
     launch_ref: Option<RequestId>,
     started_at: Millis,
     updated_at: Millis,
@@ -165,10 +152,7 @@ impl Request {
         is_active_phase(self.phase)
     }
     fn is_launching(&self) -> bool {
-        matches!(
-            self.phase,
-            LoginPhase::OpeningPlatform | LoginPhase::StartingGame
-        )
+        self.phase == LoginPhase::StartingGame
     }
     fn set_phase(&mut self, phase: LoginPhase, now: Millis) {
         self.phase = phase;
@@ -193,7 +177,9 @@ impl Request {
 #[derive(Clone, Debug)]
 struct PendingLaunch {
     request_id: RequestId,
-    kind: LaunchKind,
+    /// The start call has succeeded; the process should show up any moment.
+    returned: bool,
+    /// When it was issued, then when it returned.
     at: Millis,
     /// Selection of the request that is currently waiting on this launch.
     selection: Selection,
@@ -202,10 +188,7 @@ struct PendingLaunch {
 fn is_active_phase(phase: LoginPhase) -> bool {
     matches!(
         phase,
-        LoginPhase::Preparing
-            | LoginPhase::OpeningPlatform
-            | LoginPhase::StartingGame
-            | LoginPhase::AwaitingClient
+        LoginPhase::Preparing | LoginPhase::StartingGame | LoginPhase::AwaitingClient
     )
 }
 
@@ -238,7 +221,6 @@ impl LoginFlow {
                 selection,
                 provider,
                 install,
-                launch_mode,
                 network_check,
                 role_platform,
             } => self.begin(
@@ -246,7 +228,6 @@ impl LoginFlow {
                     selection,
                     provider,
                     install,
-                    launch_mode,
                     network_check,
                     role_platform,
                 },
@@ -264,12 +245,8 @@ impl LoginFlow {
             FlowInput::NetworkProbed { request_id, state } => {
                 self.network_probed(request_id, state, now)
             }
-            FlowInput::LaunchResult {
-                request_id,
-                kind,
-                ok,
-            } => {
-                self.launch_result(request_id, kind, ok, now);
+            FlowInput::LaunchResult { request_id, ok } => {
+                self.launch_result(request_id, ok, now);
                 Vec::new()
             }
             FlowInput::Game(event) => {
@@ -277,6 +254,7 @@ impl LoginFlow {
                 Vec::new()
             }
             FlowInput::InstallChanged(report) => {
+                self.install_changed(&report);
                 self.install = Some(report);
                 self.touched = Some(now);
                 Vec::new()
@@ -309,6 +287,15 @@ impl LoginFlow {
             .map(|r| r.id)
     }
 
+    /// Is some request still waiting for launch `id` (its own or an adopted one)? The
+    /// runtime asks right before starting the game, so that a cancel or a selection
+    /// change that came first really prevents the start.
+    pub fn launch_wanted(&self, id: RequestId) -> bool {
+        self.current
+            .as_ref()
+            .is_some_and(|r| r.launch_ref == Some(id) && r.is_launching())
+    }
+
     /// The selection the flow currently believes is on screen.
     pub fn selection(&self) -> &Selection {
         &self.selection
@@ -320,6 +307,19 @@ impl LoginFlow {
     }
 
     // ───────────────────────────── inputs ─────────────────────────────
+
+    /// A failure whose cause has just been repaired must not stay on screen: its only
+    /// buttons are "choose folder" / "detect again", so the user could not go on.
+    fn install_changed(&mut self, report: &InstallationReport) {
+        let usable = matches!(report.status, InstallStatus::Ready | InstallStatus::Running);
+        let repaired = self.current.as_ref().is_some_and(|r| match r.failure {
+            Some(FailureReason::GameNotFound | FailureReason::InstallInvalid) => usable,
+            _ => false,
+        });
+        if repaired {
+            self.current = None;
+        }
+    }
 
     fn select(&mut self, selection: Selection, now: Millis) {
         if selection == self.selection {
@@ -363,19 +363,18 @@ impl LoginFlow {
                 ProviderRef::Channel { channel } => sel.channel == Some(channel),
             };
         if !matches_selection {
-            self.new_request(&p, LoginPhase::Failed, None, now).failure =
-                Some(FailureReason::Internal);
+            self.new_request(&p, LoginPhase::Failed, now).failure = Some(FailureReason::Internal);
             return Vec::new();
         }
 
         match p.install.status {
             InstallStatus::Missing => {
-                self.new_request(&p, LoginPhase::Failed, None, now).failure =
+                self.new_request(&p, LoginPhase::Failed, now).failure =
                     Some(FailureReason::GameNotFound);
                 return Vec::new();
             }
             InstallStatus::Invalid => {
-                self.new_request(&p, LoginPhase::Failed, None, now).failure =
+                self.new_request(&p, LoginPhase::Failed, now).failure =
                     Some(FailureReason::InstallInvalid);
                 return Vec::new();
             }
@@ -386,24 +385,11 @@ impl LoginFlow {
             return self.begin_while_running(&p, now);
         }
 
-        let platform_ready = p.install.platform.status == PlatformStatus::Ready;
-        let kind = match p.launch_mode {
-            LaunchMode::Platform if !platform_ready => {
-                self.new_request(&p, LoginPhase::Failed, None, now).failure =
-                    Some(FailureReason::PlatformMissing);
-                return Vec::new();
-            }
-            LaunchMode::Platform => LaunchKind::Platform,
-            LaunchMode::Direct => LaunchKind::Direct,
-            LaunchMode::Auto if platform_ready => LaunchKind::Platform,
-            LaunchMode::Auto => LaunchKind::Direct,
-        };
-
         if p.network_check {
-            let r = self.new_request(&p, LoginPhase::Preparing, Some(kind), now);
+            let r = self.new_request(&p, LoginPhase::Preparing, now);
             return vec![Effect::ProbeNetwork { request_id: r.id }];
         }
-        self.new_request(&p, LoginPhase::Preparing, Some(kind), now);
+        self.new_request(&p, LoginPhase::Preparing, now);
         self.launch(now)
     }
 
@@ -427,20 +413,14 @@ impl LoginFlow {
             } else {
                 LoginPhase::StartingGame
             };
-            self.new_request(p, phase, Some(LaunchKind::Direct), now);
+            self.new_request(p, phase, now);
             return vec![Effect::FocusGame];
         }
-        self.new_request(p, LoginPhase::GameBusy, None, now);
+        self.new_request(p, LoginPhase::GameBusy, now);
         Vec::new()
     }
 
-    fn new_request(
-        &mut self,
-        p: &BeginParams,
-        phase: LoginPhase,
-        kind: Option<LaunchKind>,
-        now: Millis,
-    ) -> &mut Request {
+    fn new_request(&mut self, p: &BeginParams, phase: LoginPhase, now: Millis) -> &mut Request {
         self.last_id += 1;
         self.current.insert(Request {
             id: self.last_id,
@@ -448,7 +428,6 @@ impl LoginFlow {
             provider: p.provider,
             role_platform: p.role_platform,
             phase,
-            kind,
             launch_ref: None,
             started_at: now,
             updated_at: now,
@@ -461,43 +440,32 @@ impl LoginFlow {
 
     /// Move the current request from `Preparing` to launching and emit the launch.
     ///
-    /// Double-launch guard: if a *direct* launch from an earlier request is still
-    /// pending (no process, no failure, issued less than `STALL_AFTER_MS` ago), the new
-    /// request adopts it instead of starting a second client: it waits in
-    /// `StartingGame` with `launch_ref` = the earlier request id and no `Launch` is
-    /// emitted. A pending *platform* launch is re-issued normally, because opening the
-    /// protocol again only brings the platform forward.
+    /// Double-launch guard: if the launch of an earlier request is still pending (no
+    /// process, no failure, and either not returned yet or returned less than
+    /// `STALL_AFTER_MS` ago), the new request adopts it instead of starting a second
+    /// client: it waits in `StartingGame` with `launch_ref` = the earlier request id and
+    /// no `Launch` is emitted.
     fn launch(&mut self, now: Millis) -> Vec<Effect> {
         let Some(r) = self.current.as_mut() else {
             return Vec::new();
         };
         if let Some(pending) = self.pending_launch.as_mut() {
-            if pending.kind == LaunchKind::Direct && now - pending.at < STALL_AFTER_MS {
+            if !pending.returned || now - pending.at < STALL_AFTER_MS {
                 r.set_phase(LoginPhase::StartingGame, now);
                 r.launch_ref = Some(pending.request_id);
                 pending.selection = r.selection.clone();
                 return Vec::new();
             }
         }
-        let kind = r.kind.unwrap_or(LaunchKind::Direct);
-        r.set_phase(
-            match kind {
-                LaunchKind::Platform => LoginPhase::OpeningPlatform,
-                LaunchKind::Direct => LoginPhase::StartingGame,
-            },
-            now,
-        );
+        r.set_phase(LoginPhase::StartingGame, now);
         r.launch_ref = Some(r.id);
         self.pending_launch = Some(PendingLaunch {
             request_id: r.id,
-            kind,
+            returned: false,
             at: now,
             selection: r.selection.clone(),
         });
-        vec![Effect::Launch {
-            request_id: r.id,
-            kind,
-        }]
+        vec![Effect::Launch { request_id: r.id }]
     }
 
     fn current_mut(&mut self, id: RequestId) -> Option<&mut Request> {
@@ -525,7 +493,6 @@ impl LoginFlow {
                 provider,
                 role_platform,
                 install: self.install.clone().expect("set by begin"),
-                launch_mode: LaunchMode::Direct,
                 network_check: false,
             };
             self.current = None;
@@ -536,14 +503,14 @@ impl LoginFlow {
 
     /// Applies to the current request iff it waits on launch `id` (its own or an
     /// adopted one). A failed result always clears the matching pending launch.
-    fn launch_result(&mut self, id: RequestId, kind: LaunchKind, ok: bool, now: Millis) {
-        if !ok
-            && self
-                .pending_launch
-                .as_ref()
-                .is_some_and(|p| p.request_id == id && p.kind == kind)
-        {
-            self.pending_launch = None;
+    fn launch_result(&mut self, id: RequestId, ok: bool, now: Millis) {
+        if let Some(p) = self.pending_launch.as_mut().filter(|p| p.request_id == id) {
+            if ok {
+                p.returned = true;
+                p.at = now;
+            } else {
+                self.pending_launch = None;
+            }
         }
         let Some(r) = self
             .current
@@ -592,11 +559,7 @@ impl LoginFlow {
                 let launched = self.pending_launch.take().map(|p| p.selection);
                 self.game_owner = match self.current.as_mut() {
                     Some(r) if r.is_launching() => {
-                        if r.phase == LoginPhase::OpeningPlatform {
-                            r.set_phase(LoginPhase::StartingGame, now);
-                        } else {
-                            r.progress(now);
-                        }
+                        r.progress(now);
                         Some(r.selection.clone())
                     }
                     // The client restarted itself shortly after closing (e.g. after an
@@ -727,9 +690,7 @@ impl LoginFlow {
                     _ => Vec::new(),
                 }
             }
-            UserAction::LaunchGame => self.launch_game(now),
             UserAction::FocusClient | UserAction::ReturnToGame => vec![Effect::FocusGame],
-            UserAction::FocusPlatform => vec![Effect::FocusPlatform],
             UserAction::ShowSteps => match self.view_provider() {
                 Some(provider) => vec![Effect::ShowSteps { provider }],
                 None => vec![Effect::OpenChannelPicker],
@@ -765,53 +726,6 @@ impl LoginFlow {
             }],
             None => Vec::new(),
         }
-    }
-
-    fn launch_game(&mut self, now: Millis) -> Vec<Effect> {
-        if self.active_request().is_some() {
-            return Vec::new();
-        }
-        if self.game_running() {
-            return vec![Effect::FocusGame];
-        }
-        let p = match self.last_begin.clone() {
-            Some(mut p) if p.selection == self.selection => {
-                if let Some(install) = &self.install {
-                    p.install = install.clone();
-                }
-                p
-            }
-            _ => {
-                let (Some(provider), Some(install)) = (self.selection_provider(), &self.install)
-                else {
-                    return Vec::new();
-                };
-                BeginParams {
-                    selection: self.selection.clone(),
-                    provider,
-                    install: install.clone(),
-                    launch_mode: LaunchMode::Direct,
-                    network_check: false,
-                    role_platform: None,
-                }
-            }
-        };
-        match p.install.status {
-            InstallStatus::Checking => return Vec::new(),
-            InstallStatus::Missing => {
-                self.new_request(&p, LoginPhase::Failed, None, now).failure =
-                    Some(FailureReason::GameNotFound);
-                return Vec::new();
-            }
-            InstallStatus::Invalid => {
-                self.new_request(&p, LoginPhase::Failed, None, now).failure =
-                    Some(FailureReason::InstallInvalid);
-                return Vec::new();
-            }
-            InstallStatus::Ready | InstallStatus::Running => {}
-        }
-        self.new_request(&p, LoginPhase::Preparing, Some(LaunchKind::Direct), now);
-        self.launch(now)
     }
 
     // ───────────────────────────── views ─────────────────────────────
@@ -890,131 +804,113 @@ impl LoginFlow {
 
     fn request_snapshot(&self, r: &Request) -> LoginSnapshot {
         use UserAction as A;
-        let (message, detail, primary, actions): (&str, Option<String>, Option<A>, Vec<A>) =
-            match r.phase {
-                LoginPhase::Idle => unreachable!("requests never sit in Idle"),
-                LoginPhase::OpeningPlatform | LoginPhase::StartingGame if r.stalled => {
-                    let opening = r.phase == LoginPhase::OpeningPlatform;
-                    (
-                        "没有看到登录窗口？",
-                        Some(
-                            if opening {
-                                "平台可能在等你点击开始游戏，或正在下载更新。"
-                            } else {
-                                "游戏可能仍在加载或更新资源，可以返回窗口查看。"
-                            }
-                            .to_string(),
-                        ),
-                        Some(if opening {
-                            A::FocusPlatform
-                        } else {
-                            A::FocusClient
-                        }),
-                        vec![A::Redetect, A::Cancel],
-                    )
-                }
-                LoginPhase::Preparing => ("正在检查游戏与网络…", None, None, vec![A::Cancel]),
-                LoginPhase::OpeningPlatform => (
-                    "已打开发烧游戏，请在平台中继续。",
-                    Some("若游戏没有自动启动，请在平台中点击第五人格的开始游戏。".to_string()),
-                    Some(A::FocusPlatform),
-                    vec![A::ShowSteps, A::Cancel],
+        let (message, detail, primary, actions): (&str, Option<String>, Option<A>, Vec<A>) = match r
+            .phase
+        {
+            LoginPhase::Idle => unreachable!("requests never sit in Idle"),
+            LoginPhase::StartingGame if r.stalled => (
+                "没有看到登录窗口？",
+                Some(
+                    if self.game_running() {
+                        "游戏可能仍在加载或更新资源，可以返回窗口查看。"
+                    } else {
+                        "如果 Windows 正在询问是否允许更改，请选择「是」；提示可能在任务栏闪烁。"
+                    }
+                    .to_string(),
                 ),
-                LoginPhase::StartingGame => (
-                    "正在启动第五人格…",
-                    (self.game.stage == ClientStage::Patching)
-                        .then(|| "游戏正在更新资源，完成后会出现登录界面。".to_string()),
+                Some(A::FocusClient),
+                vec![A::Redetect, A::Cancel],
+            ),
+            LoginPhase::Preparing => ("正在检查游戏与网络…", None, None, vec![A::Cancel]),
+            LoginPhase::StartingGame => (
+                "正在启动第五人格…",
+                (self.game.stage == ClientStage::Patching)
+                    .then(|| "游戏正在更新资源，完成后会出现登录界面。".to_string()),
+                None,
+                vec![A::Cancel],
+            ),
+            // The real log shows `[init_unisdk] result=success` *before* the hotfix /
+            // patch lines, so the window and SDK can be up while resources are still
+            // updating. No "patch complete" marker is known yet, so `Patching` may be
+            // stale once the update ends; confirm stays available for that reason.
+            LoginPhase::AwaitingClient if self.game.stage == ClientStage::Patching => (
+                "游戏正在更新资源…",
+                Some("更新完成后会出现登录界面，届时请在客户端登录。".to_string()),
+                Some(A::FocusClient),
+                vec![A::ConfirmInGame, A::ShowSteps, A::Cancel],
+            ),
+            LoginPhase::AwaitingClient => (
+                "请在客户端确认登录。",
+                Some(route_hint(r.provider, r.role_platform)),
+                Some(A::FocusClient),
+                vec![A::ConfirmInGame, A::ShowSteps, A::ReportExpired, A::Cancel],
+            ),
+            LoginPhase::Confirmed => (
+                "已进入游戏（由你确认）。",
+                None,
+                Some(A::ReturnToGame),
+                vec![A::SwitchAccount],
+            ),
+            LoginPhase::Expired => (
+                "登录已过期，请在客户端重新确认。",
+                None,
+                Some(A::Relogin),
+                vec![A::Cancel],
+            ),
+            LoginPhase::Cancelled => (
+                "已取消登录。",
+                None,
+                Some(A::ContinueLogin),
+                vec![A::SwitchAccount],
+            ),
+            LoginPhase::GameBusy => (
+                "游戏已运行，尚未确认当前角色。",
+                Some(format!(
+                    "先在客户端内退出当前账号，再按{}的步骤登录。",
+                    providers::short_name(r.provider)
+                )),
+                Some(A::ShowSteps),
+                vec![A::ReturnToGame, A::ConfirmInGame],
+            ),
+            LoginPhase::Failed => match r.failure.unwrap_or(FailureReason::Internal) {
+                FailureReason::NetworkUnavailable => (
+                    "暂时连不上服务，已保留你的选择。",
                     None,
+                    Some(A::Retry),
+                    vec![A::ViewDetails],
+                ),
+                FailureReason::ExitedEarly => (
+                    "游戏未能保持运行。",
+                    Some("这不代表登录失败，可以查看详情了解原因。".to_string()),
+                    Some(A::Retry),
+                    vec![A::ViewDetails],
+                ),
+                FailureReason::ClientClosed => (
+                    "客户端已关闭，登录结果未知。",
+                    None,
+                    Some(A::Retry),
                     vec![A::Cancel],
                 ),
-                // The real log shows `[init_unisdk] result=success` *before* the hotfix /
-                // patch lines, so the window and SDK can be up while resources are still
-                // updating. No "patch complete" marker is known yet, so `Patching` may be
-                // stale once the update ends; confirm stays available for that reason.
-                LoginPhase::AwaitingClient if self.game.stage == ClientStage::Patching => (
-                    "游戏正在更新资源…",
-                    Some("更新完成后会出现登录界面，届时请在客户端登录。".to_string()),
-                    Some(A::FocusClient),
-                    vec![A::ConfirmInGame, A::ShowSteps, A::Cancel],
+                FailureReason::LaunchFailed => (
+                    "没能打开游戏。",
+                    Some("如果刚才拒绝了 Windows 的权限提示，请重试并选择「是」。".to_string()),
+                    Some(A::Retry),
+                    vec![A::ViewDetails, A::ChooseInstall],
                 ),
-                LoginPhase::AwaitingClient => (
-                    "请在客户端确认登录。",
-                    Some(route_hint(r.provider, r.role_platform)),
-                    Some(A::FocusClient),
-                    vec![A::ConfirmInGame, A::ShowSteps, A::ReportExpired, A::Cancel],
-                ),
-                LoginPhase::Confirmed => (
-                    "已进入游戏（由你确认）。",
+                FailureReason::GameNotFound | FailureReason::InstallInvalid => (
+                    MSG_NOT_FOUND,
                     None,
-                    Some(A::ReturnToGame),
-                    vec![A::SwitchAccount],
+                    Some(A::ChooseInstall),
+                    vec![A::Redetect],
                 ),
-                LoginPhase::Expired => (
-                    "登录已过期，请在客户端重新确认。",
+                FailureReason::Internal => (
+                    "出现了意外问题，已保留你的选择。",
                     None,
-                    Some(A::Relogin),
-                    vec![A::Cancel],
+                    Some(A::Retry),
+                    vec![A::ViewDetails],
                 ),
-                LoginPhase::Cancelled => (
-                    "已取消登录。",
-                    None,
-                    Some(A::ContinueLogin),
-                    vec![A::SwitchAccount],
-                ),
-                LoginPhase::GameBusy => (
-                    "游戏已运行，尚未确认当前角色。",
-                    Some(format!(
-                        "先在客户端内退出当前账号，再按{}的步骤登录。",
-                        providers::short_name(r.provider)
-                    )),
-                    Some(A::ShowSteps),
-                    vec![A::ReturnToGame, A::ConfirmInGame],
-                ),
-                LoginPhase::Failed => match r.failure.unwrap_or(FailureReason::Internal) {
-                    FailureReason::NetworkUnavailable => (
-                        "暂时连不上服务，已保留你的选择。",
-                        None,
-                        Some(A::Retry),
-                        vec![A::ViewDetails],
-                    ),
-                    FailureReason::ExitedEarly => (
-                        "游戏未能保持运行。",
-                        Some("这不代表登录失败，可以查看详情了解原因。".to_string()),
-                        Some(A::Retry),
-                        vec![A::ViewDetails],
-                    ),
-                    FailureReason::ClientClosed => (
-                        "客户端已关闭，登录结果未知。",
-                        None,
-                        Some(A::Retry),
-                        vec![A::Cancel],
-                    ),
-                    FailureReason::LaunchFailed => (
-                        "没能打开游戏。",
-                        None,
-                        Some(A::Retry),
-                        vec![A::ViewDetails, A::ChooseInstall],
-                    ),
-                    FailureReason::GameNotFound | FailureReason::InstallInvalid => (
-                        MSG_NOT_FOUND,
-                        None,
-                        Some(A::ChooseInstall),
-                        vec![A::Redetect],
-                    ),
-                    FailureReason::PlatformMissing => (
-                        "没有找到网易发烧游戏平台。",
-                        Some("可以不经平台，直接启动游戏。".to_string()),
-                        Some(A::LaunchGame),
-                        vec![A::ViewDetails],
-                    ),
-                    FailureReason::Internal => (
-                        "出现了意外问题，已保留你的选择。",
-                        None,
-                        Some(A::Retry),
-                        vec![A::ViewDetails],
-                    ),
-                },
-            };
+            },
+        };
         LoginSnapshot {
             request_id: Some(r.id),
             phase: r.phase,
@@ -1069,10 +965,7 @@ pub fn status_line(
     let phase_line: Option<(Tone, &str)> = match login.phase {
         LoginPhase::Idle | LoginPhase::Cancelled => None,
         LoginPhase::Preparing => Some((Tone::Busy, "正在检查游戏与网络")),
-        LoginPhase::OpeningPlatform | LoginPhase::StartingGame if login.stalled => {
-            Some((Tone::Warn, "没有看到登录窗口"))
-        }
-        LoginPhase::OpeningPlatform => Some((Tone::Busy, "正在打开发烧游戏")),
+        LoginPhase::StartingGame if login.stalled => Some((Tone::Warn, "没有看到登录窗口")),
         LoginPhase::StartingGame if patching => Some((Tone::Busy, "游戏正在更新资源")),
         LoginPhase::StartingGame => Some((Tone::Busy, "正在启动游戏")),
         LoginPhase::AwaitingClient if patching => Some((Tone::Busy, "游戏正在更新资源")),
@@ -1085,7 +978,6 @@ pub fn status_line(
             Some(FailureReason::ExitedEarly) => Some((Tone::Warn, "游戏未能保持运行")),
             Some(FailureReason::ClientClosed) => Some((Tone::Warn, "客户端已关闭")),
             Some(FailureReason::LaunchFailed) => Some((Tone::Error, "没能打开游戏")),
-            Some(FailureReason::PlatformMissing) => Some((Tone::Warn, "没有找到发烧游戏平台")),
             Some(FailureReason::Internal) => Some((Tone::Error, "出现意外问题")),
             // Fall through to the installation line.
             Some(FailureReason::GameNotFound | FailureReason::InstallInvalid) | None => None,

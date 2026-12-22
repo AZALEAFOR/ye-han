@@ -8,6 +8,9 @@
 //! - close request: `close_to_tray && tray_ok` → hide to tray; otherwise quit.
 //! - the main window starts hidden (`visible:false`) and is shown when the UI
 //!   calls `ui_ready`, or after a 2.5 s safety timeout, whichever comes first.
+//! - the window is built here (`create: false` in `tauri.conf.json`) after all state is
+//!   registered, sized to the monitor's work area, and may only show the app's own pages.
+//! - while it is hidden or minimised the WebView is told so (`yehan://visibility`).
 //! - quitting never touches the game process.
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,7 +18,10 @@ use std::time::Duration;
 
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{App, AppHandle, Manager, Runtime, WebviewWindow, WindowEvent};
+use tauri::{
+    App, AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, Runtime, Url,
+    WebviewWindow, WebviewWindowBuilder, WindowEvent,
+};
 
 /// Label of the main window in `tauri.conf.json`.
 pub const MAIN_WINDOW: &str = "main";
@@ -23,6 +29,9 @@ pub const MAIN_WINDOW: &str = "main";
 pub const TRAY_ID: &str = "yehan-tray";
 /// Safety net: show the window even if the UI never reports `ui_ready`.
 const SHOW_FALLBACK: Duration = Duration::from_millis(2500);
+
+/// Payload `{ "visible": bool }`: hidden to tray / minimised, or back on screen.
+pub const EV_VISIBILITY: &str = "yehan://visibility";
 
 const MENU_OPEN: &str = "yehan-open";
 const MENU_QUIT: &str = "yehan-quit";
@@ -36,6 +45,8 @@ pub struct DesktopPrefs {
     pub tray_ok: AtomicBool,
     /// The main window has been shown at least once.
     shown: AtomicBool,
+    /// Last state reported to the WebView (`true` = not visible).
+    webview_hidden: AtomicBool,
 }
 
 fn prefs<R: Runtime>(app: &AppHandle<R>) -> Option<tauri::State<'_, DesktopPrefs>> {
@@ -54,10 +65,16 @@ pub fn register_single_instance<R: Runtime>(builder: tauri::Builder<R>) -> tauri
     }))
 }
 
-/// Called from the builder's `setup` hook.
-pub fn setup<R: Runtime>(app: &mut App<R>) -> Result<(), Box<dyn std::error::Error>> {
+/// Register the desktop state. Call before anything else in `setup`.
+pub fn manage_state<R: Runtime>(app: &mut App<R>) {
     app.manage(DesktopPrefs::default());
+}
+
+/// Create window and tray. All other managed state must exist already: the page may call
+/// commands as soon as the window has been built.
+pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let handle = app.handle().clone();
+    create_window(&handle)?;
 
     match build_tray(&handle) {
         Ok(()) => {
@@ -68,23 +85,9 @@ pub fn setup<R: Runtime>(app: &mut App<R>) -> Result<(), Box<dyn std::error::Err
         Err(e) => tracing::warn!("托盘图标创建失败，关闭窗口将直接退出：{e}"),
     }
 
-    if let Some(win) = main_window(&handle) {
-        let h = handle.clone();
-        win.on_window_event(move |event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                if should_hide_on_close(&h) {
-                    api.prevent_close();
-                    hide_window(&h);
-                }
-            }
-        });
-    } else {
-        tracing::error!("找不到主窗口 `{MAIN_WINDOW}`");
-    }
-
     // Show the window even if the UI never signals readiness.
     let h = handle.clone();
-    std::thread::Builder::new()
+    let spawned = std::thread::Builder::new()
         .name("yehan-show-fallback".into())
         .spawn(move || {
             std::thread::sleep(SHOW_FALLBACK);
@@ -92,8 +95,149 @@ pub fn setup<R: Runtime>(app: &mut App<R>) -> Result<(), Box<dyn std::error::Err
                 tracing::info!("界面未及时就绪，按超时显示窗口");
                 show_first_time(&h);
             }
-        })?;
+        });
+    if spawned.is_err() {
+        show_first_time(&handle);
+    }
     Ok(())
+}
+
+fn create_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+    let config = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == MAIN_WINDOW)
+        .cloned()
+        .ok_or("tauri.conf.json 缺少主窗口配置")?;
+    let win = WebviewWindowBuilder::from_config(app, &config)?
+        .devtools(cfg!(debug_assertions))
+        .on_navigation(|url| {
+            let ok = is_app_url(url);
+            if !ok {
+                // Scheme only: the address may be a dropped file's path.
+                tracing::warn!("已阻止页面跳转（{}:）", url.scheme());
+            }
+            ok
+        })
+        .build()?;
+
+    if let Err(e) = win.with_webview(|w| {
+        if let Err(e) = yehan_platform::harden_webview(&w.controller()) {
+            tracing::warn!("WebView 设置未完全生效：{e}");
+        }
+    }) {
+        tracing::warn!("无法访问 WebView：{e}");
+    }
+    let min = config
+        .min_width
+        .zip(config.min_height)
+        .unwrap_or((0.0, 0.0));
+    if let Err(e) = fit_to_monitor(&win, (config.width, config.height), min) {
+        tracing::warn!("无法按屏幕调整窗口大小：{e}");
+    }
+
+    let h = app.clone();
+    win.on_window_event(move |event| match event {
+        WindowEvent::CloseRequested { api, .. } if should_hide_on_close(&h) => {
+            api.prevent_close();
+            hide_window(&h);
+        }
+        // Minimise and restore arrive as size changes.
+        WindowEvent::Resized(_) => sync_visibility(&h),
+        _ => {}
+    });
+    Ok(())
+}
+
+/// The page may only ever show the bundled app (in development also the dev server).
+fn is_app_url(url: &Url) -> bool {
+    match (url.scheme(), url.host_str()) {
+        ("tauri", Some("localhost")) | ("http" | "https", Some("tauri.localhost")) => true,
+        ("http", Some("localhost")) => tauri::is_dev() && url.port() == Some(1420),
+        _ => false,
+    }
+}
+
+/// Room kept free around the window when it has to shrink (logical px, both sides).
+const SCREEN_MARGIN: f64 = 24.0;
+
+/// Logical (size, minimum size) for a work area of `area` logical px. Shrinks with the
+/// aspect ratio kept; below `min` only if the screen itself is smaller than that.
+fn fit_size(want: (f64, f64), min: (f64, f64), area: (f64, f64)) -> ((f64, f64), (f64, f64)) {
+    let min = (min.0.min(area.0), min.1.min(area.1));
+    let factor = ((area.0 - SCREEN_MARGIN) / want.0)
+        .min((area.1 - SCREEN_MARGIN) / want.1)
+        .clamp(0.0, 1.0);
+    let size = (
+        (want.0 * factor).floor().max(min.0),
+        (want.1 * factor).floor().max(min.1),
+    );
+    (size, min)
+}
+
+/// Size and centre the (still hidden) window on the monitor the user is working on.
+fn fit_to_monitor<R: Runtime>(
+    win: &WebviewWindow<R>,
+    want: (f64, f64),
+    min: (f64, f64),
+) -> tauri::Result<()> {
+    let under_cursor = win
+        .cursor_position()
+        .and_then(|p| win.monitor_from_point(p.x, p.y))
+        .ok()
+        .flatten();
+    let monitor = match under_cursor {
+        Some(m) => m,
+        None => match win.primary_monitor()? {
+            Some(m) => m,
+            None => return Ok(()),
+        },
+    };
+    let scale = monitor.scale_factor();
+    let area = monitor.work_area();
+    let (aw, ah) = (area.size.width as f64, area.size.height as f64);
+    let (size, min) = fit_size(want, min, (aw / scale, ah / scale));
+
+    // Move first, so that the window has the target monitor's scale before it is sized.
+    win.set_position(area.position)?;
+    win.set_min_size(Some(LogicalSize::new(min.0, min.1)))?;
+    win.set_size(PhysicalSize::new(
+        (size.0 * scale).round() as u32,
+        (size.1 * scale).round() as u32,
+    ))?;
+    let outer = win.outer_size()?;
+    win.set_position(PhysicalPosition::new(
+        area.position.x + (area.size.width as i32 - outer.width as i32) / 2,
+        area.position.y + (area.size.height as i32 - outer.height as i32) / 2,
+    ))
+}
+
+/// Tell WebView2 and the page whether the window can be seen. Always evaluated on the
+/// main thread from the real window state, so concurrent hide/show calls cannot leave a
+/// visible window with a sleeping WebView. Before the first show the WebView stays
+/// awake: it has to paint and report `ui_ready`.
+fn sync_visibility<R: Runtime>(app: &AppHandle<R>) {
+    let h = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let (Some(p), Some(w)) = (prefs(&h), main_window(&h)) else {
+            return;
+        };
+        if !p.shown.load(Ordering::SeqCst) {
+            return;
+        }
+        let visible = w.is_visible().unwrap_or(true) && !w.is_minimized().unwrap_or(false);
+        if p.webview_hidden.swap(!visible, Ordering::SeqCst) == !visible {
+            return;
+        }
+        let _ = h.emit(EV_VISIBILITY, serde_json::json!({ "visible": visible }));
+        let _ = w.with_webview(move |w| {
+            if let Err(e) = yehan_platform::set_webview_visible(&w.controller(), visible) {
+                tracing::warn!("WebView 可见状态未更新：{e}");
+            }
+        });
+    });
 }
 
 fn build_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
@@ -138,6 +282,7 @@ fn hide_window<R: Runtime>(app: &AppHandle<R>) {
         if let Err(e) = w.hide() {
             tracing::warn!("隐藏窗口失败：{e}");
         }
+        sync_visibility(app);
     }
 }
 
@@ -161,6 +306,7 @@ pub fn reveal_main<R: Runtime>(app: &AppHandle<R>) {
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();
+        sync_visibility(app);
     }
 }
 
@@ -222,4 +368,46 @@ pub fn preflight() -> bool {
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WANT: (f64, f64) = (1120.0, 700.0);
+    const MIN: (f64, f64) = (720.0, 450.0);
+
+    #[test]
+    fn window_size_fits_common_screens() {
+        // 1920×1080 at 100 %, 40 px taskbar: full size.
+        assert_eq!(fit_size(WANT, MIN, (1920.0, 1040.0)), (WANT, MIN));
+        // 1366×768 at 125 %, 50 px taskbar; 1920×1080 at 200 %; 1280×720 at 100 %.
+        for area in [(1092.8, 574.4), (960.0, 500.0), (1280.0, 680.0)] {
+            let ((w, h), min) = fit_size(WANT, MIN, area);
+            assert!(w <= area.0 && h <= area.1, "{w}×{h} in {area:?}");
+            assert!(w >= MIN.0 && h >= MIN.1);
+            assert!((w / h - 1.6).abs() < 0.01, "{w}×{h}");
+            assert_eq!(min, MIN);
+        }
+        // Smaller than the minimum (1024×768 at 200 %): the screen wins.
+        let area = (512.0, 344.0);
+        assert_eq!(fit_size(WANT, MIN, area), (area, area));
+    }
+
+    #[test]
+    fn only_app_pages_may_be_shown() {
+        let ok = |s: &str| is_app_url(&s.parse().unwrap());
+        assert!(ok("http://tauri.localhost/"));
+        assert!(ok("tauri://localhost/index.html"));
+        for bad in [
+            "https://id5.163.com/",
+            "file:///C:/x.html",
+            "http://tauri.localhost.evil.com/",
+            "http://localhost:8080/",
+            "data:text/html,x",
+            "other-app://open",
+        ] {
+            assert!(!ok(bad), "{bad}");
+        }
+    }
 }

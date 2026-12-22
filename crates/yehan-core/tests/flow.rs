@@ -1,33 +1,27 @@
 //! Login workflow tests: event groups (完成/取消/超时/离线/过期/重复返回/迟到返回),
 //! the M2 测试故事 table, and the ARCHITECTURE §3 phase → message → actions table.
 
-use yehan_core::flow::{status_line, Effect, FlowInput, LaunchKind, LoginFlow};
+use yehan_core::flow::{status_line, Effect, FlowInput, LoginFlow};
 use yehan_core::*;
 
 use UserAction as A;
 
 // ───────────────────────────── fixtures ─────────────────────────────
 
-fn install(status: InstallStatus, platform: PlatformStatus) -> InstallationReport {
+fn install(status: InstallStatus) -> InstallationReport {
     InstallationReport {
         status,
         game_dir: Some(r"D:\FeverApps\dwrg 第五人格".to_string()),
         exe_path: Some(r"D:\FeverApps\dwrg 第五人格\dwrg.exe".to_string()),
-        source: Some(InstallSource::PlatformRecord),
+        source: Some(InstallSource::InstallRecord),
         signature_ok: status == InstallStatus::Ready,
         issues: Vec::new(),
-        platform: PlatformReport {
-            status: platform,
-            launcher_path: None,
-            protocol_registered: platform == PlatformStatus::Ready,
-            game_id: 73,
-        },
         checked_at: 0,
     }
 }
 
 fn ready() -> InstallationReport {
-    install(InstallStatus::Ready, PlatformStatus::Ready)
+    install(InstallStatus::Ready)
 }
 
 fn official(profile: &str) -> Selection {
@@ -53,17 +47,11 @@ fn provider_of(sel: &Selection) -> ProviderRef {
     }
 }
 
-fn begin_with(
-    sel: &Selection,
-    install: InstallationReport,
-    mode: LaunchMode,
-    net: bool,
-) -> FlowInput {
+fn begin_with(sel: &Selection, install: InstallationReport, net: bool) -> FlowInput {
     FlowInput::Begin {
         selection: sel.clone(),
         provider: provider_of(sel),
         install,
-        launch_mode: mode,
         network_check: net,
         role_platform: Some(RolePlatform::Android),
     }
@@ -71,7 +59,7 @@ fn begin_with(
 
 /// Begin with a ready install, direct launch, no network probe.
 fn begin(sel: &Selection) -> FlowInput {
-    begin_with(sel, ready(), LaunchMode::Direct, false)
+    begin_with(sel, ready(), false)
 }
 
 fn user(id: Option<RequestId>, action: UserAction) -> FlowInput {
@@ -159,13 +147,7 @@ fn request_ids_start_at_one_and_never_repeat() {
     let mut h = H::new();
     let a = official("A");
     let fx = h.send(begin(&a));
-    assert_eq!(
-        fx,
-        vec![Effect::Launch {
-            request_id: 1,
-            kind: LaunchKind::Direct
-        }]
-    );
+    assert_eq!(fx, vec![Effect::Launch { request_id: 1 }]);
     h.send(FlowInput::Cancel { request_id: 1 });
     h.send(user(Some(1), A::ContinueLogin));
     assert_eq!(h.id(), 2);
@@ -196,93 +178,10 @@ fn ten_begin_clicks_with_network_check_probe_once() {
     let a = official("A");
     let mut all = Vec::new();
     for _ in 0..10 {
-        all.extend(h.send(begin_with(&a, ready(), LaunchMode::Auto, true)));
+        all.extend(h.send(begin_with(&a, ready(), true)));
     }
     assert_eq!(all, vec![Effect::ProbeNetwork { request_id: 1 }]);
     assert_eq!(h.phase(), LoginPhase::Preparing);
-}
-
-#[test]
-fn launch_kind_follows_mode_and_platform() {
-    // (launch_mode, platform status, expected launch kind or failure)
-    let cases: &[(
-        LaunchMode,
-        PlatformStatus,
-        Result<LaunchKind, FailureReason>,
-    )] = &[
-        (
-            LaunchMode::Auto,
-            PlatformStatus::Ready,
-            Ok(LaunchKind::Platform),
-        ),
-        (
-            LaunchMode::Auto,
-            PlatformStatus::Missing,
-            Ok(LaunchKind::Direct),
-        ),
-        (
-            LaunchMode::Auto,
-            PlatformStatus::Invalid,
-            Ok(LaunchKind::Direct),
-        ),
-        (
-            LaunchMode::Platform,
-            PlatformStatus::Ready,
-            Ok(LaunchKind::Platform),
-        ),
-        (
-            LaunchMode::Platform,
-            PlatformStatus::Missing,
-            Err(FailureReason::PlatformMissing),
-        ),
-        (
-            LaunchMode::Platform,
-            PlatformStatus::Invalid,
-            Err(FailureReason::PlatformMissing),
-        ),
-        (
-            LaunchMode::Direct,
-            PlatformStatus::Ready,
-            Ok(LaunchKind::Direct),
-        ),
-        (
-            LaunchMode::Direct,
-            PlatformStatus::Missing,
-            Ok(LaunchKind::Direct),
-        ),
-    ];
-    for (mode, platform, expected) in cases {
-        let mut h = H::new();
-        let fx = h.send(begin_with(
-            &official("A"),
-            install(InstallStatus::Ready, *platform),
-            *mode,
-            false,
-        ));
-        let login = h.flow.login();
-        match expected {
-            Ok(kind) => {
-                assert_eq!(
-                    fx,
-                    vec![Effect::Launch {
-                        request_id: 1,
-                        kind: *kind
-                    }],
-                    "{mode:?}/{platform:?}"
-                );
-                let phase = match kind {
-                    LaunchKind::Platform => LoginPhase::OpeningPlatform,
-                    LaunchKind::Direct => LoginPhase::StartingGame,
-                };
-                assert_eq!(login.phase, phase);
-            }
-            Err(reason) => {
-                assert!(fx.is_empty(), "{mode:?}/{platform:?}");
-                assert_eq!(login.phase, LoginPhase::Failed);
-                assert_eq!(login.failure, Some(*reason));
-            }
-        }
-    }
 }
 
 #[test]
@@ -293,12 +192,7 @@ fn install_problems_fail_before_launch() {
     ];
     for (status, reason) in cases {
         let mut h = H::new();
-        let fx = h.send(begin_with(
-            &official("A"),
-            install(status, PlatformStatus::Ready),
-            LaunchMode::Auto,
-            true,
-        ));
+        let fx = h.send(begin_with(&official("A"), install(status), true));
         assert!(fx.is_empty());
         let l = h.flow.login();
         assert_eq!(l.failure, Some(reason));
@@ -316,18 +210,13 @@ fn install_problems_fail_before_launch() {
 #[test]
 fn begin_while_install_checking_stays_idle() {
     let mut h = H::new();
-    let checking = install(InstallStatus::Checking, PlatformStatus::Missing);
+    let checking = install(InstallStatus::Checking);
     h.send(FlowInput::InstallChanged(checking.clone()));
     let l = h.flow.login();
     assert_eq!(l.phase, LoginPhase::Idle);
     assert_eq!(l.message, "");
     assert_eq!(l.primary, None);
-    let fx = h.send(begin_with(
-        &official("A"),
-        checking.clone(),
-        LaunchMode::Auto,
-        true,
-    ));
+    let fx = h.send(begin_with(&official("A"), checking.clone(), true));
     assert!(fx.is_empty());
     assert_eq!(h.phase(), LoginPhase::Idle);
     assert_eq!(h.flow.active_request(), None);
@@ -359,7 +248,6 @@ fn channel_mode_without_channel_opens_picker() {
         selection: sel,
         provider: ProviderRef::Official,
         install: ready(),
-        launch_mode: LaunchMode::Auto,
         network_check: false,
         role_platform: None,
     });
@@ -370,29 +258,22 @@ fn channel_mode_without_channel_opens_picker() {
 // ───────────────────────────── happy paths ─────────────────────────────
 
 #[test]
-fn platform_path_progresses_to_awaiting_client() {
+fn launch_path_progresses_to_awaiting_client() {
     let mut h = H::new();
     let a = official("A");
-    let fx = h.send(begin_with(&a, ready(), LaunchMode::Auto, true));
+    let fx = h.send(begin_with(&a, ready(), true));
     assert_eq!(fx, vec![Effect::ProbeNetwork { request_id: 1 }]);
     let fx = h.send(FlowInput::NetworkProbed {
         request_id: 1,
         state: NetworkState::Online,
     });
-    assert_eq!(
-        fx,
-        vec![Effect::Launch {
-            request_id: 1,
-            kind: LaunchKind::Platform
-        }]
-    );
-    assert_eq!(h.phase(), LoginPhase::OpeningPlatform);
+    assert_eq!(fx, vec![Effect::Launch { request_id: 1 }]);
+    assert_eq!(h.phase(), LoginPhase::StartingGame);
     h.send(FlowInput::LaunchResult {
         request_id: 1,
-        kind: LaunchKind::Platform,
         ok: true,
     });
-    assert_eq!(h.phase(), LoginPhase::OpeningPlatform);
+    assert_eq!(h.phase(), LoginPhase::StartingGame);
     let t = h.now;
     h.send(started(42, t));
     assert_eq!(h.phase(), LoginPhase::StartingGame);
@@ -417,12 +298,7 @@ fn platform_path_progresses_to_awaiting_client() {
 #[test]
 fn unknown_network_state_still_launches() {
     let mut h = H::new();
-    h.send(begin_with(
-        &official("A"),
-        ready(),
-        LaunchMode::Direct,
-        true,
-    ));
+    h.send(begin_with(&official("A"), ready(), true));
     let fx = h.send(FlowInput::NetworkProbed {
         request_id: 1,
         state: NetworkState::Unknown,
@@ -461,7 +337,6 @@ fn awaiting_client_detail_per_route() {
             selection: sel.clone(),
             provider: provider_of(sel),
             install: ready(),
-            launch_mode: LaunchMode::Direct,
             network_check: false,
             role_platform: *role,
         });
@@ -510,7 +385,7 @@ fn guest_confirm_records_nothing() {
 #[test]
 fn confirm_is_never_accepted_before_the_client_is_up() {
     let mut h = H::new();
-    h.send(begin_with(&official("A"), ready(), LaunchMode::Auto, true));
+    h.send(begin_with(&official("A"), ready(), true));
     for _ in 0..3 {
         assert!(h.send(user(Some(1), A::ConfirmInGame)).is_empty());
     }
@@ -520,7 +395,7 @@ fn confirm_is_never_accepted_before_the_client_is_up() {
         state: NetworkState::Online,
     });
     assert!(h.send(user(Some(1), A::ConfirmInGame)).is_empty());
-    assert_eq!(h.phase(), LoginPhase::OpeningPlatform);
+    assert_eq!(h.phase(), LoginPhase::StartingGame);
     // ClientLog stages never produce Confirmed either.
     let t = h.now;
     h.send(stage(ClientStage::SdkReady, t));
@@ -545,7 +420,6 @@ fn event_cancel_ignores_late_results_and_never_closes_game() {
     assert!(h.send(user(Some(id), A::ConfirmInGame)).is_empty());
     h.send(FlowInput::LaunchResult {
         request_id: id,
-        kind: LaunchKind::Direct,
         ok: false,
     });
     assert_eq!(h.phase(), LoginPhase::Cancelled);
@@ -562,7 +436,7 @@ fn event_cancel_ignores_late_results_and_never_closes_game() {
 #[test]
 fn cancel_during_preparing_drops_probe_result() {
     let mut h = H::new();
-    h.send(begin_with(&official("A"), ready(), LaunchMode::Auto, true));
+    h.send(begin_with(&official("A"), ready(), true));
     h.send(user(Some(1), A::Cancel));
     assert_eq!(h.phase(), LoginPhase::Cancelled);
     let fx = h.send(FlowInput::NetworkProbed {
@@ -575,34 +449,29 @@ fn cancel_during_preparing_drops_probe_result() {
 
 #[test]
 fn event_timeout_stalls_without_retrying() {
-    for (mode, primary) in [
-        (LaunchMode::Platform, A::FocusPlatform),
-        (LaunchMode::Direct, A::FocusClient),
-    ] {
-        let mut h = H::new();
-        h.send(begin_with(&official("A"), ready(), mode, false));
-        let mut fx = Vec::new();
-        fx.extend(h.at(STALL_AFTER_MS - 100, FlowInput::Tick));
-        assert!(!h.flow.login().stalled);
-        fx.extend(h.at(100, FlowInput::Tick));
-        let l = h.flow.login();
-        assert!(l.stalled, "{mode:?}");
-        assert_eq!(l.message, "没有看到登录窗口？");
-        assert_eq!(l.primary, Some(primary));
-        assert_eq!(l.actions, vec![A::Redetect, A::Cancel]);
-        for _ in 0..30 {
-            fx.extend(h.at(1_000, FlowInput::Tick));
-        }
-        assert!(fx.is_empty(), "ticks never relaunch");
-        assert_eq!(h.flow.active_request(), Some(1));
-        assert_eq!(h.send(user(Some(1), A::Redetect)), vec![Effect::Redetect]);
-        // Progress clears the stall.
-        let t = h.now;
-        h.send(started(5, t));
-        let l = h.flow.login();
-        assert!(!l.stalled);
-        assert_eq!(l.phase, LoginPhase::StartingGame);
+    let mut h = H::new();
+    h.send(begin_with(&official("A"), ready(), false));
+    let mut fx = Vec::new();
+    fx.extend(h.at(STALL_AFTER_MS - 100, FlowInput::Tick));
+    assert!(!h.flow.login().stalled);
+    fx.extend(h.at(100, FlowInput::Tick));
+    let l = h.flow.login();
+    assert!(l.stalled);
+    assert_eq!(l.message, "没有看到登录窗口？");
+    assert_eq!(l.primary, Some(A::FocusClient));
+    assert_eq!(l.actions, vec![A::Redetect, A::Cancel]);
+    for _ in 0..30 {
+        fx.extend(h.at(1_000, FlowInput::Tick));
     }
+    assert!(fx.is_empty(), "ticks never relaunch");
+    assert_eq!(h.flow.active_request(), Some(1));
+    assert_eq!(h.send(user(Some(1), A::Redetect)), vec![Effect::Redetect]);
+    // Progress clears the stall.
+    let t = h.now;
+    h.send(started(5, t));
+    let l = h.flow.login();
+    assert!(!l.stalled);
+    assert_eq!(l.phase, LoginPhase::StartingGame);
 }
 
 #[test]
@@ -635,7 +504,7 @@ fn stalled_starting_game_with_process_can_be_confirmed() {
 fn event_offline_then_retry_ten_times() {
     let mut h = H::new();
     let a = official("A");
-    h.send(begin_with(&a, ready(), LaunchMode::Auto, true));
+    h.send(begin_with(&a, ready(), true));
     h.send(FlowInput::NetworkProbed {
         request_id: 1,
         state: NetworkState::Offline,
@@ -716,7 +585,6 @@ fn event_duplicate_launch_result_applies_once() {
     h.send(begin(&official("A")));
     let fail = FlowInput::LaunchResult {
         request_id: 1,
-        kind: LaunchKind::Direct,
         ok: false,
     };
     h.send(fail.clone());
@@ -734,6 +602,7 @@ fn event_late_result_for_stale_id_ignored() {
     let mut h = H::new();
     h.send(begin(&official("A")));
     h.send(FlowInput::Cancel { request_id: 1 });
+    h.send(launch_result(1, true));
     // Past the double-launch window, so request 2 launches on its own.
     h.at(STALL_AFTER_MS, FlowInput::Tick);
     let fx = h.send(user(None, A::ContinueLogin));
@@ -743,7 +612,6 @@ fn event_late_result_for_stale_id_ignored() {
     for input in [
         FlowInput::LaunchResult {
             request_id: 1,
-            kind: LaunchKind::Direct,
             ok: false,
         },
         FlowInput::NetworkProbed {
@@ -768,9 +636,9 @@ fn story_late_result_of_a_never_applies_to_b() {
     let b = channel(ChannelId::Bilibili, Some("B"));
     for (first, second) in [(a.clone(), b.clone()), (b, a)] {
         let mut h = H::new();
-        h.send(begin_with(&first, ready(), LaunchMode::Auto, false));
+        h.send(begin_with(&first, ready(), false));
         let old = h.id();
-        assert_eq!(h.phase(), LoginPhase::OpeningPlatform);
+        assert_eq!(h.phase(), LoginPhase::StartingGame);
         h.send(FlowInput::SelectionChanged {
             selection: second.clone(),
         });
@@ -778,7 +646,6 @@ fn story_late_result_of_a_never_applies_to_b() {
         for input in [
             FlowInput::LaunchResult {
                 request_id: old,
-                kind: LaunchKind::Platform,
                 ok: false,
             },
             user(Some(old), A::ConfirmInGame),
@@ -825,7 +692,7 @@ fn story_a_in_game_then_select_b_is_game_busy() {
 
     let mut fx = Vec::new();
     for _ in 0..5 {
-        fx.extend(h.send(begin_with(&b, ready(), LaunchMode::Auto, true)));
+        fx.extend(h.send(begin_with(&b, ready(), true)));
     }
     assert!(fx.is_empty(), "no launch, no probe, no kill: {fx:?}");
     let l = h.flow.login();
@@ -923,31 +790,6 @@ fn story_process_exits_after_three_seconds() {
 }
 
 #[test]
-fn platform_missing_offers_direct_launch() {
-    let mut h = H::new();
-    let a = official("A");
-    let no_platform = install(InstallStatus::Ready, PlatformStatus::Missing);
-    h.send(begin_with(&a, no_platform, LaunchMode::Platform, true));
-    let l = h.flow.login();
-    assert_eq!(l.failure, Some(FailureReason::PlatformMissing));
-    assert_eq!(l.message, "没有找到网易发烧游戏平台。");
-    assert_eq!(l.primary, Some(A::LaunchGame));
-    assert_eq!(l.actions, vec![A::ViewDetails]);
-    let fx = h.send(user(Some(1), A::LaunchGame));
-    assert_eq!(
-        fx,
-        vec![Effect::Launch {
-            request_id: 2,
-            kind: LaunchKind::Direct
-        }]
-    );
-    assert_eq!(h.phase(), LoginPhase::StartingGame);
-    assert_eq!(h.flow.login().provider, Some(ProviderRef::Official));
-    // Repeated click is a no-op while active.
-    assert!(h.send(user(None, A::LaunchGame)).is_empty());
-}
-
-#[test]
 fn confirmed_then_game_exits_returns_to_idle() {
     let mut h = H::new();
     let a = official("A");
@@ -977,7 +819,6 @@ fn ui_only_actions_map_to_effects() {
     let cases = [
         (A::FocusClient, Effect::FocusGame),
         (A::ReturnToGame, Effect::FocusGame),
-        (A::FocusPlatform, Effect::FocusPlatform),
         (A::SwitchAccount, Effect::OpenProfilePicker),
         (A::PickChannel, Effect::OpenChannelPicker),
         (A::ChooseInstall, Effect::OpenInstallPicker),
@@ -1007,16 +848,10 @@ struct Row {
 }
 
 fn idle_missing(h: &mut H) {
-    h.send(FlowInput::InstallChanged(install(
-        InstallStatus::Missing,
-        PlatformStatus::Missing,
-    )));
+    h.send(FlowInput::InstallChanged(install(InstallStatus::Missing)));
 }
 fn idle_invalid(h: &mut H) {
-    h.send(FlowInput::InstallChanged(install(
-        InstallStatus::Invalid,
-        PlatformStatus::Ready,
-    )));
+    h.send(FlowInput::InstallChanged(install(InstallStatus::Invalid)));
 }
 fn idle_ready(_: &mut H) {}
 fn idle_channel_unpicked(h: &mut H) {
@@ -1033,22 +868,10 @@ fn idle_running(h: &mut H) {
     h.send(window(1, 0));
 }
 fn preparing(h: &mut H) {
-    h.send(begin_with(&official("A"), ready(), LaunchMode::Auto, true));
-}
-fn opening(h: &mut H) {
-    h.send(begin_with(
-        &official("A"),
-        ready(),
-        LaunchMode::Platform,
-        false,
-    ));
+    h.send(begin_with(&official("A"), ready(), true));
 }
 fn starting(h: &mut H) {
     h.send(begin(&official("A")));
-}
-fn stalled_opening(h: &mut H) {
-    opening(h);
-    h.at(STALL_AFTER_MS, FlowInput::Tick);
 }
 fn stalled_starting(h: &mut H) {
     starting(h);
@@ -1091,31 +914,20 @@ fn failed_launch(h: &mut H) {
     starting(h);
     h.send(FlowInput::LaunchResult {
         request_id: 1,
-        kind: LaunchKind::Direct,
         ok: false,
     });
 }
 fn failed_not_found(h: &mut H) {
     h.send(begin_with(
         &official("A"),
-        install(InstallStatus::Missing, PlatformStatus::Missing),
-        LaunchMode::Auto,
+        install(InstallStatus::Missing),
         false,
     ));
 }
 fn failed_invalid(h: &mut H) {
     h.send(begin_with(
         &official("A"),
-        install(InstallStatus::Invalid, PlatformStatus::Ready),
-        LaunchMode::Auto,
-        false,
-    ));
-}
-fn failed_platform(h: &mut H) {
-    h.send(begin_with(
-        &official("A"),
-        install(InstallStatus::Ready, PlatformStatus::Missing),
-        LaunchMode::Platform,
+        install(InstallStatus::Invalid),
         false,
     ));
 }
@@ -1179,28 +991,12 @@ fn phase_table_matches_architecture() {
             actions: &[A::Cancel],
         },
         Row {
-            name: "opening",
-            build: opening,
-            phase: P::OpeningPlatform,
-            message: "已打开发烧游戏，请在平台中继续。",
-            primary: Some(A::FocusPlatform),
-            actions: &[A::ShowSteps, A::Cancel],
-        },
-        Row {
             name: "starting",
             build: starting,
             phase: P::StartingGame,
             message: "正在启动第五人格…",
             primary: None,
             actions: &[A::Cancel],
-        },
-        Row {
-            name: "stalled opening",
-            build: stalled_opening,
-            phase: P::OpeningPlatform,
-            message: "没有看到登录窗口？",
-            primary: Some(A::FocusPlatform),
-            actions: &[A::Redetect, A::Cancel],
         },
         Row {
             name: "stalled starting",
@@ -1291,14 +1087,6 @@ fn phase_table_matches_architecture() {
             actions: &[A::Redetect],
         },
         Row {
-            name: "failed platform",
-            build: failed_platform,
-            phase: P::Failed,
-            message: "没有找到网易发烧游戏平台。",
-            primary: Some(A::LaunchGame),
-            actions: &[A::ViewDetails],
-        },
-        Row {
             name: "game busy",
             build: game_busy,
             phase: P::GameBusy,
@@ -1369,7 +1157,7 @@ fn status_line_cases() {
             "已找到游戏",
         ),
         (
-            install(InstallStatus::Missing, PlatformStatus::Missing),
+            install(InstallStatus::Missing),
             &game,
             &idle,
             NetworkState::Online,
@@ -1377,7 +1165,7 @@ fn status_line_cases() {
             "没有找到游戏",
         ),
         (
-            install(InstallStatus::Invalid, PlatformStatus::Ready),
+            install(InstallStatus::Invalid),
             &game,
             &idle,
             NetworkState::Online,
@@ -1385,7 +1173,7 @@ fn status_line_cases() {
             "游戏文件校验未通过",
         ),
         (
-            install(InstallStatus::Checking, PlatformStatus::Missing),
+            install(InstallStatus::Checking),
             &game,
             &idle,
             NetworkState::Unknown,
@@ -1489,12 +1277,8 @@ fn login_snapshot_serde_round_trip_uses_snake_case() {
 
 // ───────────────────────────── lead review additions ─────────────────────────────
 
-fn launch_result(id: RequestId, kind: LaunchKind, ok: bool) -> FlowInput {
-    FlowInput::LaunchResult {
-        request_id: id,
-        kind,
-        ok,
-    }
+fn launch_result(id: RequestId, ok: bool) -> FlowInput {
+    FlowInput::LaunchResult { request_id: id, ok }
 }
 
 /// A direct launch pending → switch to B → Begin(B): B adopts A's launch.
@@ -1526,26 +1310,20 @@ fn pending_direct_launch_is_adopted_not_repeated() {
 #[test]
 fn adopted_launch_failure_fails_the_adopter() {
     let (mut h, b) = adopt_setup();
-    h.send(launch_result(1, LaunchKind::Direct, false));
+    h.send(launch_result(1, false));
     let l = h.flow.login();
     assert_eq!(l.request_id, Some(2));
     assert_eq!(l.failure, Some(FailureReason::LaunchFailed));
     assert_eq!(l.profile_id, b.profile_id);
     // The pending launch is cleared: Retry launches for real.
     let fx = h.send(user(Some(2), A::Retry));
-    assert_eq!(
-        fx,
-        vec![Effect::Launch {
-            request_id: 3,
-            kind: LaunchKind::Direct
-        }]
-    );
+    assert_eq!(fx, vec![Effect::Launch { request_id: 3 }]);
 }
 
 #[test]
 fn adopted_launch_success_moves_adopter_and_owner() {
     let (mut h, b) = adopt_setup();
-    h.send(launch_result(1, LaunchKind::Direct, true));
+    h.send(launch_result(1, true));
     assert_eq!(h.phase(), LoginPhase::StartingGame);
     let t = h.now;
     h.send(started(50, t));
@@ -1573,30 +1351,9 @@ fn pending_direct_launch_expires_after_stall_window() {
     h.send(FlowInput::SelectionChanged {
         selection: b.clone(),
     });
+    h.send(launch_result(1, true));
     h.at(STALL_AFTER_MS, FlowInput::Tick);
     assert_eq!(launches(&h.send(begin(&b))), 1);
-}
-
-#[test]
-fn pending_platform_launch_is_reissued() {
-    let mut h = H::new();
-    let a = official("A");
-    let b = channel(ChannelId::Huawei, None);
-    h.send(begin_with(&a, ready(), LaunchMode::Platform, false));
-    h.send(FlowInput::SelectionChanged {
-        selection: b.clone(),
-    });
-    let fx = h.send(begin_with(&b, ready(), LaunchMode::Platform, false));
-    assert_eq!(
-        fx,
-        vec![Effect::Launch {
-            request_id: 2,
-            kind: LaunchKind::Platform
-        }]
-    );
-    // A's late result no longer applies to anyone.
-    h.send(launch_result(1, LaunchKind::Platform, false));
-    assert_eq!(h.phase(), LoginPhase::OpeningPlatform);
 }
 
 #[test]
@@ -1722,4 +1479,90 @@ fn self_restart_stall_timer_restarts() {
     assert!(!h.flow.login().stalled);
     h.at(100, FlowInput::Tick);
     assert!(h.flow.login().stalled);
+}
+
+// ───────────────────────────── runtime glue cases ─────────────────────────────
+
+/// 夜函 starts while the game is already running: shown as running, no request, no
+/// "just launched", and closing it later is neither a failure nor an early exit.
+#[test]
+fn game_already_running_at_startup() {
+    let mut h = H::new();
+    let t = h.now;
+    h.send(started(7, t - 3_600_000));
+    h.send(window(7, t));
+    let login = h.flow.login();
+    assert_eq!(login.phase, LoginPhase::Idle);
+    assert_eq!(login.message, "游戏运行中。");
+    assert_eq!(login.primary, Some(A::ReturnToGame));
+    assert_eq!(login.failure, None);
+    assert_eq!(h.flow.game().run, GameRunState::Running);
+    assert_eq!(h.flow.game().since, Some(t - 3_600_000));
+
+    // Never a second client.
+    assert!(h.send(begin(&official("a"))).is_empty());
+    assert_eq!(h.phase(), LoginPhase::GameBusy);
+
+    h.send(exited(7, t, 3_600_000));
+    assert_eq!(h.phase(), LoginPhase::Idle);
+    assert_eq!(h.flow.game().run, GameRunState::NotRunning);
+}
+
+#[test]
+fn launch_wanted_follows_cancel_selection_and_adoption() {
+    let mut h = H::new();
+    let a = official("a");
+    h.send(begin(&a));
+    let first = h.id();
+    assert!(h.flow.launch_wanted(first));
+    h.send(FlowInput::Cancel { request_id: first });
+    assert!(!h.flow.launch_wanted(first), "cancelled before the start");
+
+    // A new request adopts the pending direct launch: it is wanted again.
+    assert!(h.send(begin(&a)).is_empty());
+    assert!(h.flow.launch_wanted(first));
+    h.send(FlowInput::SelectionChanged {
+        selection: official("b"),
+    });
+    assert!(!h.flow.launch_wanted(first));
+
+    // The skipped launch is reported as failed: nothing visible, no stale guard.
+    h.send(FlowInput::LaunchResult {
+        request_id: first,
+        ok: false,
+    });
+    assert_eq!(h.phase(), LoginPhase::Idle);
+    assert_eq!(h.send(begin(&official("b"))).len(), 1, "launches afresh");
+}
+
+#[test]
+fn repaired_installation_clears_the_failure() {
+    let mut h = H::new();
+    let a = official("a");
+    let missing = install(InstallStatus::Missing);
+    h.send(begin_with(&a, missing.clone(), false));
+    assert_eq!(h.flow.login().failure, Some(FailureReason::GameNotFound));
+    h.send(FlowInput::InstallChanged(missing));
+    assert_eq!(h.phase(), LoginPhase::Failed, "still missing");
+    h.send(FlowInput::InstallChanged(ready()));
+    assert_eq!(h.phase(), LoginPhase::Idle);
+    assert_eq!(h.flow.login().primary, Some(A::ContinueLogin));
+}
+
+/// The game asks for administrator rights: the start call returns only once the user has
+/// answered the Windows prompt. However long that takes, there is never a second prompt.
+#[test]
+fn unanswered_elevation_prompt_is_never_repeated() {
+    let mut h = H::new();
+    let a = official("A");
+    assert_eq!(launches(&h.send(begin(&a))), 1);
+    h.at(4 * STALL_AFTER_MS, FlowInput::Tick);
+    assert!(h.flow.login().stalled);
+    h.send(FlowInput::Cancel { request_id: 1 });
+    assert!(h.send(begin(&a)).is_empty(), "adopts the open prompt");
+    assert_eq!(h.id(), 2);
+    // Declined: the waiting request fails, and only now may a retry launch again.
+    h.send(launch_result(1, false));
+    assert_eq!(h.flow.login().failure, Some(FailureReason::LaunchFailed));
+    assert_eq!(launches(&h.send(user(Some(2), A::Retry))), 1);
 }

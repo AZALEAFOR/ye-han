@@ -21,12 +21,6 @@ fn report() -> DiagnosticsReport {
             source: Some(InstallSource::CommonPath),
             signature_ok: true,
             issues: vec![],
-            platform: PlatformReport {
-                status: PlatformStatus::Ready,
-                launcher_path: None,
-                protocol_registered: true,
-                game_id: 73,
-            },
             checked_at: 1,
         },
         network: NetworkState::Online,
