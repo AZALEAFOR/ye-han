@@ -123,7 +123,7 @@ export interface Selection {
 }
 
 export type CloseBehavior = "exit" | "tray";
-/** Background picture of an account in 「管理账号」 (WebP as a data: address). */
+/** Background picture of an account, on the home page and in 「管理账号」 (WebP as a data: address). */
 export interface ProfileCard {
   profile_id: ProfileId;
   image: string;

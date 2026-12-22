@@ -336,7 +336,8 @@ pub enum MotionPref {
     Full,
 }
 
-/// The background picture of an account in 「管理账号」: a WebP as a `data:` address.
+/// The background picture of an account, on the home page and in 「管理账号」: a WebP as a
+/// `data:` address.
 /// Not part of [`Profile`], which goes to the page at every change.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct ProfileCard {

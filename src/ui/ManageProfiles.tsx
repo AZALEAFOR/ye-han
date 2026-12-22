@@ -17,6 +17,9 @@ export function ManageProfiles({
   open,
   onClose,
   profiles,
+  cards,
+  onCard,
+  reloadCards,
   providers,
   currentId,
   readOnly,
@@ -27,6 +30,10 @@ export function ManageProfiles({
   open: boolean;
   onClose: () => void;
   profiles: Profile[];
+  /** Background pictures by profile. */
+  cards: Record<string, string>;
+  onCard: (id: string, image: string | null) => void;
+  reloadCards: () => Promise<void>;
   providers: ProviderInfo[];
   currentId: string | null;
   readOnly: boolean;
@@ -41,28 +48,29 @@ export function ManageProfiles({
   const [announce, setAnnounce] = useState("");
   const [unfolded, setUnfolded] = useState(false);
   const removedRef = useRef<HTMLElement>(null);
-  /** Background pictures by profile. They are large, so only this sheet asks for them. */
-  const [cards, setCards] = useState<Record<string, string>>({});
   const [card, setCard] = useState<{ profile: Profile; source: PictureSource } | null>(null);
   const cardFile = useRef<HTMLInputElement>(null);
   const cardOwner = useRef<Profile | null>(null);
   const cardButton = useRef<HTMLElement | null>(null);
+  /** The account to go to once it is back in the list. */
+  const [returned, setReturned] = useState<string | null>(null);
 
   useEffect(() => setOrder(profiles), [profiles]);
   const loadRemoved = () => api.listRemovedProfiles().then(setRemoved).catch(() => setRemoved([]));
   useEffect(() => {
     if (open) void loadRemoved();
   }, [open, profiles]);
-  const loadCards = () =>
-    api
-      .profileCards()
-      .then((list) => setCards(Object.fromEntries(list.map((c) => [c.profile_id, c.image]))))
-      .catch(() => setCards({}));
   useEffect(() => {
     if (!open) return;
     setUnfolded(false);
-    void loadCards();
+    setReturned(null);
   }, [open]);
+  useEffect(() => {
+    const edit = returned && document.getElementById(`edit-${returned}`);
+    if (!edit) return;
+    setReturned(null);
+    edit.focus();
+  }, [returned, order]);
   useEffect(() => {
     if (unfolded) removedRef.current?.scrollIntoView?.({ block: "nearest" });
   }, [unfolded]);
@@ -79,7 +87,7 @@ export function ManageProfiles({
     }
   };
 
-  const button = (kind: "up" | "down" | "remove", id: string) => document.getElementById(`${kind}-${id}`) as HTMLButtonElement | null;
+  const button = (kind: "up" | "down" | "remove" | "restore", id: string) => document.getElementById(`${kind}-${id}`) as HTMLButtonElement | null;
 
   const move = (p: Profile, d: number, refocus = false) => {
     const i = order.indexOf(p);
@@ -107,7 +115,7 @@ export function ManageProfiles({
       ids.splice(place, 0, p.id);
       await api.reorderProfiles(ids);
       if (wasCurrent) onSelect(back);
-      await Promise.all([loadRemoved(), loadCards()]);
+      await Promise.all([loadRemoved(), reloadCards()]);
     };
     try {
       await api.removeProfile(p.id);
@@ -129,11 +137,19 @@ export function ManageProfiles({
   };
 
   const restore = async (p: Profile) => {
+    const place = removed.findIndex((x) => x.id === p.id);
+    const near = removed[place + 1] ?? removed[place - 1];
     try {
       await api.restoreProfile(p.id);
+      // Its button goes away: on to the next one, or after the last to the account itself.
+      const focused = document.activeElement;
+      if (focused === document.body || focused === button("restore", p.id)) {
+        if (near) button("restore", near.id)?.focus();
+        else setReturned(p.id);
+      }
       showToast({ text: `已恢复「${p.remark}」。`, tone: "ok" });
       void loadRemoved();
-      void loadCards();
+      void reloadCards();
     } catch (e) {
       reportError(e);
     }
@@ -146,7 +162,7 @@ export function ManageProfiles({
   const saveCard = async (p: Profile, image: string | null) => {
     try {
       await api.setProfileCard(p.id, image);
-      setCards(({ [p.id]: _, ...rest }) => (image ? { ...rest, [p.id]: image } : rest));
+      onCard(p.id, image);
     } catch (e) {
       reportError(e);
     }
@@ -180,7 +196,7 @@ export function ManageProfiles({
             {order.map((p, i) => (
               <li
                 key={p.id}
-                className={`mrow${cards[p.id] ? " mrow--card" : ""}${dragId === p.id ? " is-dragging" : ""}`}
+                className={`mrow${cards[p.id] ? " mrow--card on-picture" : ""}${dragId === p.id ? " is-dragging" : ""}`}
                 draggable={!readOnly}
                 onDragStart={(e) => {
                   setDragId(p.id);
@@ -249,7 +265,7 @@ export function ManageProfiles({
                   >
                     <Icon name="picture" size={16} />
                   </button>
-                  <button type="button" className="iconbtn iconbtn--sm" aria-label={`编辑「${p.remark}」`} data-tip="编辑" disabled={readOnly} onClick={() => onEdit(p)}>
+                  <button type="button" id={`edit-${p.id}`} className="iconbtn iconbtn--sm" aria-label={`编辑「${p.remark}」`} data-tip="编辑" disabled={readOnly} onClick={() => onEdit(p)}>
                     <Icon name="edit" size={16} />
                   </button>
                   <button type="button" id={`remove-${p.id}`} className="iconbtn iconbtn--sm iconbtn--danger" aria-label={`移除「${p.remark}」`} data-tip="移除" data-tip-align="end" disabled={readOnly} onClick={() => remove(p)}>
@@ -292,7 +308,7 @@ export function ManageProfiles({
                         <MiddleEllipsis className="mrow__name" text={p.remark} />
                         <span className="mrow__sub">{ownershipLine(p, providers)}</span>
                       </span>
-                      <button type="button" className="quiet" onClick={() => restore(p)} disabled={readOnly}>
+                      <button type="button" id={`restore-${p.id}`} className="quiet" onClick={() => restore(p)} disabled={readOnly}>
                         <Icon name="undo" size={15} />
                         恢复
                       </button>
@@ -325,7 +341,7 @@ export function ManageProfiles({
           source={card?.source ?? null}
           title={SERIF.accountCard}
           cut={CARD_CUT}
-          over={card && <div className="mrow mrow--card cropper__face">{face(card.profile, 42)}</div>}
+          over={card && <div className="mrow mrow--card on-picture cropper__face">{face(card.profile, 42)}</div>}
           tools={
             card &&
             cards[card.profile.id] && (

@@ -102,11 +102,15 @@ describe("manage accounts", () => {
       expect(within(list).queryByText("雾岛")).toBeNull();
       expect(within(list).getByText("来信")).toBeTruthy();
       await within(sheet).findByRole("button", { name: "移除「雾岛」" });
+      // The keyboard goes on with the account that is left.
+      const last = within(list).getByRole("button", { name: "恢复" });
+      await waitFor(() => expect(document.activeElement).toBe(last));
 
-      // The section goes away with its last entry.
-      await user.click(within(list).getByRole("button", { name: "恢复" }));
+      // The section goes away with its last entry, and the keyboard to the account.
+      await user.keyboard("{Enter}");
       await waitFor(() => expect(within(sheet).queryByRole("button", { name: /最近移除/ })).toBeNull());
       expect(rows(sheet)).toHaveLength(4);
+      await waitFor(() => expect(document.activeElement).toBe(within(sheet).getByRole("button", { name: "编辑「来信」" })));
     });
   });
 
@@ -175,6 +179,45 @@ describe("manage accounts", () => {
       await user.click(within(dialog).getByRole("button", { name: "移除背景" }));
       expect(save).toHaveBeenLastCalledWith("p-wudao", null);
       await waitFor(() => expect(again.querySelector("img")).toBeNull());
+    });
+  });
+
+  it("shows the background picture of the chosen account on the home page", async () => {
+    const picture = (n: number) => `data:image/webp;base64,UklGRiQAAABXRUJQAAA${n}`;
+    await inScenario("multi", async (user, m) => {
+      const home = () => document.querySelector(".selector")!;
+      const shown = () => home().querySelector("img.selector__card")?.getAttribute("src") ?? null;
+      expect(home().textContent).toContain("晚枫");
+      expect(shown()).toBeNull();
+      expect(home().classList.contains("selector--card")).toBe(false);
+
+      // There from the first picture of the window on, like after a restart.
+      await m.api.setProfileCard("p-wanfeng", picture(1));
+      await m.api.setProfileCard("p-wudao", picture(2));
+      cleanup();
+      render(<m.App store={new m.Store()} />);
+      await screen.findByRole("tablist", { name: "服务器" });
+      expect(shown()).toBe(picture(1));
+
+      // Another account brings its own, and one without a picture none.
+      const choose = async (name: string) => {
+        await user.click(home());
+        await user.click(within(await screen.findByRole("dialog", { name: "切换账号" })).getByRole("button", { name: new RegExp(name) }));
+        await waitFor(() => expect(home().textContent).toContain(name));
+      };
+      await choose("长夜");
+      expect(shown()).toBeNull();
+      await choose("雾岛");
+      expect(shown()).toBe(picture(2));
+
+      // Taken away in the sheet, it is gone here too.
+      HTMLImageElement.prototype.decode ??= async () => {};
+      vi.stubGlobal("createImageBitmap", async () => ({ width: 904, height: 512, close: () => {} }));
+      vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ clearRect: () => {}, drawImage: () => {} } as never);
+      const sheet = await openManage(user);
+      await user.click(within(sheet).getByRole("button", { name: "背景图「雾岛」" }));
+      await user.click(within(await screen.findByRole("dialog", { name: "账号背景" })).getByRole("button", { name: "移除背景" }));
+      await waitFor(() => expect(shown()).toBeNull());
     });
   });
 

@@ -29,7 +29,8 @@
 //! - A player's own avatar picture is a row of `meta` (`avatar:<profile id>`), next to the
 //!   built-in `avatar` it covers; its background picture is another (`card:<profile id>`).
 //!   No schema change, so 0.1.0 still opens the file for
-//!   writing and just shows the built-in one.
+//!   writing and just shows the built-in one. Another built-in one chosen there takes the
+//!   place of the picture: a trigger in the file sees to that ([`PICTURE_COVERS`]).
 //! - Remarks must be unique among live profiles of the same provider (same mode
 //!   and channel); the same remark on different channels is fine.
 //! - A failed migration returns `Err(StoreError::Db)` from `open`; the file is
@@ -116,6 +117,13 @@ const SIDE_FILES: [&str; 3] = ["-journal", "-wal", "-shm"];
 const PROFILE_COLS: &str = "id, remark, note, mode, channel, role_platform, avatar, sort_order, \
      created_at, updated_at, last_selected_at, last_confirmed_at, deleted_at, \
      (SELECT value FROM meta WHERE key = 'avatar:' || profiles.id)";
+
+/// An own avatar picture covers one built-in avatar and goes when that is changed.
+/// `update_profile` saves the picture after the row, so this only acts for a version that
+/// does not know pictures: the trigger is in the file and runs there too.
+const PICTURE_COVERS: &str = "CREATE TRIGGER IF NOT EXISTS avatar_picture_covers
+     AFTER UPDATE OF avatar ON profiles WHEN OLD.avatar IS NOT NEW.avatar
+     BEGIN DELETE FROM meta WHERE key = 'avatar:' || NEW.id; END";
 
 /// A game client 夜函 started, see [`Store::set_running`].
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -269,6 +277,7 @@ fn connect(path: &Path, backup_dir: &Path, now: i64) -> Result<(Connection, Data
         "INSERT OR IGNORE INTO meta(key, value) VALUES ('created_at', ?1)",
         [now.to_string()],
     )?;
+    conn.execute(PICTURE_COVERS, [])?;
     let health = match outcome.backup {
         Some(backup) => DataHealth::Migrated {
             from_version: outcome.from,

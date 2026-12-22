@@ -174,7 +174,7 @@ export function App({ store = defaultStore }: { store?: Store }) {
           <HealthBanner health={state.health} onOpenData={() => setSettingsOpen({ section: "data" })} />
           <Hero />
           <ServerTabs mode={mode} onChange={onTab} />
-          <ProfileSelector ref={selectorRef} snapshot={snapshot} profiles={profiles} providers={providers} expanded={picker !== null} onOpen={openSelector} />
+          <ProfileSelector ref={selectorRef} snapshot={snapshot} profiles={profiles} cards={state.cards} providers={providers} expanded={picker !== null} onOpen={openSelector} />
           <div className="action">
             {signedOut ? (
               <SignedOutCard snapshot={snapshot} onAction={onAction} />
@@ -230,6 +230,9 @@ export function App({ store = defaultStore }: { store?: Store }) {
           open={manage}
           onClose={() => setManage(false)}
           profiles={profiles}
+          cards={state.cards}
+          onCard={store.setCard}
+          reloadCards={store.loadCards}
           providers={providers}
           currentId={snapshot.selection.profile_id}
           readOnly={readOnly}

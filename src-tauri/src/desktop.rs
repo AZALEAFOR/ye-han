@@ -18,6 +18,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::window::Color;
@@ -370,11 +371,20 @@ fn build_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
             } => reveal_main(tray.app_handle()),
             _ => {}
         });
-    if let Some(icon) = app.default_window_icon() {
-        builder = builder.icon(icon.clone());
-    }
+    let scale = app.primary_monitor()?.map_or(1.0, |m| m.scale_factor());
+    builder = builder.icon(tray_icon(scale));
     builder.build(app)?;
     Ok(())
+}
+
+/// The icon in the size the notification area shows: scaled by Windows it loses its lines.
+fn tray_icon(scale: f64) -> Image<'static> {
+    match (16.0 * scale).round() as u32 {
+        ..=16 => tauri::include_image!("icons/tray-16.png"),
+        17..=20 => tauri::include_image!("icons/tray-20.png"),
+        21..=24 => tauri::include_image!("icons/tray-24.png"),
+        _ => tauri::include_image!("icons/32x32.png"),
+    }
 }
 
 fn should_hide_on_close<R: Runtime>(app: &AppHandle<R>) -> bool {

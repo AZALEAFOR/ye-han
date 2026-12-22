@@ -264,6 +264,38 @@ fn an_account_added_again_is_not_offered_for_restoring() {
     s.restore_profile(&old, T0 + 11).unwrap();
 }
 
+/// 0.1.0 knows nothing of pictures and only writes the row of the profile.
+#[test]
+fn a_built_in_avatar_chosen_in_0_1_0_replaces_the_picture() {
+    let picture = "data:image/webp;base64,UklGRiQAAABXRUJQAAAA==".to_owned();
+    let with = |remark: &str| ProfileInput {
+        avatar_image: Some(picture.clone()),
+        ..official(remark)
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut s, _) = open(tmp.path());
+    let changed = s.create_profile(with("主号"), T0).unwrap().id;
+    let renamed = s.create_profile(with("小号"), T0).unwrap().id;
+    let path = s.path().to_owned();
+    drop(s);
+
+    let old = Connection::open(&path).unwrap();
+    let edit = "UPDATE profiles SET remark = ?2, avatar = ?3, updated_at = 9 WHERE id = ?1";
+    old.execute(edit, [&changed, "主号", "moon"]).unwrap();
+    old.execute(edit, [&renamed, "新名字", "raven"]).unwrap();
+    drop(old);
+
+    let (s, health) = open(tmp.path());
+    assert_eq!(health, DataHealth::Healthy);
+    let p = s.get_profile(&changed).unwrap();
+    assert_eq!((p.avatar, p.avatar_image), (AvatarKind::Moon, None));
+    let p = s.get_profile(&renamed).unwrap();
+    assert_eq!(
+        (p.remark.as_str(), p.avatar_image),
+        ("新名字", Some(picture))
+    );
+}
+
 #[test]
 fn own_avatar_pictures() {
     let picture = |fill: &str| format!("data:image/webp;base64,UklGRiQAAABXRUJQ{fill}==");
@@ -293,6 +325,15 @@ fn own_avatar_pictures() {
     assert_eq!(health, DataHealth::Healthy, "no new schema version");
     let found = s.get_profile(&p.id).unwrap();
     assert_eq!(found.avatar_image, Some(picture("BBBB")));
+
+    // Another built-in one below it changes nothing.
+    let moon = |image| ProfileInput {
+        avatar: AvatarKind::Moon,
+        avatar_image: image,
+        ..official("主号")
+    };
+    let kept = s.update_profile(&p.id, moon(Some(picture("BBBB"))), T0 + 4);
+    assert_eq!(kept.unwrap().avatar_image, Some(picture("BBBB")));
 
     // Back to a built-in one.
     s.update_profile(&p.id, official("主号"), T0 + 4).unwrap();

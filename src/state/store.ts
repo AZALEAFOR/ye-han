@@ -30,6 +30,8 @@ export interface AppState {
   health: DataHealth;
   settings: Settings | null;
   profiles: Profile[];
+  /** Background pictures of the accounts that have one. */
+  cards: Record<ProfileId, string>;
   providers: ProviderInfo[];
   snapshot: AppSnapshot | null;
   memory: TabMemory;
@@ -46,6 +48,7 @@ const initial: AppState = {
   health: { state: "healthy" },
   settings: null,
   profiles: [],
+  cards: {},
   providers: [],
   snapshot: null,
   memory: { official: { profile_id: null }, channel: { profile_id: null, channel: null } },
@@ -96,6 +99,16 @@ export class Store {
   setProfiles = (p: Profile[]) => this.set({ profiles: sortProfiles(p) });
   setSettings = (s: Settings) => this.set({ settings: s });
   setUpdate = (u: UpdateStatus) => this.set({ update: u });
+  setCard = (id: ProfileId, image: string | null) => {
+    const { [id]: _, ...rest } = this.state.cards;
+    this.set({ cards: image ? { ...rest, [id]: image } : rest });
+  };
+  /** They are large, so they do not come with every change of the profiles. */
+  loadCards = () =>
+    api.profileCards().then(
+      (list) => this.set({ cards: Object.fromEntries(list.map((c) => [c.profile_id, c.image])) }),
+      () => {},
+    );
 
   private initing: Promise<void> | null = null;
 
@@ -124,7 +137,8 @@ export class Store {
         }),
         await onVisibility((visible) => window.dispatchEvent(new CustomEvent("yehan:visibility", { detail: visible }))),
       );
-      const b = await api.bootstrap();
+      // Together, so that the first picture of the window is already the final one.
+      const [b] = await Promise.all([api.bootstrap(), this.loadCards()]);
       const st = b.settings;
       let memory: TabMemory = {
         official: { profile_id: st.last_official_profile },

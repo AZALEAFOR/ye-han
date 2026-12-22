@@ -3,7 +3,15 @@
 ; Over another version, the wizard's "existing installation" page starts on "install over
 ; it" instead of "uninstall first": the uninstaller has an option that deletes the data.
 ; For the same version the first choice (reinstall) stays selected.
+;
+; Afterwards Explorer is told to read icons anew. It keeps those of the version before
+; otherwise, on the desktop and in the start menu.
 !define MUI_CUSTOMFUNCTION_GUIINIT YehanGuiInit
+
+!macro NSIS_HOOK_POSTINSTALL
+  ; SHCNE_ASSOCCHANGED
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+!macroend
 
 ; The template's variables only exist from here on.
 !macro NSIS_HOOK_PREFINISHPAGE

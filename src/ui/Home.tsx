@@ -109,17 +109,19 @@ export function ServerTabs({ mode, onChange }: { mode: ServerMode; onChange: (m:
 export interface SelectorProps {
   snapshot: AppSnapshot;
   profiles: Profile[];
+  cards: Record<string, string>;
   providers: ProviderInfo[];
   expanded: boolean;
   onOpen: () => void;
 }
 
 export const ProfileSelector = forwardRef<HTMLButtonElement, SelectorProps>(function ProfileSelector(
-  { snapshot, profiles, providers, expanded, onOpen },
+  { snapshot, profiles, cards, providers, expanded, onOpen },
   ref,
 ) {
   const sel = snapshot.selection;
   const profile = sel.profile_id ? profiles.find((p) => p.id === sel.profile_id) : undefined;
+  const card = profile && cards[profile.id];
   let art: React.ReactNode;
   let name: string;
   let sub: string;
@@ -148,12 +150,13 @@ export const ProfileSelector = forwardRef<HTMLButtonElement, SelectorProps>(func
     <button
       ref={ref}
       type="button"
-      className={`selector${placeholder ? " is-placeholder" : ""}${expanded ? " is-open" : ""}`}
+      className={`selector${card ? " selector--card on-picture" : ""}${placeholder ? " is-placeholder" : ""}${expanded ? " is-open" : ""}`}
       aria-haspopup="dialog"
       aria-expanded={expanded}
       aria-label={`${placeholder ? "" : "当前："}${name}，${sub}。${sel.mode === "channel" && !profile ? "选择渠道" : "切换账号"}`}
       onClick={onOpen}
     >
+      {card && <img className="selector__card" src={card} alt="" decoding="sync" draggable={false} />}
       <span className="selector__art">{art}</span>
       <span className="selector__text">
         <MiddleEllipsis className="selector__name" text={name} />

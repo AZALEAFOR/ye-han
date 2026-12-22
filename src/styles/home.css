@@ -309,6 +309,40 @@
   white-space: nowrap;
 }
 
+/* with the background picture of the account, darkened where the name is */
+.selector--card {
+  position: relative;
+}
+.selector--card > * {
+  position: relative;
+  z-index: 2;
+}
+.selector--card > .selector__card {
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 0.3125rem;
+}
+.selector--card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: 0.3125rem;
+  background: linear-gradient(90deg, rgba(6, 17, 19, 0.8) 0, rgba(6, 17, 19, 0.64) 58%, rgba(6, 17, 19, 0.26) 85%, rgba(6, 17, 19, 0.5) 100%);
+  transition: background-color 140ms;
+}
+.selector--card .selector__chev {
+  filter: drop-shadow(0 1px 2px rgba(4, 13, 15, 0.9));
+}
+.selector--card:active::before {
+  background-color: rgba(6, 17, 19, 0.36);
+  transition-duration: var(--t-press);
+}
+
 /* primary action: parchment with an engraved rule */
 .action {
   margin-top: calc(2rem - var(--short) * 0.2);

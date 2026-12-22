@@ -137,6 +137,7 @@ export class Controller {
   /** The restored data may be healthy where the current one was read-only: the banner follows. */
   async restoreBackup(fileName: string): Promise<DataHealth> {
     const health = await api.restoreBackup(fileName);
+    void this.s.loadCards();
     this.s.set({ health });
     return health;
   }
