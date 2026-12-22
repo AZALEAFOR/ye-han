@@ -331,6 +331,18 @@ async fn create_profile(app: AppHandle, input: ProfileInput) -> CmdResult<Profil
 }
 
 #[tauri::command(rename_all = "snake_case")]
+async fn profile_cards(app: AppHandle) -> CmdResult<Vec<ProfileCard>> {
+    st(&app).store().cards().map_err(store_err)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn set_profile_card(app: AppHandle, id: ProfileId, image: Option<String>) -> CmdResult<()> {
+    let state = st(&app);
+    let mut store = state.store();
+    store.set_card(&id, image.as_deref()).map_err(store_err)
+}
+
+#[tauri::command(rename_all = "snake_case")]
 async fn update_profile(app: AppHandle, id: ProfileId, input: ProfileInput) -> CmdResult<Profile> {
     let (p, reselect) = {
         let state = st(&app);
@@ -864,6 +876,8 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         list_removed_profiles,
         create_profile,
         update_profile,
+        profile_cards,
+        set_profile_card,
         remove_profile,
         restore_profile,
         reorder_profiles,

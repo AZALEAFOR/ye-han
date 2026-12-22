@@ -1,9 +1,13 @@
-// Full-window backdrop: ink on the left, the painted night on the right. Decorative only.
+// Full-window backdrop: plain on the left, the painting on the right, the manor at night or, in the
+// light theme, the cathedral by day. Decorative only.
 // WebGL layers the painting (see art/scene.ts); the still image is the fallback for machines
 // without usable GPU acceleration and for compact windows that hide the painting.
 import { useEffect, useRef, useState } from "react";
-import plate from "../assets/art/night-manor.webp";
-import map from "../assets/art/night-manor-map.png";
+import dayMap from "../assets/art/day-cathedral-map.png";
+import dayPlate from "../assets/art/day-cathedral.webp";
+import nightMap from "../assets/art/night-manor-map.png";
+import nightPlate from "../assets/art/night-manor.webp";
+import type { ThemePref } from "../bridge/types";
 import { createScene, type Scene } from "./art/scene";
 import { rootUnit } from "./scale";
 
@@ -17,13 +21,18 @@ function geometry() {
   return { dpr: Math.min(window.devicePixelRatio || 1, 2), artLeft: edge - 84 * unit, meltFrom: edge - 60 * unit, meltTo: edge + 104 * unit, unit };
 }
 
-export function Art() {
+/** `theme` is null until it is known: nothing is painted before. */
+export function Art({ theme }: { theme: ThemePref | null }) {
+  const day = theme === "light";
+  const plate = day ? dayPlate : nightPlate;
   const host = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [mode, setMode] = useState<"pending" | "live" | "still">("pending");
   const [generation, setGeneration] = useState(0);
 
   useEffect(() => {
+    if (!theme) return;
+    setMode("pending");
     const el = host.current;
     const cv = canvas.current;
     if (!el || !cv || typeof window.matchMedia !== "function" || typeof ResizeObserver === "undefined") {
@@ -54,7 +63,7 @@ export function Art() {
     };
 
     const software = import.meta.env.DEV && new URLSearchParams(location.search).get("gl") === "software";
-    createScene(cv, plate, map, software, () => gone, () => {
+    createScene(cv, plate, day ? dayMap : nightMap, day, software, () => gone, () => {
       if (gone) return;
       setMode("still");
       window.setTimeout(() => !gone && setGeneration((g) => g + 1), 1500);
@@ -99,11 +108,11 @@ export function Art() {
       window.removeEventListener("pointermove", onPointer);
       document.removeEventListener("pointerleave", onLeave);
     };
-  }, [generation]);
+  }, [generation, theme]);
 
   return (
     <div className={`art art--${mode}`} ref={host} aria-hidden="true">
-      <canvas key={generation} ref={canvas} className="art__canvas" />
+      <canvas key={`${theme}-${generation}`} ref={canvas} className="art__canvas" />
       {mode === "still" && (
         <div className="art__still">
           <img src={plate} alt="" draggable={false} />

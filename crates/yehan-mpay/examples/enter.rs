@@ -45,6 +45,7 @@ fn main() {
             data_dir: format!(r"{}\{name}", a[2]),
             remember: true,
             center: (760 + 400 * i as i32, 500),
+            light: false,
             running: None,
         }));
     }

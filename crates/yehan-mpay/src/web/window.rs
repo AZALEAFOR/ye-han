@@ -44,8 +44,9 @@ const MIN_WIDTH: u32 = 370;
 const VIEW_SIZE: (u32, u32) = (460, 520);
 /// Pages the site opens itself get ids above this.
 const POPUPS: u32 = 1000;
-/// `--ink`.
+/// `--ink` of the dark and the light theme.
 const INK: (u8, u8, u8) = (13, 30, 33);
+const PAPER: (u8, u8, u8) = (250, 250, 248);
 const WM_LATER: u32 = WM_APP + 1;
 
 pub struct WindowOptions {
@@ -53,6 +54,8 @@ pub struct WindowOptions {
     pub data_dir: PathBuf,
     /// Screen position (physical pixels) to centre on.
     pub center: (i32, i32),
+    /// In the colours of the light theme.
+    pub light: bool,
     /// Name of the channel for title and header.
     pub channel: String,
     pub assets: Assets,
@@ -248,6 +251,15 @@ impl Inner {
 
     // ───────────── window ─────────────
 
+    /// Shown until the page has painted.
+    fn ground(&self) -> (u8, u8, u8) {
+        if self.options.light {
+            PAPER
+        } else {
+            INK
+        }
+    }
+
     fn scale(&self) -> f64 {
         // SAFETY: our own window.
         f64::from(unsafe { GetDpiForWindow(self.hwnd.get()) }.max(96)) / 96.0
@@ -262,7 +274,8 @@ impl Inner {
         unsafe {
             let module = GetModuleHandleW(None)?;
             let icon = LoadIconW(Some(module.into()), PCWSTR(32512 as *const u16));
-            let ink = u32::from_le_bytes([INK.0, INK.1, INK.2, 0]);
+            let (r, g, b) = self.ground();
+            let ink = u32::from_le_bytes([r, g, b, 0]);
             let class = WNDCLASSW {
                 lpfnWndProc: Some(window_proc),
                 hInstance: module.into(),
@@ -532,7 +545,7 @@ impl Inner {
         if self.shell.borrow().is_some() {
             return Ok(());
         }
-        let shell = self.create(PageId(u32::MAX), false, INK)?;
+        let shell = self.create(PageId(u32::MAX), false, self.ground())?;
         let mut token = 0i64;
         // SAFETY: handlers hold weak references and run on this thread.
         unsafe {
@@ -579,7 +592,8 @@ impl Inner {
         }
         *self.shell.borrow_mut() = Some(shell.clone());
         self.layout();
-        go(&shell.view, &format!("{ORIGIN}login.html"))
+        let theme = if self.options.light { "light" } else { "dark" };
+        go(&shell.view, &format!("{ORIGIN}login.html?theme={theme}"))
     }
 
     fn watch_process(self: &Rc<Self>, web: &Web) -> Result<()> {

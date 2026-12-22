@@ -98,6 +98,7 @@ fn profile(id: &str, remark: &str, mode: ServerMode, channel: Option<ChannelId>)
         channel,
         role_platform: None,
         avatar: AvatarKind::Moon,
+        avatar_image: None,
         sort_order: 0,
         created_at: 0,
         updated_at: 0,

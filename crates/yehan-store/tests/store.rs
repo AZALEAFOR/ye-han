@@ -15,6 +15,7 @@ fn official(remark: &str) -> ProfileInput {
         channel: None,
         role_platform: Some(RolePlatform::Android),
         avatar: AvatarKind::Raven,
+        avatar_image: None,
     }
 }
 
@@ -26,6 +27,7 @@ fn channel(remark: &str, c: ChannelId) -> ProfileInput {
         channel: Some(c),
         role_platform: None,
         avatar: AvatarKind::Lantern,
+        avatar_image: None,
     }
 }
 
@@ -220,6 +222,151 @@ fn soft_delete_restore_purge() {
         Err(StoreError::NotFound)
     ));
     assert_eq!(s.list_profiles().unwrap().len(), 2);
+}
+
+#[test]
+fn an_account_added_again_is_not_offered_for_restoring() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut s, _) = open(tmp.path());
+    let removed = |s: &Store| -> Vec<_> {
+        let list = s.list_removed().unwrap();
+        list.into_iter().map(|p| p.id).collect()
+    };
+    // Removed and added again twice, always under the same name.
+    let old = s.create_profile(channel("122", ChannelId::Oppo), T0);
+    let old = old.unwrap().id;
+    s.remove_profile(&old, T0 + 1).unwrap();
+    let newer = s.create_profile(channel("122", ChannelId::Oppo), T0 + 2);
+    let newer = newer.unwrap().id;
+    assert!(removed(&s).is_empty(), "122 is there again");
+    s.remove_profile(&newer, T0 + 3).unwrap();
+    assert_eq!(
+        removed(&s),
+        std::slice::from_ref(&newer),
+        "one row for one account"
+    );
+    s.restore_profile(&newer, T0 + 4).unwrap();
+    assert!(removed(&s).is_empty(), "122 is there again");
+    invalid(s.restore_profile(&old, T0 + 5));
+
+    // The same name elsewhere is another account.
+    let other = s.create_profile(channel("122", ChannelId::Vivo), T0 + 6);
+    let other = other.unwrap().id;
+    let official = s.create_profile(official("122"), T0 + 7).unwrap().id;
+    s.remove_profile(&other, T0 + 8).unwrap();
+    s.remove_profile(&official, T0 + 9).unwrap();
+    assert_eq!(removed(&s), [official, other]);
+
+    // With another name for the live one, the old one can be restored.
+    s.update_profile(&newer, channel("大号", ChannelId::Oppo), T0 + 10)
+        .unwrap();
+    assert!(removed(&s).contains(&old));
+    s.restore_profile(&old, T0 + 11).unwrap();
+}
+
+#[test]
+fn own_avatar_pictures() {
+    let picture = |fill: &str| format!("data:image/webp;base64,UklGRiQAAABXRUJQ{fill}==");
+    let with = |remark: &str, image: String| ProfileInput {
+        avatar_image: Some(image),
+        ..official(remark)
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut s, _) = open(tmp.path());
+    let p = s.create_profile(with("主号", picture("AAAA")), T0).unwrap();
+    assert_eq!(p.avatar_image, Some(picture("AAAA")));
+    assert_eq!(p.avatar, AvatarKind::Raven);
+    let plain = s.create_profile(official("小号"), T0).unwrap();
+    assert_eq!(plain.avatar_image, None);
+
+    // Another picture; kept through removing, restoring and a restart.
+    let edited = s.update_profile(&p.id, with("主号", picture("BBBB")), T0 + 1);
+    assert_eq!(edited.unwrap().avatar_image, Some(picture("BBBB")));
+    s.remove_profile(&p.id, T0 + 2).unwrap();
+    assert_eq!(
+        s.list_removed().unwrap()[0].avatar_image,
+        Some(picture("BBBB"))
+    );
+    s.restore_profile(&p.id, T0 + 3).unwrap();
+    drop(s);
+    let (mut s, health) = open(tmp.path());
+    assert_eq!(health, DataHealth::Healthy, "no new schema version");
+    let found = s.get_profile(&p.id).unwrap();
+    assert_eq!(found.avatar_image, Some(picture("BBBB")));
+
+    // Back to a built-in one.
+    s.update_profile(&p.id, official("主号"), T0 + 4).unwrap();
+    assert_eq!(s.get_profile(&p.id).unwrap().avatar_image, None);
+
+    // Only pictures, and no huge ones.
+    for bad in [
+        String::new(),
+        "https://example.com/a.webp".into(),
+        "data:image/svg+xml;base64,UklGRiQAAABXRUJQAAAA".into(),
+        "data:image/webp;base64,PHN2ZyB4bWxucz0iaHR0cDov".into(),
+        picture("AA\"A"),
+        picture(&"A".repeat(yehan_store::AVATAR_IMAGE_MAX)),
+    ] {
+        invalid(s.update_profile(&p.id, with("主号", bad), T0 + 5));
+    }
+
+    // Goes away with its profile, and only then.
+    s.update_profile(&p.id, with("主号", picture("CCCC")), T0 + 6)
+        .unwrap();
+    s.update_profile(&plain.id, with("小号", picture("DDDD")), T0 + 6)
+        .unwrap();
+    s.remove_profile(&p.id, T0 + 7).unwrap();
+    s.purge_removed(T0 + 8).unwrap();
+    let kept: Vec<String> = {
+        let conn = Connection::open(s.path()).unwrap();
+        let sql = "SELECT key FROM meta WHERE key LIKE 'avatar:%'";
+        let mut stmt = conn.prepare(sql).unwrap();
+        let rows = stmt.query_map([], |r| r.get(0)).unwrap();
+        rows.map(Result::unwrap).collect()
+    };
+    assert_eq!(kept, [format!("avatar:{}", plain.id)]);
+}
+
+#[test]
+fn background_pictures() {
+    let picture = |fill: &str| format!("data:image/webp;base64,UklGRiQAAABXRUJQ{fill}==");
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut s, _) = open(tmp.path());
+    let a = s.create_profile(official("主号"), T0).unwrap().id;
+    let b = s.create_profile(official("小号"), T0).unwrap().id;
+    assert_eq!(s.cards().unwrap(), []);
+
+    s.set_card(&a, Some(&picture("AAAA"))).unwrap();
+    s.set_card(&a, Some(&picture("BBBB"))).unwrap();
+    let card = |id: &str, fill: &str| ProfileCard {
+        profile_id: id.into(),
+        image: picture(fill),
+    };
+    assert_eq!(s.cards().unwrap(), [card(&a, "BBBB")]);
+
+    // Editing the profile leaves it alone; removing hides it until the profile is back.
+    s.update_profile(&a, official("改名"), T0 + 1).unwrap();
+    s.remove_profile(&a, T0 + 2).unwrap();
+    assert_eq!(s.cards().unwrap(), []);
+    assert!(matches!(s.set_card(&a, None), Err(StoreError::NotFound)));
+    s.restore_profile(&a, T0 + 3).unwrap();
+    drop(s);
+    let (mut s, health) = open(tmp.path());
+    assert_eq!(health, DataHealth::Healthy, "no new schema version");
+    assert_eq!(s.cards().unwrap(), [card(&a, "BBBB")]);
+
+    invalid(s.set_card(&a, Some("https://example.com/a.webp")));
+    invalid(s.set_card(&a, Some(&picture(&"A".repeat(yehan_store::CARD_IMAGE_MAX)))));
+    s.set_card(&b, Some(&picture("CCCC"))).unwrap();
+    s.set_card(&b, None).unwrap();
+    assert_eq!(s.cards().unwrap(), [card(&a, "BBBB")]);
+
+    // Goes away for good with its profile.
+    s.remove_profile(&a, T0 + 4).unwrap();
+    s.purge_removed(T0 + 5).unwrap();
+    let conn = Connection::open(s.path()).unwrap();
+    let sql = "SELECT count(*) FROM meta WHERE key LIKE 'card:%'";
+    assert_eq!(conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap(), 0);
 }
 
 #[test]
@@ -498,12 +645,14 @@ fn settings_defaults_patch_and_invalid_values() {
     let st = s
         .update_settings(SettingsPatch {
             close_behavior: Some(CloseBehavior::Tray),
+            theme: Some(ThemePref::Light),
             motion: Some(MotionPref::Reduced),
             first_run_done: Some(true),
             ..Default::default()
         })
         .unwrap();
     assert_eq!(st.close_behavior, CloseBehavior::Tray);
+    assert_eq!(st.theme, ThemePref::Light);
     assert_eq!(st.motion, MotionPref::Reduced);
     assert!(st.first_run_done);
     assert!(st.network_check && st.update_check, "untouched defaults");
@@ -525,7 +674,8 @@ fn settings_defaults_patch_and_invalid_values() {
     drop(s);
     let conn = Connection::open(tmp.path().join("yehan.db")).unwrap();
     conn.execute_batch(
-        "INSERT OR REPLACE INTO settings VALUES ('motion', 'not json');
+        "INSERT OR REPLACE INTO settings VALUES ('theme', '\"sepia\"');
+         INSERT OR REPLACE INTO settings VALUES ('motion', 'not json');
          INSERT OR REPLACE INTO settings VALUES ('recent_channels', '[\"bilibili\",\"future_store\",\"qq\",\"bilibili\"]');
          INSERT OR REPLACE INTO settings VALUES ('last_channel_guest', '\"future_store\"');
          INSERT OR REPLACE INTO settings VALUES ('some_future_key', '{\"a\":1}');",
@@ -534,6 +684,7 @@ fn settings_defaults_patch_and_invalid_values() {
     drop(conn);
     let (s, _) = open(tmp.path());
     let st = s.settings().unwrap();
+    assert_eq!(st.theme, ThemePref::Dark);
     assert_eq!(st.motion, MotionPref::System);
     assert_eq!(st.close_behavior, CloseBehavior::Tray);
     assert_eq!(st.recent_channels, vec![ChannelId::Bilibili, ChannelId::Qq]);

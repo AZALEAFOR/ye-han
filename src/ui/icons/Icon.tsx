@@ -9,6 +9,7 @@ export type IconName =
   | "chevron-down"
   | "chevron-right"
   | "chevron-up"
+  | "to-top"
   | "check"
   | "plus"
   | "arrow"
@@ -21,7 +22,8 @@ export type IconName =
   | "info"
   | "refresh"
   | "alert"
-  | "back";
+  | "back"
+  | "picture";
 
 const PATHS: Record<IconName, JSX.Element> = {
   gear: (
@@ -34,6 +36,7 @@ const PATHS: Record<IconName, JSX.Element> = {
   close: <path d="M6.5 6.5l11 11M17.5 6.5l-11 11" />,
   "chevron-down": <path d="M7 10l5 5 5-5" />,
   "chevron-up": <path d="M7 14l5-5 5 5" />,
+  "to-top": <path d="M6 5.5h12M12 19V9.5M7.5 13.5L12 9l4.5 4.5" />,
   "chevron-right": <path d="M10 7l5 5-5 5" />,
   check: <path d="M5.5 12.5l4.2 4.2L18.5 7.5" />,
   plus: <path d="M12 5.5v13M5.5 12h13" />,
@@ -73,6 +76,13 @@ const PATHS: Record<IconName, JSX.Element> = {
     </>
   ),
   back: <path d="M14 7l-5 5 5 5" />,
+  picture: (
+    <>
+      <path d="M4.5 5.5h15v13h-15z" />
+      <path d="M4.5 16l4.4-4.6 3.6 3.6 2.6-2.4 4.4 4" />
+      <circle cx="15" cy="9.4" r="1.3" />
+    </>
+  ),
 };
 
 export function Icon({ name, size = 20, ...rest }: { name: IconName; size?: number } & SVGProps<SVGSVGElement>) {

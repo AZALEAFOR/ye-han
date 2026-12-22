@@ -99,12 +99,15 @@ fn try_open(app: &AppHandle, order: Order) -> Result<(), FailureReason> {
             tracing::info!(target: TARGET, "courier running, pid {}", link.courier_pid);
             *slot = Some(link);
         }
-        let exe = {
+        let (exe, light) = {
             let core = state.core();
             if order.running.is_none() && !core.flow.enter_wanted(id) {
                 return Ok(()); // cancelled while Windows was asking
             }
-            core.install.exe_path.clone()
+            (
+                core.install.exe_path.clone(),
+                core.settings.theme == ThemePref::Light,
+            )
         };
         let data_dir = account_dir(app, order.profile_id.as_deref(), order.provider);
         let enter = Command::Enter(Enter {
@@ -121,6 +124,7 @@ fn try_open(app: &AppHandle, order: Order) -> Result<(), FailureReason> {
             data_dir: data_dir.display().to_string(),
             remember: true,
             center: window_center(app),
+            light,
             running: order.running,
         });
         state.courier.sessions().insert(id);

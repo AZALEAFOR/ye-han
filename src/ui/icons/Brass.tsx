@@ -23,7 +23,7 @@ function usePlate(size: number, fineFrom = FINE_FROM): Plate {
 export function LogoMark({ size = 28, title }: { size?: number; title?: string }) {
   const p = usePlate(size, 44);
   return (
-    <svg width={rem(size * (40 / 30))} height={rem(size)} viewBox="0 0 40 30" fill="none" role={title ? "img" : undefined} aria-label={title} aria-hidden={title ? undefined : true}>
+    <svg className="mark" width={rem(size * (40 / 30))} height={rem(size)} viewBox="0 0 40 30" fill="none" role={title ? "img" : undefined} aria-label={title} aria-hidden={title ? undefined : true}>
       <PlateDefs p={p} />
       {/* envelope, its lines broken where the feather passes over */}
       <g stroke={GOLD} strokeWidth={p.fine ? 0.75 : 1} strokeLinecap="round" strokeLinejoin="round">
@@ -49,9 +49,17 @@ export const AVATAR_LABEL: Record<AvatarKind, string> = {
   quill: "羽笔",
 };
 
-/** Avatar inside a round brass medallion (engraved bookplate). */
-export function Medallion({ kind, size = 42 }: { kind: AvatarKind; size?: number }) {
+/** Avatar inside a round brass medallion (engraved bookplate): the player's own picture, or a scene. */
+export function Medallion({ kind, image, size = 42 }: { kind: AvatarKind; image?: string | null; size?: number }) {
   const p = usePlate(size);
+  if (image)
+    return (
+      <svg className="medallion" width={rem(size)} height={rem(size)} viewBox="0 0 100 100" fill="none" aria-hidden="true">
+        <Disc p={p}>
+          <image href={image} x="3" y="3" width="94" height="94" preserveAspectRatio="xMidYMid slice" />
+        </Disc>
+      </svg>
+    );
   const Scene = SCENES[kind];
   return (
     <svg className="medallion" width={rem(size)} height={rem(size)} viewBox="0 0 100 100" fill="none" aria-hidden="true">
@@ -89,7 +97,7 @@ export function CompassMark({ size = 42, framed = true }: { size?: number; frame
   const letter = { textAnchor: "middle" as const, fill: GOLD_HI, fontFamily: 'Georgia, "Yehan Serif", serif', fontWeight: 700 };
   const fs = p.fine ? 9.5 : 13;
   return (
-    <svg className="medallion" width={rem(size)} height={rem(size)} viewBox="0 0 100 100" fill="none" aria-hidden="true">
+    <svg className={framed ? "medallion" : "medallion mark"} width={rem(size)} height={rem(size)} viewBox="0 0 100 100" fill="none" aria-hidden="true">
       <PlateDefs p={p} />
       {framed ? (
         <>
@@ -112,7 +120,7 @@ export function CompassMark({ size = 42, framed = true }: { size?: number; frame
 export function FeatherMark({ size = 30 }: { size?: number }) {
   const p = usePlate(size, 44);
   return (
-    <svg width={rem(size)} height={rem(size)} viewBox="0 0 64 64" fill="none" aria-hidden="true">
+    <svg className="mark" width={rem(size)} height={rem(size)} viewBox="0 0 64 64" fill="none" aria-hidden="true">
       <PlateDefs p={p} />
       <Feather p={p} unit={0.95} spec={{ foot: [7, 61], bend: [21, 35], tip: [59, 3], width: [13, 13], from: 0.2, splits: [[0.22, 0.42, 0.66], [0.13, 0.33, 0.58]], barbs: 32 }} />
     </svg>
@@ -123,7 +131,7 @@ export function FeatherMark({ size = 30 }: { size?: number }) {
 export function Ornament({ width = 14 }: { width?: number }) {
   const petal = "M0 -1.7C-2.7 -3.3 -2.7 -5.6 0 -9.4C2.7 -5.6 2.7 -3.3 0 -1.7Z";
   return (
-    <svg width={rem(width)} height={rem(width)} viewBox="-10 -10 20 20" aria-hidden="true">
+    <svg className="mark" width={rem(width)} height={rem(width)} viewBox="-10 -10 20 20" aria-hidden="true">
       {[0, 90, 180, 270].map((d) => (
         <g key={d} transform={`rotate(${d})`}>
           <path d={petal} fill={d % 180 ? GOLD : "#DCC08A"} />

@@ -32,3 +32,19 @@ Edit the provided reference desktop window into a second state of the EXACT same
 Change 1: On the left switch active tab to 渠道服 (gold underline under 渠道服, dim inactive 官服). In the left selector change text to 选择渠道 with subtitle 选择你的账号所属渠道 and a small compass in place of crescent. Change the main gold action to the muted, disabled state “继续登录”. Keep status at bottom left. 
 Change 2: Overlay a single gorgeous anchored channel chooser on the middle-right, as if opened from the left selector. Not a full page. A very dark matte petrol-ink teal panel, thin subdued brass outline, delicately clipped ticket corners, subtle shadow, width roughly 45% height 63% of app. Set enough of the original art around it to recognize original. In the panel use only the following Simplified Chinese copy. Header “选择渠道” in warm ivory song serif, a small × to dismiss. Under header an elegant dark search field with magnifying glass and placeholder “搜索渠道”. Then a neat 2-column, 3-row chooser of exactly six interactive rows with a small bespoke monoline gold symbol to left of each label, clean modern Chinese sans. Row 1: “哔哩哔哩” and “小米”, row 2: “华为” and “OPPO”, row 3: “vivo” and “荣耀”. First item subtly highlighted on hover. A single slim footer action “全部渠道” with a rightward arrow. Highly readable exact labels, perfectly aligned spacing, warm neutral text on dark, no bright corporate logos, no extra text, no QR, no portraits or people, minimal visuals. Complements the antique invitation and quill visual theme.
 ```
+
+## [04-day-cathedral.png](04-day-cathedral.png)
+
+浅色模式的主视觉，2026-12-23 由项目作者用 Codex 生成，以 `src/assets/art/night-manor.webp` 作为参考图。
+
+```text
+Use the attached image as the style and composition reference. Create its daytime counterpart: a full-bleed hand-painted illustration, landscape 3:2, no interface, no text.
+
+Subject: a white dove in three-quarter profile facing left, holding an ivory envelope by its corner in its beak, with a tiny vermilion wax seal and a short crimson ribbon. The dove perches on a carved pale-stone gothic finial near the right edge, above a white marble balustrade with delicate tracery and a few climbing white roses with soft grey-green leaves. In the middle distance, slightly right of centre, a grand Catholic gothic cathedral: twin spires with small crosses, a large rose window, tall lancet windows, pointed portals, flying buttresses and pinnacles, built of white and pearl-grey limestone. A few of the stained-glass windows catch the light with restrained blue, rose and gold. A pale morning sun glows softly behind the dove's head as a large faint disc in thin cloud. Low white mist drifts between the cathedral and the balustrade; soft bare branches with first buds enter from the top left; two or three tiny distant doves.
+
+Light and colour: high-key, airy, clean early-morning light. Predominantly white, pearl grey and very pale cool blue, with quiet silver-blue shadows. The only accents are the red seal and ribbon, small touches of antique gold, and the stained glass. White must read as true white. No sepia, no beige, no yellow or brown paper cast.
+
+Composition: the left quarter is empty luminous mist that dissolves smoothly into near-white (#FAFAF8). The top right corner is calm, bright sky without detail. Keep the dove, the envelope and the cathedral fully inside the right three quarters.
+
+Rendering: masterful gouache on lightly textured paper, adult gothic storybook cover, stylised graphic silhouettes with elegant fine highlights, layered atmospheric depth, same brushwork as the reference. Avoid CG photorealism, 3D render look, anime, humans, characters, statues of recognisable people, watermarks, logos, frames, borders and any lettering.
+```

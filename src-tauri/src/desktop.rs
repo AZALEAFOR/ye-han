@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::window::Color;
 use tauri::{
     App, AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, Runtime, Url,
     WebviewWindow, WebviewWindowBuilder, WindowEvent,
@@ -36,6 +37,10 @@ const SHOW_FALLBACK: Duration = Duration::from_millis(2500);
 /// Payload `{ "visible": bool }`: hidden to tray / minimised, or back on screen.
 pub const EV_VISIBILITY: &str = "yehan://visibility";
 
+/// Behind the page while the window grows: `--ink` of the light theme (the dark one is in
+/// `tauri.conf.json`).
+const PAPER: Color = Color(250, 250, 248, 255);
+
 /// A WebView that crashes more often than this within `CRASH_SPAN` will not recover.
 const CRASHES: usize = 3;
 const CRASH_SPAN: Duration = Duration::from_secs(120);
@@ -50,6 +55,8 @@ pub struct DesktopPrefs {
     pub close_to_tray: AtomicBool,
     /// A tray icon was created successfully.
     pub tray_ok: AtomicBool,
+    /// User setting `ThemePref::Light`.
+    light: AtomicBool,
     /// The main window has been shown at least once.
     shown: AtomicBool,
     /// Last state reported to the WebView (`true` = not visible).
@@ -198,7 +205,12 @@ fn create_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         .find(|w| w.label == MAIN_WINDOW)
         .cloned()
         .ok_or("tauri.conf.json 缺少主窗口配置")?;
-    let win = WebviewWindowBuilder::from_config(app, &config)?
+    let ground = ground(app, config.background_color);
+    let mut builder = WebviewWindowBuilder::from_config(app, &config)?;
+    if let Some(color) = ground {
+        builder = builder.background_color(color);
+    }
+    let win = builder
         .devtools(cfg!(debug_assertions))
         .on_navigation(|url| {
             let ok = is_app_url(url);
@@ -439,6 +451,29 @@ pub fn ui_ready<R: Runtime>(app: &AppHandle<R>) {
 pub fn set_close_to_tray<R: Runtime>(app: &AppHandle<R>, on: bool) {
     if let Some(p) = prefs(app) {
         p.close_to_tray.store(on, Ordering::SeqCst);
+    }
+}
+
+/// Colour behind the page. `dark` is the one of `tauri.conf.json`.
+fn ground<R: Runtime>(app: &AppHandle<R>, dark: Option<Color>) -> Option<Color> {
+    if prefs(app).is_some_and(|p| p.light.load(Ordering::SeqCst)) {
+        Some(PAPER)
+    } else {
+        dark
+    }
+}
+
+/// Apply the user's `ThemePref` to the window; the page colours itself.
+pub fn set_light<R: Runtime>(app: &AppHandle<R>, on: bool) {
+    let changed = prefs(app).is_some_and(|p| p.light.swap(on, Ordering::SeqCst) != on);
+    let (true, Some(win)) = (changed, main_window(app)) else {
+        return;
+    };
+    let windows = &app.config().app.windows;
+    let dark = windows.iter().find(|w| w.label == MAIN_WINDOW);
+    let color = ground(app, dark.and_then(|w| w.background_color));
+    if let Err(e) = win.set_background_color(color) {
+        tracing::warn!("无法设置窗口底色：{e}");
     }
 }
 

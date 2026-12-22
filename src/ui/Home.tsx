@@ -125,7 +125,7 @@ export const ProfileSelector = forwardRef<HTMLButtonElement, SelectorProps>(func
   let sub: string;
   let placeholder = false;
   if (profile) {
-    art = <Medallion kind={profile.avatar} size={50} />;
+    art = <Medallion kind={profile.avatar} image={profile.avatar_image} size={50} />;
     name = profile.remark;
     sub = ownershipLine(profile, providers);
   } else if (sel.mode === "channel" && sel.channel) {

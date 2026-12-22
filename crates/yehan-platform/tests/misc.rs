@@ -1,6 +1,7 @@
 //! URL allowlist, network probe timing, WebView2 / OS info, version resources.
 //! Nothing here opens a URL, a window or a process.
 
+use std::net::ToSocketAddrs;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -55,9 +56,12 @@ fn installer_rejects_non_exe() {
 #[test]
 fn network_probe_respects_timeout() {
     // Unresolvable name (RFC 6761 .invalid) → Offline, within the timeout.
+    // Unless a proxy answers for every name (fake-ip mode of Clash and the like): there the
+    // probe rightly finds something to connect to, and only the time limit can be checked.
+    let any_name_resolves = ("yehan-probe.invalid", 443).to_socket_addrs().is_ok();
     let t0 = Instant::now();
     let s = probe_host("yehan-probe.invalid", 443, Duration::from_millis(1500));
-    assert_eq!(s, NetworkState::Offline);
+    assert!(any_name_resolves || s == NetworkState::Offline, "{s:?}");
     assert!(
         t0.elapsed() < Duration::from_millis(2500),
         "{:?}",

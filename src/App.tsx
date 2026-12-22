@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api } from "./bridge/api";
 import type { ProviderInfo, ServerMode, UiEffect, UserAction } from "./bridge/types";
 import { Controller, ControllerContext, controller as defaultController } from "./state/controller";
@@ -49,6 +49,10 @@ export function App({ store = defaultStore }: { store?: Store }) {
   const closeGames = useCallback(() => setGames(false), []);
 
   useMotionPreference(settings?.motion);
+  // Before the first paint with the settings: the window is shown after it.
+  useLayoutEffect(() => {
+    if (settings) document.documentElement.dataset.theme = settings.theme;
+  }, [settings?.theme]);
 
   useEffect(() => {
     if (store.getState().status === "loading") void store.init();
@@ -118,7 +122,7 @@ export function App({ store = defaultStore }: { store?: Store }) {
     return (
       <ControllerContext.Provider value={controller}>
         <div className="app app--loading">
-          <Art />
+          <Art theme={state.status === "loading" ? null : (settings?.theme ?? "dark")} />
           <TitleBar onSettings={() => {}} settingsRef={gearRef} />
           {state.status === "error" && (
             <div className="bootfail" role="alert">
@@ -159,7 +163,7 @@ export function App({ store = defaultStore }: { store?: Store }) {
   return (
     <ControllerContext.Provider value={controller}>
       <div className="app">
-        <Art />
+        <Art theme={settings.theme} />
         <TitleBar onSettings={() => setSettingsOpen({ section: null })} settingsRef={gearRef} update={state.update} onUpdate={() => setSettingsOpen({ section: "update" })} />
         <main
           className="column"

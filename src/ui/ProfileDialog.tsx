@@ -4,6 +4,7 @@ import { api } from "../bridge/api";
 import type { AvatarKind, ChannelId, Profile, ProfileInput, ProviderInfo, RolePlatform, ServerMode } from "../bridge/types";
 import { reportError } from "../state/controller";
 import { showToast } from "../state/toasts";
+import { PICTURE_TYPES, PictureCropper } from "./PictureCropper";
 import { ChannelChooser } from "./ChannelChooser";
 import { Field, Segmented } from "./controls";
 import { Icon } from "./icons/Icon";
@@ -17,6 +18,9 @@ export interface ProfileDialogState {
   defaultMode: ServerMode;
   defaultChannel: ChannelId | null;
 }
+
+/** A built-in avatar, or the picture the player chose. */
+type Choice = AvatarKind | "own";
 
 const REMARK_MAX = 24;
 const NOTE_MAX = 60;
@@ -45,6 +49,10 @@ export function ProfileDialog({
   const [channel, setChannel] = useState<ChannelId | null>(null);
   const [platform, setPlatform] = useState<RolePlatform | null>(null);
   const [avatar, setAvatar] = useState<AvatarKind>("moon");
+  /** The player's own picture; it stays at hand while a built-in avatar is tried. */
+  const [picture, setPicture] = useState<string | null>(null);
+  const [ownPicture, setOwnPicture] = useState(false);
+  const [file, setFile] = useState<File | null>(null);
   const [errors, setErrors] = useState<Record<string, string | null>>({});
   const [saving, setSaving] = useState(false);
   const [chooser, setChooser] = useState(false);
@@ -52,6 +60,8 @@ export function ProfileDialog({
   const remarkRef = useRef<HTMLInputElement>(null);
   const channelBtn = useRef<HTMLButtonElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const ownRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!state) return;
@@ -62,6 +72,9 @@ export function ProfileDialog({
     setChannel(e?.channel ?? state.defaultChannel);
     setPlatform(e?.role_platform ?? null);
     setAvatar(e?.avatar ?? AVATAR_KINDS[Math.floor(Math.random() * AVATAR_KINDS.length)]);
+    setPicture(e?.avatar_image ?? null);
+    setOwnPicture(!!e?.avatar_image);
+    setFile(null);
     setErrors({});
     setSaving(false);
   }, [state]);
@@ -94,6 +107,7 @@ export function ProfileDialog({
       channel: mode === "channel" ? channel : null,
       role_platform: platform,
       avatar,
+      avatar_image: ownPicture ? picture : null,
     };
     setSaving(true);
     try {
@@ -121,6 +135,14 @@ export function ProfileDialog({
       setSaving(false);
     }
   };
+
+  const choices: Choice[] = picture ? [...AVATAR_KINDS, "own"] : AVATAR_KINDS;
+  const chosen: Choice = ownPicture && picture ? "own" : avatar;
+  const choose = (c: Choice) => {
+    setOwnPicture(c === "own");
+    if (c !== "own") setAvatar(c);
+  };
+  const browse = () => fileRef.current?.click();
 
   const channelInfo = channel ? providers.find((p) => p.provider.kind === "channel" && p.provider.channel === channel) : null;
   const imeGuard = {
@@ -249,36 +271,80 @@ export function ProfileDialog({
             </Field>
           )}
           <Field label="头像" id={`${titleId}-av`}>
-            <div
-              className="avatars"
-              role="radiogroup"
-              aria-labelledby={`${titleId}-av`}
-              onKeyDown={(e) => {
-                const i = AVATAR_KINDS.indexOf(avatar);
-                const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : e.key === "ArrowDown" ? 5 : e.key === "ArrowUp" ? -5 : 0;
-                if (!d) return;
-                e.preventDefault();
-                const n = AVATAR_KINDS[(i + d + AVATAR_KINDS.length) % AVATAR_KINDS.length];
-                setAvatar(n);
-                (e.currentTarget.querySelector(`[data-kind="${n}"]`) as HTMLElement | null)?.focus();
-              }}
-            >
-              {AVATAR_KINDS.map((k) => (
-                <button
-                  key={k}
-                  type="button"
-                  role="radio"
-                  data-kind={k}
-                  aria-checked={avatar === k}
-                  aria-label={AVATAR_LABEL[k]}
-                  data-tip={AVATAR_LABEL[k]}
-                  tabIndex={avatar === k ? 0 : -1}
-                  className={`avatar-opt${avatar === k ? " is-on" : ""}`}
-                  onClick={() => setAvatar(k)}
-                >
-                  <Medallion kind={k} size={40} />
+            <div className="avatarfield">
+              <div
+                className="avatarfield__choices"
+                role="radiogroup"
+                aria-labelledby={`${titleId}-av`}
+                onKeyDown={(e) => {
+                  const i = choices.indexOf(chosen);
+                  const row = chosen === "own" ? 1 : 5;
+                  const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : e.key === "ArrowDown" ? row : e.key === "ArrowUp" ? -row : 0;
+                  if (!d) return;
+                  e.preventDefault();
+                  // Up and down stay among the two rows of built-in ones.
+                  const n = Math.abs(d) === 1 ? (i + d + choices.length) % choices.length : (i + d + AVATAR_KINDS.length) % AVATAR_KINDS.length;
+                  choose(choices[n]);
+                  (e.currentTarget.querySelector(`[data-kind="${choices[n]}"]`) as HTMLElement | null)?.focus();
+                }}
+              >
+                <div className="avatars">
+                  {AVATAR_KINDS.map((k) => (
+                    <button
+                      key={k}
+                      type="button"
+                      role="radio"
+                      data-kind={k}
+                      aria-checked={chosen === k}
+                      aria-label={AVATAR_LABEL[k]}
+                      data-tip={AVATAR_LABEL[k]}
+                      tabIndex={chosen === k ? 0 : -1}
+                      className={`avatar-opt${chosen === k ? " is-on" : ""}`}
+                      onClick={() => choose(k)}
+                    >
+                      <Medallion kind={k} size={40} />
+                    </button>
+                  ))}
+                </div>
+                {picture && (
+                  <button
+                    ref={ownRef}
+                    type="button"
+                    role="radio"
+                    data-kind="own"
+                    aria-checked={chosen === "own"}
+                    aria-label="自己的图片"
+                    tabIndex={chosen === "own" ? 0 : -1}
+                    className={`avatar-opt avatar-opt--own${chosen === "own" ? " is-on" : ""}`}
+                    onClick={() => choose("own")}
+                  >
+                    <Medallion kind={avatar} image={picture} size={58} />
+                  </button>
+                )}
+              </div>
+              {!picture && (
+                <button type="button" className="avatar-opt avatar-opt--own avatar-opt--blank" aria-hidden="true" tabIndex={-1} onClick={browse}>
+                  <Icon name="picture" size={24} strokeWidth={1.25} />
                 </button>
-              ))}
+              )}
+              <button type="button" className="quiet avatarfield__pick" onClick={browse}>
+                {picture ? "更换图片" : "选择图片"}
+              </button>
+              {/* aria-hidden also keeps it out of the dialog's Tab cycle (Overlay.focusables). */}
+              <input
+                ref={fileRef}
+                type="file"
+                hidden
+                aria-hidden="true"
+                tabIndex={-1}
+                data-testid="avatar-file"
+                accept={PICTURE_TYPES}
+                onChange={(e) => {
+                  setFile(e.target.files?.[0] ?? null);
+                  // Choosing the same file again counts as a change.
+                  e.target.value = "";
+                }}
+              />
             </div>
           </Field>
           {editing && (
@@ -317,6 +383,15 @@ export function ProfileDialog({
           clearError("channel");
         }}
         onDetails={onShowDetails}
+      />
+      <PictureCropper
+        source={file}
+        returnFocus={ownRef}
+        onClose={() => setFile(null)}
+        onDone={(image) => {
+          setPicture(image);
+          setOwnPicture(true);
+        }}
       />
     </Overlay>
   );

@@ -12,6 +12,7 @@ use crate::StoreError;
 pub(crate) const K_GAME_DIR: &str = "game_dir";
 pub(crate) const K_CLOSE_BEHAVIOR: &str = "close_behavior";
 pub(crate) const K_TRAY_AFTER_LAUNCH: &str = "tray_after_launch";
+pub(crate) const K_THEME: &str = "theme";
 pub(crate) const K_MOTION: &str = "motion";
 pub(crate) const K_OBSERVE_CLIENT_LOG: &str = "observe_client_log";
 pub(crate) const K_NETWORK_CHECK: &str = "network_check";
@@ -59,6 +60,7 @@ pub(crate) fn load(conn: &Connection) -> Result<Settings, StoreError> {
             K_GAME_DIR => parse(&key, raw, &mut s.game_dir),
             K_CLOSE_BEHAVIOR => parse(&key, raw, &mut s.close_behavior),
             K_TRAY_AFTER_LAUNCH => parse(&key, raw, &mut s.tray_after_launch),
+            K_THEME => parse(&key, raw, &mut s.theme),
             K_MOTION => parse(&key, raw, &mut s.motion),
             K_OBSERVE_CLIENT_LOG => parse(&key, raw, &mut s.observe_client_log),
             K_NETWORK_CHECK => parse(&key, raw, &mut s.network_check),

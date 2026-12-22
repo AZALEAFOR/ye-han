@@ -6,6 +6,7 @@ import "./styles/tokens.css";
 import "./styles/base.css";
 import "./styles/home.css";
 import "./styles/overlays.css";
+import "./styles/light.css";
 
 const root = document.getElementById("root")!;
 

@@ -7,7 +7,7 @@ import { mockProviders } from "../../src/dev/mockBackend";
 import { ProfilePicker } from "../../src/ui/ProfilePicker";
 
 const providers = mockProviders();
-const base = { note: null, sort_order: 0, created_at: 0, updated_at: 0, last_selected_at: null, last_confirmed_at: null, deleted_at: null };
+const base = { avatar_image: null, note: null, sort_order: 0, created_at: 0, updated_at: 0, last_selected_at: null, last_confirmed_at: null, deleted_at: null };
 const profiles: Profile[] = [
   { ...base, id: "a", remark: "晚枫", mode: "official", channel: null, role_platform: "android", avatar: "moon" },
   { ...base, id: "b", remark: "雾岛", mode: "official", channel: null, role_platform: "ios", avatar: "swallow" },

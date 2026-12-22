@@ -6,6 +6,7 @@
 |---|---|---|
 | 夜景插画 | `src/assets/art/night-manor.webp` | 取自已确认的首页设计稿 `visuals/01-home.png` 的绘画部分。`scripts/build-art.py` 去掉稿中的全部界面元素（标题、选择器、按钮、窗口图标），被遮挡的左侧用画面镜像重建 |
 | 分层控制图 | `src/assets/art/night-manor-map.png` | 同一脚本从插画计算：红=深度，绿=窗灯，蓝=雾可到达的区域 |
+| 白天插画（浅色模式） | `src/assets/art/day-cathedral.webp`、`day-cathedral-map.png` | 项目作者用 Codex 的图像生成工具制作，提示词见 `prompts.md`，原图是 `visuals/04-day-cathedral.png`。`scripts/build-day-art.py` 转成 WebP，并按手工描的轮廓生成分层控制图，通道含义同上一行 |
 | 信纸纹理 | `src/assets/art/parchment.webp` | 同一脚本从设计稿主按钮提取纸面，去掉文字、箭头与线框后补纹 |
 | 徽章、罗盘、羽毛、火漆信封、渠道印记 | `src/ui/icons/Brass.tsx`、`src/ui/icons/engraving/` | 原创矢量，参照 `02-components.png` 的雕版风格。渠道只用文字印记，不使用任何第三方商标图形 |
 | 线性图标 | `src/ui/icons/Icon.tsx` | 原创矢量 |
@@ -14,11 +15,12 @@
 | 宋体 | `src/assets/fonts/yehan-serif-*.woff2` | Noto Serif SC（思源宋体），SIL OFL 1.1，`npm run fonts` 子集化。许可全文在同目录 |
 | 边框、角花 | `src/styles/tokens.css` | 原创 SVG 九宫格 |
 
-设计稿由图像生成工具制作（见 `docs/superpowers/plans/visuals/prompts.md`）。本项目没有使用《第五人格》或网易的美术资源。
+设计稿和白天插画由图像生成工具制作（见 `docs/superpowers/plans/visuals/prompts.md`）。本项目没有使用《第五人格》或网易的美术资源。
 「第五人格 / IDENTITY V」只以文字形式用来说明所启动的游戏，商标归其权利人所有。
 
 重新生成插画（一次性虚拟环境，需要 pillow、numpy、opencv-python-headless）：
 
 ```powershell
 python -I scripts/build-art.py docs/superpowers/plans/visuals/01-home.png src/assets/art
+python scripts/build-day-art.py docs/superpowers/plans/visuals/04-day-cathedral.png src/assets/art
 ```

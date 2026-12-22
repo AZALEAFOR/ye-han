@@ -4819,7 +4819,7 @@ dependencies = [
 
 [[package]]
 name = "yehan"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -4840,7 +4840,7 @@ dependencies = [
 
 [[package]]
 name = "yehan-channels"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aes",
  "base64 0.22.1",
@@ -4862,7 +4862,7 @@ dependencies = [
 
 [[package]]
 name = "yehan-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -4870,7 +4870,7 @@ dependencies = [
 
 [[package]]
 name = "yehan-diag"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "regex",
  "serde",
@@ -4885,7 +4885,7 @@ dependencies = [
 
 [[package]]
 name = "yehan-mpay"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "qrcode",
  "serde",
@@ -4900,7 +4900,7 @@ dependencies = [
 
 [[package]]
 name = "yehan-platform"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "tempfile",
  "thiserror 2.0.21",
@@ -4913,7 +4913,7 @@ dependencies = [
 
 [[package]]
 name = "yehan-store"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rusqlite",
  "serde",

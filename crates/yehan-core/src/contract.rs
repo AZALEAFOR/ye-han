@@ -270,6 +270,8 @@ pub struct Profile {
     /// Meaningful for official profiles; optional for channels.
     pub role_platform: Option<RolePlatform>,
     pub avatar: AvatarKind,
+    /// The player's own picture (`data:image/webp;base64,…`), shown instead of `avatar`.
+    pub avatar_image: Option<String>,
     pub sort_order: i64,
     pub created_at: Millis,
     pub updated_at: Millis,
@@ -298,6 +300,9 @@ pub struct ProfileInput {
     pub channel: Option<ChannelId>,
     pub role_platform: Option<RolePlatform>,
     pub avatar: AvatarKind,
+    /// `None` = no own picture; an earlier one is dropped.
+    #[serde(default)]
+    pub avatar_image: Option<String>,
 }
 
 // ──────────────────────────────── selection ────────────────────────────────
@@ -331,6 +336,23 @@ pub enum MotionPref {
     Full,
 }
 
+/// The background picture of an account in 「管理账号」: a WebP as a `data:` address.
+/// Not part of [`Profile`], which goes to the page at every change.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct ProfileCard {
+    pub profile_id: ProfileId,
+    pub image: String,
+}
+
+/// Colours of 夜函's own windows.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemePref {
+    #[default]
+    Dark,
+    Light,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
     /// User-confirmed game directory (display string). `None` = auto-detect.
@@ -338,6 +360,7 @@ pub struct Settings {
     pub close_behavior: CloseBehavior,
     /// Hide to tray after the game has been started from the launcher.
     pub tray_after_launch: bool,
+    pub theme: ThemePref,
     pub motion: MotionPref,
     /// Read the game's own `log.txt` (read-only) to show client stages.
     pub observe_client_log: bool,
@@ -361,6 +384,7 @@ impl Default for Settings {
             game_dir: None,
             close_behavior: CloseBehavior::Exit,
             tray_after_launch: false,
+            theme: ThemePref::Dark,
             motion: MotionPref::System,
             observe_client_log: true,
             network_check: true,
@@ -380,6 +404,7 @@ impl Default for Settings {
 pub struct SettingsPatch {
     pub close_behavior: Option<CloseBehavior>,
     pub tray_after_launch: Option<bool>,
+    pub theme: Option<ThemePref>,
     pub motion: Option<MotionPref>,
     pub observe_client_log: Option<bool>,
     pub network_check: Option<bool>,

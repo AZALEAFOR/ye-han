@@ -355,6 +355,7 @@ impl<W: Write, S: System> Courier<W, S> {
             data_dir: s.spec.data_dir.clone(),
             remember: s.spec.remember,
             center: s.spec.center,
+            light: s.spec.light,
         };
         match self.system.start_sign_in(id, &options) {
             Ok(child) => s.child = Some(child),
@@ -740,6 +741,7 @@ mod tests {
                 data_dir: format!("dir {session}"),
                 remember: true,
                 center: (0, 0),
+                light: false,
                 running,
             })))
         }

@@ -1,7 +1,8 @@
 //! Local data store. OWNER: A05.
 //!
 //! One SQLite file `yehan.db` in the app data dir. Stores ONLY: profile remark,
-//! note, mode, channel, role platform, avatar, order, timestamps; settings.
+//! note, mode, channel, role platform, avatar (also a picture of the player's own),
+//! order, timestamps; settings.
 //! Never credentials, tokens, QR data, URLs with query strings or account ids.
 //!
 //! Safety rules
@@ -25,6 +26,10 @@
 //!   skipped with a warning (it stays in the file untouched); an unknown
 //!   `avatar` → shown as `Moon`; an unknown `role_platform` → `None`.
 //!   Neither is rewritten unless the user edits that profile.
+//! - A player's own avatar picture is a row of `meta` (`avatar:<profile id>`), next to the
+//!   built-in `avatar` it covers; its background picture is another (`card:<profile id>`).
+//!   No schema change, so 0.1.0 still opens the file for
+//!   writing and just shows the built-in one.
 //! - Remarks must be unique among live profiles of the same provider (same mode
 //!   and channel); the same remark on different channels is fine.
 //! - A failed migration returns `Err(StoreError::Db)` from `open`; the file is
@@ -98,6 +103,10 @@ pub const BACKUP_DIR: &str = "backups";
 pub const REMARK_MAX_CHARS: usize = 24;
 /// Note length limit (chars, after trim).
 pub const NOTE_MAX_CHARS: usize = 200;
+/// Longest own avatar picture as text. The page sends 256 × 256, which stays far below.
+pub const AVATAR_IMAGE_MAX: usize = 200_000;
+/// The same for the background picture of an account, sent as 1356 × 384.
+pub const CARD_IMAGE_MAX: usize = 1_500_000;
 
 const BUSY_TIMEOUT: Duration = Duration::from_secs(3);
 /// Virus scanners hold a file for a moment after it was written.
@@ -105,7 +114,8 @@ const FILE_TRIES: u32 = 10;
 const FILE_PAUSE: Duration = Duration::from_millis(100);
 const SIDE_FILES: [&str; 3] = ["-journal", "-wal", "-shm"];
 const PROFILE_COLS: &str = "id, remark, note, mode, channel, role_platform, avatar, sort_order, \
-     created_at, updated_at, last_selected_at, last_confirmed_at, deleted_at";
+     created_at, updated_at, last_selected_at, last_confirmed_at, deleted_at, \
+     (SELECT value FROM meta WHERE key = 'avatar:' || profiles.id)";
 
 /// A game client 夜函 started, see [`Store::set_running`].
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -347,6 +357,7 @@ struct RawProfile {
     last_selected_at: Option<i64>,
     last_confirmed_at: Option<i64>,
     deleted_at: Option<i64>,
+    avatar_image: Option<String>,
 }
 
 fn raw_from_row(r: &Row<'_>) -> rusqlite::Result<RawProfile> {
@@ -364,6 +375,7 @@ fn raw_from_row(r: &Row<'_>) -> rusqlite::Result<RawProfile> {
         last_selected_at: r.get(10)?,
         last_confirmed_at: r.get(11)?,
         deleted_at: r.get(12)?,
+        avatar_image: r.get(13)?,
     })
 }
 
@@ -406,6 +418,7 @@ fn to_profile(raw: RawProfile) -> Option<Profile> {
         channel,
         role_platform,
         avatar,
+        avatar_image: raw.avatar_image.filter(|i| is_picture(i, AVATAR_IMAGE_MAX)),
         sort_order: raw.sort_order,
         created_at: raw.created_at,
         updated_at: raw.updated_at,
@@ -462,7 +475,37 @@ fn next_sort_order(conn: &Connection) -> Result<i64> {
     Ok(max.map_or(0, |m| m + 1))
 }
 
+/// Save (`Some`) or drop (`None`) a picture of a profile: `avatar` or `card`.
+fn put_picture(conn: &Connection, kind: &str, id: &str, image: Option<&str>) -> Result<()> {
+    let key = format!("{kind}:{id}");
+    match image {
+        Some(image) => conn.execute(
+            "INSERT INTO meta(key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, image],
+        )?,
+        None => conn.execute("DELETE FROM meta WHERE key = ?1", [key])?,
+    };
+    Ok(())
+}
+
 // ───────────────────────── validation ─────────────────────────
+
+/// A WebP picture as a `data:` address, which is what the page makes of any picture chosen.
+fn is_picture(image: &str, longest: usize) -> bool {
+    let Some(data) = image.strip_prefix("data:image/webp;base64,") else {
+        return false;
+    };
+    let body = data.trim_end_matches('=');
+    image.len() <= longest
+        && data.len() - body.len() <= 2
+        && body
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/')
+        // "RIFF", then "EBP" of "WEBP" at byte 9.
+        && data.starts_with("UklGR")
+        && data.get(12..16) == Some("RUJQ")
+}
 
 /// Normalised, validated profile input.
 fn validate(input: ProfileInput) -> Result<ProfileInput> {
@@ -507,6 +550,13 @@ fn validate(input: ProfileInput) -> Result<ProfileInput> {
         }
         _ => {}
     }
+    if input
+        .avatar_image
+        .as_deref()
+        .is_some_and(|i| !is_picture(i, AVATAR_IMAGE_MAX))
+    {
+        return Err(StoreError::Invalid("这张头像图片用不了，请换一张。".into()));
+    }
     Ok(ProfileInput {
         remark,
         note,
@@ -514,6 +564,7 @@ fn validate(input: ProfileInput) -> Result<ProfileInput> {
         channel: input.channel,
         role_platform: input.role_platform,
         avatar: input.avatar,
+        avatar_image: input.avatar_image,
     })
 }
 
@@ -618,11 +669,21 @@ impl Store {
             &[],
         )
     }
-    /// Soft-deleted profiles (most recently removed first).
+    /// Soft-deleted profiles that can be restored (most recently removed first).
+    ///
+    /// Of several with the same provider and remark only the last one removed, and none while
+    /// a live one has them: whoever adds an account again after removing it has it back, and
+    /// `restore_profile` would refuse.
     pub fn list_removed(&self) -> Result<Vec<Profile>> {
         query_profiles(
             self.conn()?,
-            "WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC, id",
+            "WHERE deleted_at IS NOT NULL AND NOT EXISTS (
+                 SELECT 1 FROM profiles AS same
+                 WHERE same.mode = profiles.mode AND same.channel IS profiles.channel
+                     AND same.remark = profiles.remark
+                     AND (same.deleted_at IS NULL OR same.deleted_at > profiles.deleted_at
+                         OR (same.deleted_at = profiles.deleted_at AND same.id < profiles.id)))
+             ORDER BY deleted_at DESC, id",
             &[],
         )
     }
@@ -659,6 +720,7 @@ impl Store {
                 now
             ],
         )?;
+        put_picture(&tx, "avatar", &id, input.avatar_image.as_deref())?;
         let p = fetch_live(&tx, &id)?;
         tx.commit()?;
         Ok(p)
@@ -692,6 +754,7 @@ impl Store {
                 now
             ],
         )?;
+        put_picture(&tx, "avatar", id, input.avatar_image.as_deref())?;
         clear_last_refs(&tx, id, Some(input.mode))?;
         let p = fetch_live(&tx, id)?;
         tx.commit()?;
@@ -726,6 +789,7 @@ impl Store {
             channel: p.channel,
             role_platform: p.role_platform,
             avatar: p.avatar,
+            avatar_image: None,
         };
         check_duplicate(&tx, &restored, Some(id))?;
         let order = next_sort_order(&tx)?;
@@ -741,11 +805,51 @@ impl Store {
     /// the caller can remove what else belongs to them.
     pub fn purge_removed(&mut self, before: Millis) -> Result<Vec<ProfileId>> {
         self.ensure_writable()?;
-        let mut stmt = self.conn()?.prepare(
-            "DELETE FROM profiles WHERE deleted_at IS NOT NULL AND deleted_at < ?1 RETURNING id",
+        let tx = self.conn_mut()?.transaction()?;
+        let ids = {
+            let mut stmt = tx.prepare(
+                "DELETE FROM profiles WHERE deleted_at IS NOT NULL AND deleted_at < ?1 RETURNING id",
+            )?;
+            let ids = stmt.query_map([before], |r| r.get(0))?;
+            ids.collect::<rusqlite::Result<_>>()?
+        };
+        // Also those that 0.1.0, which does not know them, left behind.
+        tx.execute(
+            "DELETE FROM meta WHERE (key LIKE 'avatar:%' OR key LIKE 'card:%')
+                 AND substr(key, instr(key, ':') + 1) NOT IN (SELECT id FROM profiles)",
+            [],
         )?;
-        let ids = stmt.query_map([before], |r| r.get(0))?;
-        Ok(ids.collect::<rusqlite::Result<_>>()?)
+        tx.commit()?;
+        Ok(ids)
+    }
+    /// Background pictures of the live profiles that have one.
+    pub fn cards(&self) -> Result<Vec<ProfileCard>> {
+        let mut stmt = self.conn()?.prepare(
+            "SELECT profiles.id, meta.value FROM profiles
+             JOIN meta ON meta.key = 'card:' || profiles.id
+             WHERE deleted_at IS NULL",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(ProfileCard {
+                profile_id: r.get(0)?,
+                image: r.get(1)?,
+            })
+        })?;
+        let mut cards = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        cards.retain(|c| is_picture(&c.image, CARD_IMAGE_MAX));
+        Ok(cards)
+    }
+    /// Give a live profile a background picture, or take it away (`None`).
+    pub fn set_card(&mut self, id: &str, image: Option<&str>) -> Result<()> {
+        self.ensure_writable()?;
+        if image.is_some_and(|i| !is_picture(i, CARD_IMAGE_MAX)) {
+            return Err(StoreError::Invalid("这张背景图用不了，请换一张。".into()));
+        }
+        let tx = self.conn_mut()?.transaction()?;
+        fetch_live(&tx, id)?;
+        put_picture(&tx, "card", id, image)?;
+        tx.commit()?;
+        Ok(())
     }
     /// `ids` = full ordered list of live profile ids.
     pub fn reorder(&mut self, ids: &[ProfileId]) -> Result<()> {
@@ -909,6 +1013,9 @@ impl Store {
         }
         if let Some(v) = patch.tray_after_launch {
             kv::put(&tx, kv::K_TRAY_AFTER_LAUNCH, &v)?;
+        }
+        if let Some(v) = patch.theme {
+            kv::put(&tx, kv::K_THEME, &v)?;
         }
         if let Some(v) = patch.motion {
             kv::put(&tx, kv::K_MOTION, &v)?;
@@ -1081,6 +1188,7 @@ mod tests {
             channel: None,
             role_platform: None,
             avatar: AvatarKind::Moon,
+            avatar_image: None,
         }
     }
 

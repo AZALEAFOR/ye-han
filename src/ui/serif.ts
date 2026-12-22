@@ -13,6 +13,8 @@ export const SERIF = {
   addProfile: "添加账号",
   editProfile: "编辑账号",
   manageProfiles: "管理账号",
+  adjustAvatar: "调整头像",
+  accountCard: "账号背景",
   recentlyRemoved: "最近移除",
   commonChannels: "常用渠道",
   allChannels: "全部渠道",
@@ -32,6 +34,7 @@ export const SERIF = {
   // Settings section headings
   secGame: "游戏位置",
   secWindow: "窗口",
+  secTheme: "界面颜色",
   secMotion: "界面动效",
   secClient: "客户端",
   secData: "数据",

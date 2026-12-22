@@ -52,7 +52,7 @@ const now = () => Date.now();
 
 function mkProfile(id: string, remark: string, mode: Profile["mode"], channel: ChannelId | null, platform: Profile["role_platform"], avatar: AvatarKind, order: number, note: string | null = null): Profile {
   const t = now() - (10 - order) * 86_400_000;
-  return { id, remark, note, mode, channel, role_platform: platform, avatar, sort_order: order, created_at: t, updated_at: t, last_selected_at: null, last_confirmed_at: null, deleted_at: null };
+  return { id, remark, note, mode, channel, role_platform: platform, avatar, avatar_image: null, sort_order: order, created_at: t, updated_at: t, last_selected_at: null, last_confirmed_at: null, deleted_at: null };
 }
 
 function defaultSettings(): Settings {
@@ -60,6 +60,7 @@ function defaultSettings(): Settings {
     game_dir: null,
     close_behavior: "exit",
     tray_after_launch: false,
+    theme: "dark",
     motion: "system",
     observe_client_log: true,
     network_check: true,
@@ -92,6 +93,7 @@ function idleLogin(): LoginSnapshot {
 class MockState {
   revision = 1;
   profiles: Profile[] = [];
+  cards = new Map<string, string>();
   settings = defaultSettings();
   install = readyInstall();
   network: AppSnapshot["network"] = "online";
@@ -117,6 +119,7 @@ export function createMockBackend(): Backend {
   const params = new URLSearchParams(window.location.search);
   const scenario = params.get("scenario") ?? "multi";
   const s = new MockState();
+  if (params.get("theme") === "light") s.settings.theme = "light";
   const listeners = new Map<string, Set<Listener>>();
 
   const emit = (event: string, payload: unknown) => listeners.get(event)?.forEach((l) => l(payload));
@@ -496,14 +499,22 @@ export function createMockBackend(): Backend {
       return null;
     },
     list_profiles: () => s.profiles.filter((p) => !p.deleted_at),
-    list_removed_profiles: () => s.profiles.filter((p) => p.deleted_at).sort((a, b) => (b.deleted_at ?? 0) - (a.deleted_at ?? 0)),
+    list_removed_profiles: () =>
+      s.profiles
+        .filter((p) => p.deleted_at && !s.profiles.some((x) => (!x.deleted_at || x.deleted_at > p.deleted_at!) && x.mode === p.mode && x.channel === p.channel && x.remark === p.remark))
+        .sort((a, b) => (b.deleted_at ?? 0) - (a.deleted_at ?? 0)),
     create_profile: (a) => {
       const input = a.input as ProfileInput;
       validate(input);
-      const p: Profile = { ...mkProfile(`p-${now().toString(36)}`, input.remark.trim(), input.mode, input.channel, input.role_platform, input.avatar, s.profiles.length + 1, input.note) };
+      const p: Profile = { ...mkProfile(`p-${now().toString(36)}`, input.remark.trim(), input.mode, input.channel, input.role_platform, input.avatar, s.profiles.length + 1, input.note), avatar_image: input.avatar_image };
       s.profiles.push(p);
       emitProfiles();
       return p;
+    },
+    profile_cards: () => s.profiles.filter((p) => !p.deleted_at && s.cards.has(p.id)).map((p) => ({ profile_id: p.id, image: s.cards.get(p.id)! })),
+    set_profile_card: (a) => {
+      if (a.image) s.cards.set(a.id as string, a.image as string);
+      else s.cards.delete(a.id as string);
     },
     update_profile: (a) => {
       const input = a.input as ProfileInput;

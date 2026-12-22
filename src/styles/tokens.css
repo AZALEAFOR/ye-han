@@ -1,3 +1,4 @@
+/* The dark theme. light.css gives the same names their values for the light one. */
 :root {
   /* surfaces */
   --ink: #0d1e21;
@@ -6,16 +7,41 @@
   --raised: #192d30;
   --panel: #10252a;
   --sheet: #0f2226;
+  --panel-top: #11282c;
+  --panel-foot: #0c1d20;
+  --sheet-top: #10262a;
+  --login-toast: #20393c;
 
   /* text */
   --text: #ece6dc;
   --text-2: #a7b6b6;
   --text-3: #8a9a9b;
   --on-paper: #111516;
+  --text-strong: #f1ebe1;
+  --title-gold: #ecd9b4;
+  --brand: #e9e2d6;
+  --latin: #e4ddd1;
+  --win-icon: #f0ebe2;
+  --tab: #8f9b9b;
+  --tab-hover: #cdd2ce;
+  --sub: #a9b3b0;
+  --chev: #eae5da;
+  --second: #d8dad4;
+  --second-active: #b8935a;
+  --status: #b9bfba;
+  --status-more: #82908f;
+  --label: #93a5a6;
+  --placeholder: #7d8f90;
+  --search-icon: #c9cfcc;
+  --callout: #e9dfc9;
+  --health: #e6dcc6;
+  --log: #b9c4c3;
 
   /* brass & paper */
   --gold: #c9a46a;
   --gold-bright: #d9b981;
+  --gold-hover: #ecd4a6;
+  --gold-hover-2: #ecd3a1;
   --gold-soft: rgba(201, 164, 106, 0.42);
   --gold-faint: rgba(201, 164, 106, 0.18);
   --paper: #dbc29f;
@@ -29,6 +55,19 @@
   --warn: #e3c78a;
   --busy: #a9c6cf;
   --info: #a9c6cf;
+
+  /* the same for rgba(): lines and washes, wells, highlights on hover, shadows */
+  --gold-rgb: 201, 164, 106;
+  --gold-bright-rgb: 217, 185, 129;
+  --hair-rgb: 167, 182, 182;
+  --lift-rgb: 234, 229, 224;
+  --well-rgb: 4, 13, 15;
+  --shade-rgb: 2, 8, 10;
+  --shadow-rgb: 0, 0, 0;
+  --warn-rgb: 227, 199, 138;
+  --info-rgb: 169, 198, 207;
+  --ready-rgb: 131, 185, 158;
+  --error-rgb: 243, 188, 173;
 
   /* type: Song throughout; the UI sans is reserved for long small print */
   --serif: "Yehan Serif", "Source Han Serif SC", "Noto Serif SC", "Songti SC", "SimSun", serif;

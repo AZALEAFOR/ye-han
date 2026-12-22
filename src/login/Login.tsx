@@ -351,8 +351,8 @@ function Ring() {
   return (
     <svg className="lv__ring" width="56" height="56" viewBox="0 0 56 56" fill="none" aria-hidden="true">
       <circle cx="28" cy="28" r="24" stroke="#c9a46a" strokeOpacity=".2" />
-      <path d="M28 4a24 24 0 0124 24" stroke="#d9b981" strokeWidth="1.500" strokeLinecap="round" />
-      <path d="M33.500 20.500a9 9 0 100 15 7.200 7.200 0 010-15z" fill="#d9b981" className="lv__moon" />
+      <path d="M28 4a24 24 0 0124 24" stroke="var(--gold-bright)" strokeWidth="1.500" strokeLinecap="round" />
+      <path d="M33.500 20.500a9 9 0 100 15 7.200 7.200 0 010-15z" fill="var(--gold-bright)" className="lv__moon" />
     </svg>
   );
 }

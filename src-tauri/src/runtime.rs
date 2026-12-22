@@ -537,17 +537,19 @@ fn retarget_monitor(app: &AppHandle, exe: Option<PathBuf>, observe: bool) -> Opt
 
 /// Re-apply settings that affect running services.
 pub fn settings_changed(app: &AppHandle) {
-    let (close_to_tray, exe, observe, detected) = {
+    let (close_to_tray, light, exe, observe, detected) = {
         let state = shared(app);
         let core = state.core();
         (
             core.settings.close_behavior == CloseBehavior::Tray,
+            core.settings.theme == ThemePref::Light,
             monitor_target(&core.install),
             core.settings.observe_client_log,
             core.install_detected,
         )
     };
     desktop::set_close_to_tray(app, close_to_tray);
+    desktop::set_light(app, light);
     feed_bg(app, FlowInput::LogObserved(observe));
     if detected {
         retarget_monitor(app, exe, observe);
@@ -692,6 +694,7 @@ fn init(app: &mut tauri::App) -> Result<(), String> {
         updates,
     });
     desktop::set_close_to_tray(app.handle(), settings.close_behavior == CloseBehavior::Tray);
+    desktop::set_light(app.handle(), settings.theme == ThemePref::Light);
     Ok(())
 }
 

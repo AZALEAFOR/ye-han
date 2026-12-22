@@ -14,6 +14,7 @@ import type {
   FolderKind,
   InstallationReport,
   Profile,
+  ProfileCard,
   ProfileId,
   ProfileInput,
   RequestId,
@@ -113,6 +114,9 @@ export const api = {
   removeProfile: (id: ProfileId) => call<Profile>("remove_profile", { id }),
   restoreProfile: (id: ProfileId) => call<Profile>("restore_profile", { id }),
   reorderProfiles: (ids: ProfileId[]) => call<void>("reorder_profiles", { ids }),
+  profileCards: () => call<ProfileCard[]>("profile_cards"),
+  /** `null` takes the picture away. */
+  setProfileCard: (id: ProfileId, image: string | null) => call<void>("set_profile_card", { id, image }),
 
   // settings & install
   settings: () => call<Settings>("get_settings"),

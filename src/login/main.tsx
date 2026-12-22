@@ -7,6 +7,10 @@ import "../styles/base.css";
 import "../styles/home.css";
 import "../styles/overlays.css";
 import "./login.css";
+import "../styles/light.css";
+
+// From the address, so that the first picture of the window is already in the right colours.
+if (new URLSearchParams(location.search).get("theme") === "light") document.documentElement.dataset.theme = "light";
 
 async function port(): Promise<Port | null> {
   if (import.meta.env.DEV) {

@@ -1,13 +1,15 @@
 // 「管理账号」: reorder (buttons, Alt+↑/↓, drag), edit, remove with undo, restore recent removals.
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { api } from "../bridge/api";
 import type { Profile, ProviderInfo } from "../bridge/types";
 import { reportError } from "../state/controller";
 import { showToast } from "../state/toasts";
+import { CARD_CUT } from "./crop";
 import { Icon } from "./icons/Icon";
 import { Medallion } from "./icons/Brass";
 import { MiddleEllipsis } from "./MiddleEllipsis";
 import { Overlay } from "./Overlay";
+import { PICTURE_TYPES, PictureCropper, type PictureSource } from "./PictureCropper";
 import { SERIF } from "./serif";
 import { ownershipLine } from "./text";
 
@@ -37,12 +39,33 @@ export function ManageProfiles({
   const [removed, setRemoved] = useState<Profile[]>([]);
   const [dragId, setDragId] = useState<string | null>(null);
   const [announce, setAnnounce] = useState("");
+  const [unfolded, setUnfolded] = useState(false);
+  const removedRef = useRef<HTMLElement>(null);
+  /** Background pictures by profile. They are large, so only this sheet asks for them. */
+  const [cards, setCards] = useState<Record<string, string>>({});
+  const [card, setCard] = useState<{ profile: Profile; source: PictureSource } | null>(null);
+  const cardFile = useRef<HTMLInputElement>(null);
+  const cardOwner = useRef<Profile | null>(null);
+  const cardButton = useRef<HTMLElement | null>(null);
 
   useEffect(() => setOrder(profiles), [profiles]);
   const loadRemoved = () => api.listRemovedProfiles().then(setRemoved).catch(() => setRemoved([]));
   useEffect(() => {
     if (open) void loadRemoved();
   }, [open, profiles]);
+  const loadCards = () =>
+    api
+      .profileCards()
+      .then((list) => setCards(Object.fromEntries(list.map((c) => [c.profile_id, c.image]))))
+      .catch(() => setCards({}));
+  useEffect(() => {
+    if (!open) return;
+    setUnfolded(false);
+    void loadCards();
+  }, [open]);
+  useEffect(() => {
+    if (unfolded) removedRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [unfolded]);
 
   const commit = async (next: Profile[], moved?: Profile) => {
     const prev = order;
@@ -84,7 +107,7 @@ export function ManageProfiles({
       ids.splice(place, 0, p.id);
       await api.reorderProfiles(ids);
       if (wasCurrent) onSelect(back);
-      await loadRemoved();
+      await Promise.all([loadRemoved(), loadCards()]);
     };
     try {
       await api.removeProfile(p.id);
@@ -110,10 +133,33 @@ export function ManageProfiles({
       await api.restoreProfile(p.id);
       showToast({ text: `已恢复「${p.remark}」。`, tone: "ok" });
       void loadRemoved();
+      void loadCards();
     } catch (e) {
       reportError(e);
     }
   };
+
+  const chooseCard = (p: Profile) => {
+    cardOwner.current = p;
+    cardFile.current?.click();
+  };
+  const saveCard = async (p: Profile, image: string | null) => {
+    try {
+      await api.setProfileCard(p.id, image);
+      setCards(({ [p.id]: _, ...rest }) => (image ? { ...rest, [p.id]: image } : rest));
+    } catch (e) {
+      reportError(e);
+    }
+  };
+  const face = (p: Profile, size: number) => (
+    <>
+      <Medallion kind={p.avatar} image={p.avatar_image} size={size} />
+      <span className="mrow__text">
+        <MiddleEllipsis className="mrow__name" text={p.remark} />
+        <span className="mrow__sub">{ownershipLine(p, providers)}</span>
+      </span>
+    </>
+  );
 
   return (
     <Overlay open={open} onClose={onClose} variant="sheet" width={460} labelledBy={titleId} className="sheet manage">
@@ -126,7 +172,7 @@ export function ManageProfiles({
         </button>
       </header>
       <div className="sheet__body">
-        <p className="sheet__lead">移除只影响本机：30 天内可以恢复，之后连同保存的登录一起删除，真实账号不受影响。拖动或用上移、下移调整顺序。</p>
+        <p className="sheet__lead">移除只影响本机：30 天内可以恢复，之后连同保存的登录一起删除，真实账号不受影响。拖动，或用置顶、上移、下移调整顺序。</p>
         {order.length === 0 ? (
           <p className="empty">还没有账号档案。</p>
         ) : (
@@ -134,7 +180,7 @@ export function ManageProfiles({
             {order.map((p, i) => (
               <li
                 key={p.id}
-                className={`mrow${dragId === p.id ? " is-dragging" : ""}`}
+                className={`mrow${cards[p.id] ? " mrow--card" : ""}${dragId === p.id ? " is-dragging" : ""}`}
                 draggable={!readOnly}
                 onDragStart={(e) => {
                   setDragId(p.id);
@@ -146,6 +192,10 @@ export function ManageProfiles({
                   e.preventDefault();
                   const from = order.findIndex((x) => x.id === dragId);
                   if (from < 0) return;
+                  // Rows differ in height: past the middle, or they would change places for ever.
+                  const row = e.currentTarget.getBoundingClientRect();
+                  const past = e.clientY - (row.top + row.height / 2);
+                  if (from < i ? past < 0 : past > 0) return;
                   const next = [...order];
                   const [m] = next.splice(from, 1);
                   next.splice(i, 0, m);
@@ -170,20 +220,34 @@ export function ManageProfiles({
                   }
                 }}
               >
+                {cards[p.id] && <img className="mrow__card" src={cards[p.id]} alt="" draggable={false} />}
                 <span className="mrow__grip" aria-hidden="true">
                   <Icon name="grip" size={18} />
                 </span>
-                <Medallion kind={p.avatar} size={36} />
-                <span className="mrow__text">
-                  <MiddleEllipsis className="mrow__name" text={p.remark} />
-                  <span className="mrow__sub">{ownershipLine(p, providers)}</span>
-                </span>
+                {face(p, cards[p.id] ? 42 : 36)}
                 <span className="mrow__tools">
+                  <button type="button" id={`top-${p.id}`} className="iconbtn iconbtn--sm" aria-label={`置顶「${p.remark}」`} data-tip="置顶" disabled={readOnly || i === 0} onClick={() => move(p, -i, true)}>
+                    <Icon name="to-top" size={16} />
+                  </button>
                   <button type="button" id={`up-${p.id}`} className="iconbtn iconbtn--sm" aria-label={`上移「${p.remark}」`} data-tip="上移" disabled={readOnly || i === 0} onClick={() => move(p, -1, true)}>
                     <Icon name="chevron-up" size={16} />
                   </button>
                   <button type="button" id={`down-${p.id}`} className="iconbtn iconbtn--sm" aria-label={`下移「${p.remark}」`} data-tip="下移" disabled={readOnly || i === order.length - 1} onClick={() => move(p, 1, true)}>
                     <Icon name="chevron-down" size={16} />
+                  </button>
+                  <button
+                    type="button"
+                    className="iconbtn iconbtn--sm"
+                    aria-label={`背景图「${p.remark}」`}
+                    data-tip="背景图"
+                    disabled={readOnly}
+                    onClick={(e) => {
+                      cardButton.current = e.currentTarget;
+                      if (cards[p.id]) setCard({ profile: p, source: cards[p.id] });
+                      else chooseCard(p);
+                    }}
+                  >
+                    <Icon name="picture" size={16} />
                   </button>
                   <button type="button" className="iconbtn iconbtn--sm" aria-label={`编辑「${p.remark}」`} data-tip="编辑" disabled={readOnly} onClick={() => onEdit(p)}>
                     <Icon name="edit" size={16} />
@@ -202,30 +266,90 @@ export function ManageProfiles({
         </button>
 
         {removed.length > 0 && (
-          <section className="removed" aria-labelledby={`${titleId}-rm`}>
+          <section ref={removedRef} className="removed" aria-labelledby={`${titleId}-rm`}>
             <h3 id={`${titleId}-rm`} className="section-label">
-              {SERIF.recentlyRemoved}
+              <button
+                type="button"
+                className="removed__toggle"
+                aria-expanded={unfolded}
+                aria-controls={`${titleId}-rmlist`}
+                aria-label={`${SERIF.recentlyRemoved} ${removed.length} 个`}
+                onClick={() => setUnfolded(!unfolded)}
+              >
+                {SERIF.recentlyRemoved}
+                <span className="removed__count">{removed.length}</span>
+                <Icon name={unfolded ? "chevron-up" : "chevron-down"} size={14} />
+              </button>
             </h3>
-            <ul className="mlist mlist--removed">
-              {removed.map((p) => (
-                <li key={p.id} className="mrow mrow--removed">
-                  <Medallion kind={p.avatar} size={30} />
-                  <span className="mrow__text">
-                    <MiddleEllipsis className="mrow__name" text={p.remark} />
-                    <span className="mrow__sub">{ownershipLine(p, providers)}</span>
-                  </span>
-                  <button type="button" className="quiet" onClick={() => restore(p)} disabled={readOnly}>
-                    <Icon name="undo" size={15} />
-                    恢复
-                  </button>
-                </li>
-              ))}
-            </ul>
+            {/* Always there for aria-controls; the list itself only when unfolded. */}
+            <div id={`${titleId}-rmlist`} hidden={!unfolded}>
+              {unfolded && (
+                <ul className="mlist mlist--removed">
+                  {removed.map((p) => (
+                    <li key={p.id} className="mrow mrow--removed">
+                      <Medallion kind={p.avatar} image={p.avatar_image} size={30} />
+                      <span className="mrow__text">
+                        <MiddleEllipsis className="mrow__name" text={p.remark} />
+                        <span className="mrow__sub">{ownershipLine(p, providers)}</span>
+                      </span>
+                      <button type="button" className="quiet" onClick={() => restore(p)} disabled={readOnly}>
+                        <Icon name="undo" size={15} />
+                        恢复
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
           </section>
         )}
         <p className="sr-only" aria-live="polite">
           {announce}
         </p>
+        <input
+          ref={cardFile}
+          type="file"
+          accept={PICTURE_TYPES}
+          hidden
+          tabIndex={-1}
+          aria-hidden="true"
+          data-testid="card-file"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            // The same file can be chosen again.
+            e.target.value = "";
+            if (file && cardOwner.current) setCard({ profile: cardOwner.current, source: file });
+          }}
+        />
+        <PictureCropper
+          source={card?.source ?? null}
+          title={SERIF.accountCard}
+          cut={CARD_CUT}
+          over={card && <div className="mrow mrow--card cropper__face">{face(card.profile, 42)}</div>}
+          tools={
+            card &&
+            cards[card.profile.id] && (
+              <>
+                <button type="button" className="quiet" onClick={() => chooseCard(card.profile)}>
+                  更换图片
+                </button>
+                <button
+                  type="button"
+                  className="quiet"
+                  onClick={() => {
+                    void saveCard(card.profile, null);
+                    setCard(null);
+                  }}
+                >
+                  移除背景
+                </button>
+              </>
+            )
+          }
+          returnFocus={cardButton}
+          onClose={() => setCard(null)}
+          onDone={(image) => card && void saveCard(card.profile, image)}
+        />
       </div>
     </Overlay>
   );

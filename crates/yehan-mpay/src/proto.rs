@@ -28,6 +28,9 @@ pub struct Enter {
     pub remember: bool,
     /// Screen position (physical pixels) the login window is centred on.
     pub center: (i32, i32),
+    /// The channel login window in the colours of the light theme.
+    #[serde(default)]
+    pub light: bool,
     /// Sign in for a client that is already running instead of starting one (夜函 was
     /// closed and opened again meanwhile).
     #[serde(default)]
@@ -183,6 +186,8 @@ pub struct SignInOptions {
     pub data_dir: String,
     pub remember: bool,
     pub center: (i32, i32),
+    #[serde(default)]
+    pub light: bool,
 }
 
 pub fn to_line<T: Serialize>(value: &T) -> Vec<u8> {
@@ -207,6 +212,7 @@ mod tests {
             data_dir: r"C:\数据\accounts\x".into(),
             remember: true,
             center: (-40, 900),
+            light: true,
             running: None,
         });
         let line = to_line(&enter);

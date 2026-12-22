@@ -95,6 +95,8 @@ export interface Profile {
   channel: ChannelId | null;
   role_platform: RolePlatform | null;
   avatar: AvatarKind;
+  /** The player's own picture (`data:image/webp;base64,…`), shown instead of `avatar`. */
+  avatar_image: string | null;
   sort_order: number;
   created_at: Millis;
   updated_at: Millis;
@@ -110,6 +112,8 @@ export interface ProfileInput {
   channel: ChannelId | null;
   role_platform: RolePlatform | null;
   avatar: AvatarKind;
+  /** `null` = no own picture; an earlier one is dropped. */
+  avatar_image: string | null;
 }
 
 export interface Selection {
@@ -119,12 +123,20 @@ export interface Selection {
 }
 
 export type CloseBehavior = "exit" | "tray";
+/** Background picture of an account in 「管理账号」 (WebP as a data: address). */
+export interface ProfileCard {
+  profile_id: ProfileId;
+  image: string;
+}
+
+export type ThemePref = "dark" | "light";
 export type MotionPref = "system" | "reduced" | "full";
 
 export interface Settings {
   game_dir: string | null;
   close_behavior: CloseBehavior;
   tray_after_launch: boolean;
+  theme: ThemePref;
   motion: MotionPref;
   observe_client_log: boolean;
   network_check: boolean;
@@ -140,6 +152,7 @@ export interface Settings {
 export interface SettingsPatch {
   close_behavior?: CloseBehavior;
   tray_after_launch?: boolean;
+  theme?: ThemePref;
   motion?: MotionPref;
   observe_client_log?: boolean;
   network_check?: boolean;

@@ -96,6 +96,7 @@ pub fn host(
         WindowOptions {
             data_dir: dir.join(WEB_DIR),
             center: options.center,
+            light: options.light,
             channel: channel_ref.name.clone(),
             assets,
         },
@@ -697,6 +698,7 @@ mod tests {
             data_dir: case.dir.display().to_string(),
             remember: true,
             center: (0, 0),
+            light: false,
         };
         assert!(wanted(&options));
         prefer_scan(&options, false);

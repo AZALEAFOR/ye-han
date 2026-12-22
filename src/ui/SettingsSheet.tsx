@@ -190,6 +190,21 @@ export function SettingsSheet({
           <Switch checked={settings.tray_after_launch} onChange={(v) => patch({ tray_after_launch: v })} label="进入游戏后隐藏到托盘" />
         </section>
 
+        <section className="sset" aria-labelledby={`${titleId}-theme`}>
+          <h3 id={`${titleId}-theme`} className="sset__title serif">
+            {SERIF.secTheme}
+          </h3>
+          <Segmented
+            labelledBy={`${titleId}-theme`}
+            value={settings.theme}
+            onChange={(v) => patch({ theme: v })}
+            options={[
+              { value: "dark", label: "深色" },
+              { value: "light", label: "浅色" },
+            ]}
+          />
+        </section>
+
         <section className="sset" aria-labelledby={`${titleId}-motion`}>
           <h3 id={`${titleId}-motion`} className="sset__title serif">
             {SERIF.secMotion}
@@ -343,7 +358,7 @@ export function SettingsSheet({
               <li>夜函 — GPL-3.0-or-later</li>
               <li>标题字体：Noto Serif SC（思源宋体）子集 — SIL Open Font License 1.1，© Adobe，保留字体名称 “Source”</li>
               <li>正文字体：系统自带微软雅黑，未随应用分发</li>
-              <li>界面插画：取自本项目设计稿（内置图像生成工具生成），仅保留绘画区域</li>
+              <li>界面插画：为本项目用图像生成工具制作</li>
               <li>图标、头像与渠道印章：夜函原创线稿，不含第三方标志</li>
               <li>Tauri、React — MIT / Apache-2.0</li>
             </ul>

@@ -254,4 +254,21 @@ describe("home window", () => {
       expect((await choose.mock.results[0].value).status).toBe("running");
     });
   });
+
+  it("changes between the dark and the light theme in the settings", async () => {
+    const user = userEvent.setup();
+    const m = await load();
+    const update = vi.spyOn(m.api, "updateSettings");
+    await renderApp(m);
+    const theme = () => document.documentElement.dataset.theme;
+    expect(theme()).toBe("dark");
+    await user.click(screen.getByRole("button", { name: "设置" }));
+    const group = within(await screen.findByRole("dialog", { name: "设置" })).getByRole("radiogroup", { name: "界面颜色" });
+    await user.click(within(group).getByRole("radio", { name: "浅色" }));
+    expect(update).toHaveBeenLastCalledWith({ theme: "light" });
+    await waitFor(() => expect(theme()).toBe("light"));
+    expect(within(group).getByRole("radio", { name: "浅色" }).getAttribute("aria-checked")).toBe("true");
+    await user.click(within(group).getByRole("radio", { name: "深色" }));
+    await waitFor(() => expect(theme()).toBe("dark"));
+  });
 });

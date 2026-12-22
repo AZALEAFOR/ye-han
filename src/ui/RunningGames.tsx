@@ -12,7 +12,7 @@ import { CLIENT_STAGE, formatRunning, providerFor } from "./text";
 
 function describe(g: GameClient, profiles: Profile[], providers: ProviderInfo[]) {
   const profile = g.profile_id ? profiles.find((p) => p.id === g.profile_id) : undefined;
-  if (profile) return { name: profile.remark, art: <Medallion kind={profile.avatar} size={42} /> };
+  if (profile) return { name: profile.remark, art: <Medallion kind={profile.avatar} image={profile.avatar_image} size={42} /> };
   if (!g.provider) return { name: "其他方式启动的游戏", art: <LogoMark size={36} /> };
   const channel = g.provider.kind === "channel" ? g.provider.channel : null;
   const info = providerFor(providers, g.provider.kind, channel);

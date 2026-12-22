@@ -121,7 +121,7 @@ export function ProfilePicker(props: ProfilePickerProps) {
                       close();
                     }}
                   >
-                    <Medallion kind={p.avatar} size={42} />
+                    <Medallion kind={p.avatar} image={p.avatar_image} size={42} />
                     <span className="pitem__text">
                       <MiddleEllipsis className="pitem__name" text={p.remark} />
                       <span className="pitem__sub">
