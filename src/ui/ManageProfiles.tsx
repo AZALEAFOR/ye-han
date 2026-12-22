@@ -56,7 +56,9 @@ export function ManageProfiles({
     }
   };
 
-  const move = (p: Profile, d: number, focusSel?: string) => {
+  const button = (kind: "up" | "down" | "remove", id: string) => document.getElementById(`${kind}-${id}`) as HTMLButtonElement | null;
+
+  const move = (p: Profile, d: number, refocus = false) => {
     const i = order.indexOf(p);
     const j = i + d;
     if (j < 0 || j >= order.length) return;
@@ -64,7 +66,12 @@ export function ManageProfiles({
     next.splice(i, 1);
     next.splice(j, 0, p);
     void commit(next, p);
-    if (focusSel) requestAnimationFrame(() => document.querySelector<HTMLElement>(focusSel)?.focus());
+    if (!refocus) return;
+    // At either end of the list the pressed button is disabled: go on with the other one.
+    requestAnimationFrame(() => {
+      const [same, other] = d < 0 ? [button("up", p.id), button("down", p.id)] : [button("down", p.id), button("up", p.id)];
+      (same?.disabled ? other : same)?.focus();
+    });
   };
 
   const remove = async (p: Profile) => {
@@ -81,6 +88,9 @@ export function ManageProfiles({
     };
     try {
       await api.removeProfile(p.id);
+      const near = order[place + 1] ?? order[place - 1];
+      const focused = document.activeElement;
+      if (near && (focused === document.body || focused === button("remove", p.id))) button("remove", near.id)?.focus();
       void loadRemoved();
       showToast({
         text: `已移除「${p.remark}」，可撤销`,
@@ -169,16 +179,16 @@ export function ManageProfiles({
                   <span className="mrow__sub">{ownershipLine(p, providers)}</span>
                 </span>
                 <span className="mrow__tools">
-                  <button type="button" id={`up-${p.id}`} className="iconbtn iconbtn--sm" aria-label={`上移「${p.remark}」`} data-tip="上移" disabled={readOnly || i === 0} onClick={() => move(p, -1, `#up-${CSS.escape(p.id)}`)}>
+                  <button type="button" id={`up-${p.id}`} className="iconbtn iconbtn--sm" aria-label={`上移「${p.remark}」`} data-tip="上移" disabled={readOnly || i === 0} onClick={() => move(p, -1, true)}>
                     <Icon name="chevron-up" size={16} />
                   </button>
-                  <button type="button" id={`down-${p.id}`} className="iconbtn iconbtn--sm" aria-label={`下移「${p.remark}」`} data-tip="下移" disabled={readOnly || i === order.length - 1} onClick={() => move(p, 1, `#down-${CSS.escape(p.id)}`)}>
+                  <button type="button" id={`down-${p.id}`} className="iconbtn iconbtn--sm" aria-label={`下移「${p.remark}」`} data-tip="下移" disabled={readOnly || i === order.length - 1} onClick={() => move(p, 1, true)}>
                     <Icon name="chevron-down" size={16} />
                   </button>
                   <button type="button" className="iconbtn iconbtn--sm" aria-label={`编辑「${p.remark}」`} data-tip="编辑" disabled={readOnly} onClick={() => onEdit(p)}>
                     <Icon name="edit" size={16} />
                   </button>
-                  <button type="button" className="iconbtn iconbtn--sm iconbtn--danger" aria-label={`移除「${p.remark}」`} data-tip="移除" data-tip-align="end" disabled={readOnly} onClick={() => remove(p)}>
+                  <button type="button" id={`remove-${p.id}`} className="iconbtn iconbtn--sm iconbtn--danger" aria-label={`移除「${p.remark}」`} data-tip="移除" data-tip-align="end" disabled={readOnly} onClick={() => remove(p)}>
                     <Icon name="remove" size={16} />
                   </button>
                 </span>

@@ -48,7 +48,7 @@ export function ProfilePicker(props: ProfilePickerProps) {
       returnFocus={anchor}
       initialFocus={searchRef}
       width={360}
-      height={472}
+      height={488}
       labelledBy={titleId}
       className="panel picker"
     >

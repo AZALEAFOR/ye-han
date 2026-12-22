@@ -20,7 +20,6 @@ export function SettingsSheet({
   settings,
   install,
   app,
-  readOnly,
   onDiagnostics,
 }: {
   open: boolean;
@@ -29,22 +28,26 @@ export function SettingsSheet({
   settings: Settings;
   install: InstallationReport;
   app: AppInfo | null;
-  readOnly: boolean;
   onDiagnostics: () => void;
 }) {
   const titleId = useId();
   const controller = useController();
   const [backups, setBackups] = useState<BackupInfo[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [restoring, setRestoring] = useState<string | null>(null);
   const [licences, setLicences] = useState(false);
   const bodyRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    api
+  const loadBackups = () =>
+    void api
       .listBackups()
       .then(setBackups)
       .catch(() => setBackups([]));
+
+  useEffect(() => {
+    if (!open) return;
+    setRestoring(null);
+    loadBackups();
     if (focusSection) {
       requestAnimationFrame(() => {
         const el = bodyRef.current?.querySelector<HTMLElement>(`[data-section="${focusSection}"]`);
@@ -238,21 +241,35 @@ export function SettingsSheet({
                 <li key={b.file_name}>
                   <span className="backups__name">{formatTime(b.created_at)}</span>
                   <span className="backups__meta">
-                    {formatBytes(b.size_bytes)} · 数据版本 {b.schema_version}
+                    {restoring === b.file_name ? "会换掉现在的账号档案和设置；现在的数据会先自动备份。" : `${formatBytes(b.size_bytes)} · 数据版本 ${b.schema_version}`}
                   </span>
-                  <button
-                    type="button"
-                    className="quiet"
-                    disabled={readOnly || !!busy}
-                    onClick={() =>
-                      task(`restore-${b.file_name}`, async () => {
-                        const h = await api.restoreBackup(b.file_name);
-                        showToast({ text: h.state === "healthy" ? "已从备份恢复。" : "已恢复，部分数据需要检查。", tone: "ok" });
-                      })
-                    }
-                  >
-                    恢复
-                  </button>
+                  {/* Works on read-only data too: this is how an older 夜函 gets back to its own data. */}
+                  <span className="backups__tools">
+                    <button
+                      type="button"
+                      className="quiet"
+                      disabled={!!busy}
+                      onClick={() => {
+                        if (restoring !== b.file_name) {
+                          setRestoring(b.file_name);
+                          return;
+                        }
+                        void task("restore", async () => {
+                          const h = await controller.restoreBackup(b.file_name);
+                          setRestoring(null);
+                          loadBackups();
+                          showToast({ text: h.state === "healthy" ? "已从备份恢复。" : "已恢复，部分数据需要检查。", tone: "ok" });
+                        });
+                      }}
+                    >
+                      {restoring === b.file_name ? "确认恢复" : "恢复"}
+                    </button>
+                    {restoring === b.file_name && (
+                      <button type="button" className="quiet" disabled={!!busy} onClick={() => setRestoring(null)}>
+                        取消
+                      </button>
+                    )}
+                  </span>
                 </li>
               ))}
             </ul>
@@ -261,7 +278,6 @@ export function SettingsSheet({
             <button
               type="button"
               className="outlinebtn outlinebtn--sm"
-              disabled={readOnly}
               aria-busy={busy === "backup" || undefined}
               onClick={() =>
                 task("backup", async () => {
@@ -310,7 +326,7 @@ export function SettingsSheet({
           <h3 id={`${titleId}-diag`} className="sset__title serif">
             {SERIF.diagnostics}
           </h3>
-          <p className="sset__hint">遇到问题时查看环境、安装和网络状态，并可导出脱敏的诊断包。</p>
+          <p className="sset__hint">遇到问题时在这里查看系统、游戏和网络状态，也可以导出诊断包发给别人看；其中不含账号信息。</p>
           <div className="btnrow">
             <button type="button" className="outlinebtn outlinebtn--sm" onClick={onDiagnostics}>
               打开诊断

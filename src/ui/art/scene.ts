@@ -234,7 +234,8 @@ export async function createScene(canvas: HTMLCanvasElement, plateUrl: string, m
       target.y = y;
     },
     setRunning(on) {
-      if (on === running || disposed) return;
+      // Not started yet and staying still (reduced motion, no focus): the painting is due all the same.
+      if (disposed || (on === running && (on || shown >= INTRO_S))) return;
       running = on;
       cancelAnimationFrame(raf);
       if (on) {

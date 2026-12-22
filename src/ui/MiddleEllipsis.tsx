@@ -13,7 +13,10 @@ export function middleTruncate(text: string, fits: (s: string) => boolean): stri
     const k = (lo + hi) >> 1;
     const head = Math.ceil(k / 2);
     const tail = k - head;
-    const s = chars.slice(0, head).join("") + "…" + (tail > 0 ? chars.slice(chars.length - tail).join("") : "");
+    // A dot or space next to the ellipsis would read as part of it.
+    const start = chars.slice(0, head).join("").replace(/[\s·・.]+$/, "");
+    const end = tail > 0 ? chars.slice(chars.length - tail).join("").replace(/^[\s·・.]+/, "") : "";
+    const s = start + "…" + end;
     if (fits(s)) {
       best = s;
       lo = k + 1;

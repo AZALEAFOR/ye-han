@@ -144,10 +144,21 @@ img {
   background: rgba(201, 164, 106, 0.35);
 }
 
-/* Thin brass scrollbars */
-* {
-  scrollbar-width: thin;
-  scrollbar-color: rgba(201, 164, 106, 0.35) transparent;
+/* Slim brass scrollbars, without the system's arrow buttons */
+::-webkit-scrollbar {
+  width: 0.5rem;
+  height: 0.5rem;
+}
+::-webkit-scrollbar-thumb {
+  border: 0.125rem solid transparent;
+  border-radius: 0.25rem;
+  background: rgba(201, 164, 106, 0.38) padding-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(217, 185, 129, 0.62);
+}
+::-webkit-scrollbar-corner {
+  background: transparent;
 }
 
 /* ---------- shared buttons ---------- */

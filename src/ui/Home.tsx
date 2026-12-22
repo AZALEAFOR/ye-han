@@ -347,25 +347,23 @@ export function HealthBanner({ health, onOpenData }: { health: DataHealth; onOpe
   let tone = "warn";
   switch (health.state) {
     case "newer_version":
-      text = `档案由更新版本的夜函保存（数据版本 ${health.found}，本版支持 ${health.supported}）。当前为只读，不会修改这些数据。`;
+      text = "账号档案来自更新版本的夜函，现在只能查看。请更新夜函，或恢复以前的备份。";
       break;
     case "recovered_from_corrupt":
-      text = `档案数据无法读取，已重新建立。原文件保留为 ${health.preserved}。`;
+      text = "账号档案损坏，已重新建立。可以从备份恢复。";
       break;
     case "migrated":
       tone = "info";
-      text = `档案已升级到数据版本 ${health.to_version}，升级前已备份为 ${health.backup}。`;
+      text = "账号档案已升级，升级前的数据已备份。";
       break;
   }
   return (
     <div className={`health health--${tone}`} role="status">
       <Icon name={tone === "info" ? "info" : "alert"} size={16} className="health__icon" />
       <p className="health__text">{text}</p>
-      {health.state !== "newer_version" && (
-        <button type="button" className="quiet" onClick={onOpenData}>
-          查看数据
-        </button>
-      )}
+      <button type="button" className="quiet" onClick={onOpenData}>
+        查看数据
+      </button>
       <button type="button" className="iconbtn iconbtn--sm" aria-label="关闭提示" onClick={() => setHidden(true)}>
         <Icon name="close" size={14} />
       </button>

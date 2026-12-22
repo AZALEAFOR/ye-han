@@ -151,8 +151,19 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  margin: 0 -0.5rem;
-  padding: 0 0.5rem;
+  /* room for focus rings, and a lane for the scrollbar outside the content's edge */
+  margin: 0 -0.75rem 0 -0.5rem;
+  padding: 0 0.25rem 0 0.5rem;
+  scrollbar-gutter: stable;
+}
+/* Tips below the last row would make the body scroll, even while invisible. */
+.panel__body .avatar-opt::before {
+  top: auto;
+  bottom: calc(100% + 0.25rem);
+}
+.panel__body .crow__info::before {
+  top: 0.25rem;
+  right: calc(100% + 0.25rem);
 }
 .panel__foot {
   flex: none;
@@ -607,8 +618,18 @@
 }
 
 /* ================= form dialog ================= */
+.form-dialog__form {
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 auto;
+  min-height: 0;
+}
+.form-dialog__form > .panel__body {
+  flex: 0 1 auto;
+}
 .form {
   display: grid;
+  align-content: start;
   gap: 0.75rem;
   margin-top: 0.625rem;
   padding-bottom: 2px;
@@ -708,16 +729,12 @@ input.input:focus {
   border-radius: 50%;
 }
 .form__foot {
-  position: sticky;
-  bottom: 0;
-  margin: 0 -0.5rem;
-  padding: 0.625rem 0.5rem 2px;
-  background: linear-gradient(180deg, rgba(13, 31, 34, 0), #0d1f22 34%);
+  flex: none;
   display: flex;
   justify-content: flex-end;
   align-items: center;
   gap: 0.5rem;
-  padding-top: 0.375rem;
+  padding: 0.625rem 0 2px;
 }
 
 /* segmented */
@@ -896,6 +913,11 @@ input.input:focus {
   align-items: center;
   gap: 0.5rem;
 }
+/* text buttons start where the text above them does */
+.sset .btnrow > .quiet:first-child,
+.about > .quiet {
+  margin-left: -0.5rem;
+}
 .pathcard {
   display: grid;
   gap: 0.375rem;
@@ -923,6 +945,7 @@ input.input:focus {
 .pathcard__path,
 .kv__path {
   display: block;
+  font-weight: 400;
   font-family: "Cascadia Mono", Consolas, var(--sans);
   font-size: 0.7812rem;
   line-height: 1.125rem;
@@ -958,9 +981,11 @@ input.input:focus {
   font-size: 0.75rem;
   color: var(--text-3);
 }
-.backups .quiet {
+.backups__tools {
   grid-row: 1 / span 2;
   grid-column: 2;
+  display: flex;
+  align-items: center;
 }
 .about__brand {
   display: flex;
@@ -1082,6 +1107,7 @@ input.input:focus {
   border: 1px solid rgba(167, 182, 182, 0.2);
   background: rgba(2, 8, 10, 0.55);
   font-family: "Cascadia Mono", Consolas, monospace;
+  font-weight: 400;
   font-size: 0.7188rem;
   line-height: 1.0625rem;
   color: #b9c4c3;
@@ -1113,5 +1139,6 @@ input.input:focus {
 }
 .chooser .is-back {
   order: -1;
+  margin: 0 0.375rem 0 0;
   transform: scaleX(-1);
 }

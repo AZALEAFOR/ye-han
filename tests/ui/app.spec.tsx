@@ -127,6 +127,55 @@ describe("home window", () => {
     });
   });
 
+  it("keeps the keyboard in the account list when a row goes away or reaches the end", async () => {
+    await inScenario("multi", async (user) => {
+      await user.click(await screen.findByRole("button", { name: "管理账号" }));
+      const manage = await screen.findByRole("dialog", { name: "管理账号" });
+      within(manage).getByRole("button", { name: "移除「雾岛」" }).focus();
+      await user.keyboard("{Enter}");
+      await waitFor(() => expect(within(manage).queryByRole("button", { name: "移除「雾岛」" })).toBeNull());
+      await waitFor(() => expect(document.activeElement).toBe(within(manage).getByRole("button", { name: "移除「来信」" })));
+      within(manage).getByRole("button", { name: "上移「来信」" }).focus();
+      await user.keyboard("{Enter}");
+      await waitFor(() => expect(document.activeElement).toBe(within(manage).getByRole("button", { name: "下移「来信」" })));
+      // Nothing behind the layer can take the focus.
+      screen.getByRole("button", { name: "继续登录" }).focus();
+      expect(document.activeElement).toBe(manage);
+    });
+  });
+
+  it("takes the player to the first field that needs attention", async () => {
+    await inScenario("multi", async (user) => {
+      await user.click(await screen.findByRole("button", { name: "添加账号" }));
+      const dialog = await screen.findByRole("dialog", { name: "添加账号" });
+      await user.type(within(dialog).getByLabelText("备注名"), "新号");
+      await user.click(within(dialog).getByRole("button", { name: "保存" }));
+      await within(dialog).findByText(/请选择角色所在平台/);
+      await waitFor(() => expect(document.activeElement).toBe(within(dialog).getByRole("radio", { name: "安卓" })));
+      await user.click(within(dialog).getByRole("radio", { name: "渠道服" }));
+      expect(within(dialog).queryByText(/请选择角色所在平台/)).toBeNull();
+    });
+  });
+
+  it("asks before a backup replaces the data, and works on read-only data", async () => {
+    await inScenario("multi&health=newer", async (user, m) => {
+      const restore = vi.spyOn(m.api, "restoreBackup");
+      await screen.findByText(/现在只能查看/);
+      await user.click(screen.getByRole("button", { name: "设置" }));
+      const sheet = await screen.findByRole("dialog", { name: "设置" });
+      const first = async () => (await within(sheet).findAllByRole("button", { name: "恢复" }))[0];
+      await user.click(await first());
+      await within(sheet).findByText(/会换掉现在的账号档案和设置/);
+      await user.click(within(sheet).getByRole("button", { name: "取消" }));
+      expect(within(sheet).queryByRole("button", { name: "确认恢复" })).toBeNull();
+      expect(restore).not.toHaveBeenCalled();
+      await user.click(await first());
+      await user.click(within(sheet).getByRole("button", { name: "确认恢复" }));
+      await waitFor(() => expect(restore).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(screen.queryByText(/现在只能查看/)).toBeNull());
+    });
+  });
+
   it("a cancelled login can be dismissed and leaves the account actions in place", async () => {
     await inScenario("cancelled", async (user, m) => {
       const cancel = vi.spyOn(m.api, "cancelLogin");

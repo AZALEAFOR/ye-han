@@ -242,7 +242,6 @@ export function App({ store = defaultStore }: { store?: Store }) {
           settings={settings}
           install={snapshot.install}
           app={state.app}
-          readOnly={readOnly}
           onDiagnostics={() => setDiag(true)}
         />
         <Diagnostics open={diag} onClose={() => setDiag(false)} />

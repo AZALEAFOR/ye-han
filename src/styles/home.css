@@ -112,15 +112,14 @@
   position: absolute;
   z-index: 5;
   top: var(--bar-h);
-  bottom: 0;
+  /* ends above the status line: a long notice scrolls instead of running under it */
+  bottom: 3.1875rem;
   left: var(--col-left);
   width: var(--col-w);
-  padding-bottom: 3rem;
   display: flex;
   flex-direction: column;
   overflow-x: hidden;
   overflow-y: auto;
-  scrollbar-width: none;
   /* room for focus rings inside the scroll box */
   margin: 0 -0.375rem;
   padding-left: 0.375rem;
@@ -688,6 +687,18 @@
 .health ~ .tabs {
   margin-top: 1rem;
 }
+.health ~ .selector {
+  margin-top: 0.875rem;
+}
+.health ~ .action {
+  margin-top: 1.25rem;
+}
+/* no room for the banner, the title and a login message: the message matters most */
+@media (max-height: 540px) {
+  .column:has(> .health):has(.notice, .sealcard) .hero {
+    display: none;
+  }
+}
 
 /* boot failure */
 .bootfail {
@@ -750,8 +761,10 @@
 .toast__text {
   flex: 1;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 .toast__action {
+  flex: none;
   height: 1.75rem;
   padding: 0 0.625rem;
   border-radius: 0.25rem;
@@ -773,6 +786,10 @@ body:has(> .layer--sheet) .toasts {
   max-width: 21rem;
   align-items: flex-start;
 }
+/* a dialog over a sheet, such as 编辑账号 */
+body:has(> .layer--sheet):has(> .layer.is-centered) .toasts {
+  max-width: max(11rem, calc(50vw - 18rem));
+}
 
 /* ================= compact single column: narrow or short windows ================= */
 @media (max-width: 699px), (max-height: 439px) {
@@ -783,12 +800,12 @@ body:has(> .layer--sheet) .toasts {
     background: radial-gradient(26rem 26rem at 100% -4rem, #1a3338, transparent 70%), var(--ink);
   }
   .column {
+    bottom: 0;
     left: 0;
     right: 0;
     width: auto;
     margin: 0;
     padding: 0 max(1.25rem, calc(50% - 10rem)) 3.75rem;
-    scrollbar-width: thin;
   }
   .column::-webkit-scrollbar {
     display: initial;

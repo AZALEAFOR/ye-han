@@ -111,7 +111,7 @@ export function Diagnostics({ open, onClose }: { open: boolean; onClose: () => v
                 </li>
               ))}
             </ul>
-            <h3 className="section-label">最近日志（已脱敏）</h3>
+            <h3 className="section-label">最近日志（已去除个人信息）</h3>
             <pre className="logbox" ref={showNewest} tabIndex={0} aria-label="最近日志">
               {r.recent.length === 0 ? "（暂无）" : r.recent.map((l) => `${logTime(l.at)}  ${l.level.padEnd(5)} ${l.target}  ${l.message}`).join("\n")}
             </pre>
@@ -126,7 +126,7 @@ export function Diagnostics({ open, onClose }: { open: boolean; onClose: () => v
             打开日志目录
           </button>
         </div>
-        <p className="sset__hint">诊断包不包含档案数据库，路径与账号相关内容已脱敏。</p>
+        <p className="sset__hint">诊断包不含账号档案，路径和账号信息已去除。</p>
       </div>
     </Overlay>
   );

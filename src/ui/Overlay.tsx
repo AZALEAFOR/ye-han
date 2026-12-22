@@ -7,12 +7,12 @@ import { dismissPassingToasts } from "../state/toasts";
 import { rootUnit } from "./scale";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 
-type Layer = { id: number; close: () => void };
+type Layer = { id: number; close: () => void; panel: RefObject<HTMLElement | null> };
 const stack: Layer[] = [];
 let nextId = 1;
 let installed = false;
 
-function installEscape() {
+function installKeys() {
   if (installed || typeof document === "undefined") return;
   installed = true;
   document.addEventListener(
@@ -27,21 +27,28 @@ function installEscape() {
     },
     true,
   );
+  // The focused button may vanish with its row or become disabled; Tab then starts from the
+  // page and would walk into the window behind the layer.
+  document.addEventListener("focusin", (e) => {
+    const panel = stack[stack.length - 1]?.panel.current;
+    const el = e.target as Element;
+    if (panel && !panel.contains(el) && !el.closest(".toasts")) panel.focus({ preventScroll: true });
+  });
 }
 
-export function useLayer(active: boolean, close: () => void) {
+export function useLayer(active: boolean, close: () => void, panel: RefObject<HTMLElement | null>) {
   const closeRef = useRef(close);
   closeRef.current = close;
   useEffect(() => {
     if (!active) return;
-    installEscape();
-    const layer = { id: nextId++, close: () => closeRef.current() };
+    installKeys();
+    const layer = { id: nextId++, close: () => closeRef.current(), panel };
     stack.push(layer);
     return () => {
       const i = stack.findIndex((l) => l.id === layer.id);
       if (i >= 0) stack.splice(i, 1);
     };
-  }, [active]);
+  }, [active, panel]);
 }
 
 export function motionReduced(): boolean {
@@ -78,7 +85,7 @@ export function Overlay(props: OverlayProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const opener = useRef<HTMLElement | null>(null);
 
-  useLayer(open, onClose);
+  useLayer(open, onClose, panelRef);
 
   // Mount / unmount with exit animation; focus returns as soon as closing starts.
   useEffect(() => {

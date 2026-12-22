@@ -2,7 +2,7 @@
 // explicit notice actions do. All errors surface as CommandError.message toasts.
 import { createContext, useContext, useSyncExternalStore } from "react";
 import { api, toCommandError } from "../bridge/api";
-import type { AppSnapshot, ChannelId, InstallationReport, Profile, ServerMode, UserAction } from "../bridge/types";
+import type { AppSnapshot, ChannelId, DataHealth, InstallationReport, Profile, ServerMode, UserAction } from "../bridge/types";
 import { providerFor } from "../ui/text";
 import { showToast } from "./toasts";
 import { store, type Store } from "./store";
@@ -132,6 +132,13 @@ export class Controller {
       reportError(e);
       return null;
     }
+  }
+
+  /** The restored data may be healthy where the current one was read-only: the banner follows. */
+  async restoreBackup(fileName: string): Promise<DataHealth> {
+    const health = await api.restoreBackup(fileName);
+    this.s.set({ health });
+    return health;
   }
 
   async redetect(): Promise<InstallationReport | null> {

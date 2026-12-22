@@ -51,6 +51,7 @@ export function ProfileDialog({
   const composing = useRef(false);
   const remarkRef = useRef<HTMLInputElement>(null);
   const channelBtn = useRef<HTMLButtonElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
 
   useEffect(() => {
     if (!state) return;
@@ -64,6 +65,8 @@ export function ProfileDialog({
     setErrors({});
     setSaving(false);
   }, [state]);
+
+  const clearError = (...fields: string[]) => setErrors((er) => ({ ...er, ...Object.fromEntries(fields.map((f) => [f, null])) }));
 
   const validate = (): Record<string, string | null> => {
     const r = remark.trim();
@@ -79,7 +82,11 @@ export function ProfileDialog({
     if (composing.current || saving || !state) return;
     const errs = validate();
     setErrors(errs);
-    if (Object.values(errs).some(Boolean)) return;
+    if (Object.values(errs).some(Boolean)) {
+      // Go to the first problem: it may be scrolled out of view.
+      requestAnimationFrame(() => formRef.current?.querySelector<HTMLElement>(".has-error :is(input, button:not([tabindex='-1']))")?.focus());
+      return;
+    }
     const input: ProfileInput = {
       remark: remark.trim(),
       note: note.trim() || null,
@@ -144,135 +151,150 @@ export function ProfileDialog({
         </button>
       </header>
       <form
-        className="panel__body form"
+        ref={formRef}
+        className="form-dialog__form"
         noValidate
         onSubmit={(e) => {
           e.preventDefault();
           void submit();
         }}
       >
-        <p className="form__lead">
-          备注只保存在本机。
-          {mode === "channel" ? "渠道账号在该渠道自己的登录页里登录，夜函不保存密码。" : "账号密码在网易的登录窗口里输入，夜函不接触。官服的安卓与 iOS 角色互不相通。"}
-        </p>
-        <Field label="备注名" htmlFor={remarkId} error={errors.remark}>
-          <input
-            ref={remarkRef}
-            id={remarkId}
-            className="input"
-            value={remark}
-            maxLength={40}
-            autoComplete="off"
-            placeholder="例如：晚枫"
-            aria-invalid={!!errors.remark || undefined}
-            onChange={(e) => setRemark(e.target.value)}
-            {...imeGuard}
-          />
-        </Field>
-        <Field label="说明" htmlFor={noteId} optional error={errors.note}>
-          <input
-            id={noteId}
-            className="input"
-            value={note}
-            autoComplete="off"
-            placeholder="例如：主号，常玩监管者"
-            onChange={(e) => setNote(e.target.value)}
-            {...imeGuard}
-          />
-        </Field>
-        <div className="form__row">
-          <Field label="服务器" id={`${titleId}-mode`}>
-            <Segmented
-              labelledBy={`${titleId}-mode`}
-              value={mode}
-              onChange={(m) => setMode(m)}
-              options={[
-                { value: "official", label: "官服" },
-                { value: "channel", label: "渠道服" },
-              ]}
+        <div className="panel__body form">
+          <p className="form__lead">
+            备注只保存在本机。
+            {mode === "channel" ? "渠道账号在该渠道自己的登录页里登录，夜函不保存密码。" : "账号密码在网易的登录窗口里输入，夜函不接触。官服的安卓与 iOS 角色互不相通。"}
+          </p>
+          <Field label="备注名" htmlFor={remarkId} error={errors.remark}>
+            <input
+              ref={remarkRef}
+              id={remarkId}
+              className="input"
+              value={remark}
+              maxLength={40}
+              autoComplete="off"
+              placeholder="例如：晚枫"
+              aria-invalid={!!errors.remark || undefined}
+              onChange={(e) => {
+                setRemark(e.target.value);
+                clearError("remark");
+              }}
+              {...imeGuard}
             />
           </Field>
-          <Field label="角色平台" id={`${titleId}-pf`} optional={mode === "channel"} error={errors.platform}>
-            <Segmented
-              labelledBy={`${titleId}-pf`}
-              value={platform}
-              invalid={!!errors.platform}
-              onChange={(v) => setPlatform(v === platform && mode === "channel" ? null : v)}
-              options={[
-                { value: "android", label: "安卓" },
-                { value: "ios", label: "iOS" },
-              ]}
+          <Field label="说明" htmlFor={noteId} optional error={errors.note}>
+            <input
+              id={noteId}
+              className="input"
+              value={note}
+              autoComplete="off"
+              placeholder="例如：主号，常玩监管者"
+              onChange={(e) => {
+                setNote(e.target.value);
+                clearError("note");
+              }}
+              {...imeGuard}
             />
           </Field>
-        </div>
-        {mode === "channel" && (
-          <Field label="渠道" id={`${titleId}-ch`} error={errors.channel}>
-            <button
-              ref={channelBtn}
-              type="button"
-              className={`input input--button${errors.channel ? " is-invalid" : ""}`}
-              aria-labelledby={`${titleId}-ch`}
-              aria-haspopup="dialog"
-              onClick={() => setChooser(true)}
-            >
-              {channelInfo ? (
-                <>
-                  <MonogramSeal text={channelInfo.monogram} size={24} />
-                  <span>{channelName(providers, channel)}</span>
-                </>
-              ) : (
-                <span className="input__placeholder">选择渠道</span>
-              )}
-              <Icon name="chevron-down" size={16} className="input__chev" />
-            </button>
-          </Field>
-        )}
-        <Field label="头像" id={`${titleId}-av`}>
-          <div
-            className="avatars"
-            role="radiogroup"
-            aria-labelledby={`${titleId}-av`}
-            onKeyDown={(e) => {
-              const i = AVATAR_KINDS.indexOf(avatar);
-              const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : e.key === "ArrowDown" ? 5 : e.key === "ArrowUp" ? -5 : 0;
-              if (!d) return;
-              e.preventDefault();
-              const n = AVATAR_KINDS[(i + d + AVATAR_KINDS.length) % AVATAR_KINDS.length];
-              setAvatar(n);
-              (e.currentTarget.querySelector(`[data-kind="${n}"]`) as HTMLElement | null)?.focus();
-            }}
-          >
-            {AVATAR_KINDS.map((k) => (
+          <div className="form__row">
+            <Field label="服务器" id={`${titleId}-mode`}>
+              <Segmented
+                labelledBy={`${titleId}-mode`}
+                value={mode}
+                onChange={(m) => {
+                  setMode(m);
+                  clearError("channel", "platform");
+                }}
+                options={[
+                  { value: "official", label: "官服" },
+                  { value: "channel", label: "渠道服" },
+                ]}
+              />
+            </Field>
+            <Field label="角色平台" id={`${titleId}-pf`} optional={mode === "channel"} error={errors.platform}>
+              <Segmented
+                labelledBy={`${titleId}-pf`}
+                value={platform}
+                invalid={!!errors.platform}
+                onChange={(v) => {
+                  setPlatform(v === platform && mode === "channel" ? null : v);
+                  clearError("platform");
+                }}
+                options={[
+                  { value: "android", label: "安卓" },
+                  { value: "ios", label: "iOS" },
+                ]}
+              />
+            </Field>
+          </div>
+          {mode === "channel" && (
+            <Field label="渠道" id={`${titleId}-ch`} error={errors.channel}>
               <button
-                key={k}
+                ref={channelBtn}
                 type="button"
-                role="radio"
-                data-kind={k}
-                aria-checked={avatar === k}
-                aria-label={AVATAR_LABEL[k]}
-                data-tip={AVATAR_LABEL[k]}
-                tabIndex={avatar === k ? 0 : -1}
-                className={`avatar-opt${avatar === k ? " is-on" : ""}`}
-                onClick={() => setAvatar(k)}
+                className={`input input--button${errors.channel ? " is-invalid" : ""}`}
+                aria-labelledby={`${titleId}-ch`}
+                aria-haspopup="dialog"
+                onClick={() => setChooser(true)}
               >
-                <Medallion kind={k} size={40} />
+                {channelInfo ? (
+                  <>
+                    <MonogramSeal text={channelInfo.monogram} size={24} />
+                    <span>{channelName(providers, channel)}</span>
+                  </>
+                ) : (
+                  <span className="input__placeholder">选择渠道</span>
+                )}
+                <Icon name="chevron-down" size={16} className="input__chev" />
               </button>
-            ))}
-          </div>
-        </Field>
-        {editing && (
-          <div className="savedlogin">
-            <span className="savedlogin__text">
-              <span className="savedlogin__label">保存的登录</span>
-              <span className="savedlogin__hint">
-                {editing.mode === "channel" ? "渠道登录成功后得到的凭据，加密保存在本机。" : "登录窗口勾选「记住账号」后，由网易的组件保存在本机。"}
+            </Field>
+          )}
+          <Field label="头像" id={`${titleId}-av`}>
+            <div
+              className="avatars"
+              role="radiogroup"
+              aria-labelledby={`${titleId}-av`}
+              onKeyDown={(e) => {
+                const i = AVATAR_KINDS.indexOf(avatar);
+                const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : e.key === "ArrowDown" ? 5 : e.key === "ArrowUp" ? -5 : 0;
+                if (!d) return;
+                e.preventDefault();
+                const n = AVATAR_KINDS[(i + d + AVATAR_KINDS.length) % AVATAR_KINDS.length];
+                setAvatar(n);
+                (e.currentTarget.querySelector(`[data-kind="${n}"]`) as HTMLElement | null)?.focus();
+              }}
+            >
+              {AVATAR_KINDS.map((k) => (
+                <button
+                  key={k}
+                  type="button"
+                  role="radio"
+                  data-kind={k}
+                  aria-checked={avatar === k}
+                  aria-label={AVATAR_LABEL[k]}
+                  data-tip={AVATAR_LABEL[k]}
+                  tabIndex={avatar === k ? 0 : -1}
+                  className={`avatar-opt${avatar === k ? " is-on" : ""}`}
+                  onClick={() => setAvatar(k)}
+                >
+                  <Medallion kind={k} size={40} />
+                </button>
+              ))}
+            </div>
+          </Field>
+          {editing && (
+            <div className="savedlogin">
+              <span className="savedlogin__text">
+                <span className="savedlogin__label">保存的登录</span>
+                <span className="savedlogin__hint">
+                  {editing.mode === "channel" ? "渠道登录成功后得到的凭据，加密保存在本机。" : "登录窗口勾选「记住账号」后，由网易的组件保存在本机。"}
+                </span>
               </span>
-            </span>
-            <button type="button" className="quiet" onClick={() => void forget()}>
-              清除
-            </button>
-          </div>
-        )}
+              <button type="button" className="quiet" onClick={() => void forget()}>
+                清除
+              </button>
+            </div>
+          )}
+        </div>
         <div className="form__foot">
           <button type="button" className="quiet quiet--lg" onClick={onClose}>
             取消
@@ -292,7 +314,7 @@ export function ProfileDialog({
         current={channel}
         onChoose={(c) => {
           setChannel(c);
-          setErrors((er) => ({ ...er, channel: null }));
+          clearError("channel");
         }}
         onDetails={onShowDetails}
       />

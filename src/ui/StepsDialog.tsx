@@ -73,8 +73,13 @@ export function StepsDialog({ provider, onClose }: { provider: ProviderInfo | nu
                 </ul>
               </>
             )}
-            <h3 className="section-label">适用范围</h3>
-            <p className="steps__note">{applicabilityText(p.applicability)}</p>
+            {/* What a confirmed channel rests on is a file name: nothing a player could use. */}
+            {p.applicability.state !== "confirmed" && (
+              <>
+                <h3 className="section-label">适用范围</h3>
+                <p className="steps__note">{applicabilityText(p.applicability)}</p>
+              </>
+            )}
           </div>
         </>
       )}

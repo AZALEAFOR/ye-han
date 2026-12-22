@@ -201,14 +201,15 @@ function Form({ view, pressed, reply, cooldowns }: BodyProps & { view: Extract<V
   const [values, setValues] = useState(() => Object.fromEntries(view.fields.map((f) => [f.id, f.value])));
   const [missing, setMissing] = useState<string | null>(null);
   const first = view.fields.find((f) => !f.value)?.id ?? view.fields[0]?.id;
+  const empty = view.fields.find((f) => f.id === missing);
   const all = () => view.fields.map((f): [string, string] => [f.id, values[f.id] ?? ""]);
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (pressed) return;
-    const empty = view.fields.find((f) => !values[f.id]?.trim());
-    setMissing(empty?.id ?? null);
-    if (empty) document.getElementsByName(empty.id)[0]?.focus();
+    const next = view.fields.find((f) => !values[f.id]?.trim());
+    setMissing(next?.id ?? null);
+    if (next) document.getElementsByName(next.id)[0]?.focus();
     else reply("submit", all());
   };
 
@@ -232,7 +233,7 @@ function Form({ view, pressed, reply, cooldowns }: BodyProps & { view: Extract<V
           />
         ))}
         <p className="field__error lv__error" role="alert">
-          {view.error}
+          {empty ? `请填写${empty.label}。` : view.error}
         </p>
         <button type="submit" className="goldbtn lv__submit" aria-busy={pressed === "submit" || undefined}>
           <span>{pressed === "submit" ? "正在登录" : view.submit}</span>
@@ -292,7 +293,6 @@ function FormField({
         />
         {button && <CodeButton button={button} until={until} pressed={pressed} onClick={() => onButton(button.action)} />}
       </div>
-      {missing && <p className="field__error">请填写{field.label}。</p>}
     </div>
   );
 }
