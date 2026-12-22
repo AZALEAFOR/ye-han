@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { mockProviders } from "../../src/dev/mockBackend";
 import { ChannelChooser } from "../../src/ui/ChannelChooser";
 import { searchChannels } from "../../src/ui/search";
 
 const providers = mockProviders();
+const channelCount = 14;
 const names = (q: string) => searchChannels(providers, q).map((p) => p.display_name);
 
 afterEach(cleanup);
@@ -42,8 +43,7 @@ describe("channel chooser", () => {
     expect(screen.getByRole("button", { name: "返回全部" })).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "清除搜索" }));
     expect((search as HTMLInputElement).value).toBe("");
-    expect(screen.getByText("最近使用")).toBeTruthy();
-    expect(screen.getAllByText("全部渠道").length).toBeGreaterThan(0);
+    expect(screen.getByRole("list", { name: "常用渠道" })).toBeTruthy();
   });
 
   it("filters case-insensitively and Enter picks the first match", async () => {
@@ -56,9 +56,16 @@ describe("channel chooser", () => {
     expect(onChoose).toHaveBeenCalledWith("huawei");
   });
 
-  it("without history lists all channels directly", () => {
-    render(<ChannelChooser open onClose={() => {}} providers={providers} recent={[]} current={null} onChoose={() => {}} onDetails={() => {}} variant="dialog" />);
-    expect(screen.queryByText("最近使用")).toBeNull();
-    expect(screen.getByRole("button", { name: "果盘" })).toBeTruthy();
+  it("shows six tiles, last used first, and turns to the full list and back", async () => {
+    const user = userEvent.setup();
+    render(<ChannelChooser open onClose={() => {}} providers={providers} recent={["guopan"]} current={null} onChoose={() => {}} onDetails={() => {}} variant="dialog" />);
+    const tiles = within(screen.getByRole("list", { name: "常用渠道" })).getAllByRole("button");
+    expect(tiles[0].textContent).toContain("果盘");
+    expect(tiles.length).toBe(Math.min(6, channelCount));
+    await user.click(screen.getByRole("button", { name: "全部渠道" }));
+    const all = within(screen.getByRole("list", { name: "全部渠道" }));
+    expect(all.getAllByRole("listitem").length).toBe(channelCount);
+    await user.click(screen.getByRole("button", { name: "常用渠道" }));
+    expect(screen.queryByRole("list", { name: "全部渠道" })).toBeNull();
   });
 });

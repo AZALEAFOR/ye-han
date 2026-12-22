@@ -1,4 +1,5 @@
-// 「选择渠道」: anchored chooser (03-channel.png). Recent (≤6, two columns) then all channels.
+// 「选择渠道」: anchored chooser (03-channel.png). Six tiles: the channels used last, topped up
+// from the catalog's order; 「全部渠道」 turns to the full list.
 // Choosing only updates the selection; it never opens a browser or starts a login.
 import { useId, useMemo, useRef, useState, type RefObject } from "react";
 import type { ChannelId, ProviderInfo } from "../bridge/types";
@@ -32,23 +33,20 @@ export function ChannelChooser(props: ChannelChooserProps) {
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
-  const allRef = useRef<HTMLDivElement>(null);
+  const [listAll, setListAll] = useState(false);
 
   const channels = useMemo(() => providers.filter((p) => p.provider.kind === "channel"), [providers]);
-  const recentItems = useMemo(
-    () =>
-      recent
-        .map((c) => channels.find((p) => channelOf(p) === c))
-        .filter((p): p is ProviderInfo => !!p)
-        .slice(0, 6),
-    [recent, channels],
-  );
+  const tiles = useMemo(() => {
+    const used = recent.map((c) => channels.find((p) => channelOf(p) === c)).filter((p): p is ProviderInfo => !!p);
+    return [...new Set([...used, ...channels])].slice(0, 6);
+  }, [recent, channels]);
   const results = useMemo(() => searchChannels(providers, query), [providers, query]);
   const searching = query.trim().length > 0;
 
   const close = () => {
     onClose();
     setQuery("");
+    setListAll(false);
   };
   const choose = (p: ProviderInfo) => {
     const c = channelOf(p);
@@ -56,11 +54,12 @@ export function ChannelChooser(props: ChannelChooserProps) {
     onChoose(c);
     close();
   };
-  const showAll = () => {
+  const show = (all: boolean) => {
     setQuery("");
+    setListAll(all);
     requestAnimationFrame(() => {
-      allRef.current?.scrollIntoView?.({ block: "start", behavior: "smooth" });
-      allRef.current?.querySelector<HTMLElement>("[data-nav]")?.focus({ preventScroll: true });
+      bodyRef.current?.scrollTo?.({ top: 0 });
+      bodyRef.current?.querySelector<HTMLElement>("[data-nav]")?.focus({ preventScroll: true });
     });
   };
 
@@ -154,7 +153,7 @@ export function ChannelChooser(props: ChannelChooserProps) {
                 >
                   清除搜索
                 </button>
-                <button type="button" className="quiet" onClick={showAll}>
+                <button type="button" className="quiet" onClick={() => show(true)}>
                   返回全部
                 </button>
               </div>
@@ -164,49 +163,38 @@ export function ChannelChooser(props: ChannelChooserProps) {
               {results.map(row)}
             </ul>
           )
+        ) : listAll ? (
+          <ul className="clist" aria-label={SERIF.allChannels}>
+            {channels.map(row)}
+          </ul>
         ) : (
-          <>
-            {recentItems.length > 0 && (
-              <section aria-labelledby={`${titleId}-recent`}>
-                <h3 id={`${titleId}-recent`} className="section-label">
-                  {SERIF.recentChannels}
-                </h3>
-                <ul className="cgrid">
-                  {recentItems.map((p) => {
-                    const c = channelOf(p);
-                    return (
-                      <li key={p.id}>
-                        <button
-                          type="button"
-                          data-nav
-                          data-cols="2"
-                          className={`citem citem--tile${c === current ? " is-current" : ""}`}
-                          aria-current={c === current || undefined}
-                          onClick={() => choose(p)}
-                        >
-                          <MonogramSeal text={p.monogram} size={30} />
-                          <span className="citem__name">{p.display_name}</span>
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </section>
-            )}
-            <section ref={allRef} aria-labelledby={`${titleId}-all`}>
-              <h3 id={`${titleId}-all`} className="section-label">
-                {SERIF.allChannels}
-              </h3>
-              <ul className="clist">{channels.map(row)}</ul>
-            </section>
-          </>
+          <ul className="cgrid" aria-label={SERIF.commonChannels}>
+            {tiles.map((p) => {
+              const c = channelOf(p);
+              return (
+                <li key={p.id}>
+                  <button
+                    type="button"
+                    data-nav
+                    data-cols="2"
+                    className={`citem citem--tile${c === current ? " is-current" : ""}`}
+                    aria-current={c === current || undefined}
+                    onClick={() => choose(p)}
+                  >
+                    <MonogramSeal text={p.monogram} size={30} />
+                    <span className="citem__name">{p.display_name}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
         )}
       </div>
-      {!searching && recentItems.length > 0 && (
+      {!searching && (
         <footer className="panel__foot panel__foot--rule">
-          <button type="button" className="quiet quiet--center serif-ish" onClick={showAll}>
-            {SERIF.allChannels}
-            <Icon name="arrow" size={20} strokeWidth={1.3} />
+          <button type="button" className="quiet quiet--center serif-ish" onClick={() => show(!listAll)}>
+            {listAll ? SERIF.commonChannels : SERIF.allChannels}
+            <Icon name="arrow" size={20} strokeWidth={1.3} className={listAll ? "is-back" : undefined} />
           </button>
         </footer>
       )}

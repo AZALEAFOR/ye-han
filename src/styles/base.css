@@ -21,7 +21,7 @@ html {
   color-scheme: dark;
 }
 
-@media (max-width: 699px), (max-height: 479px) {
+@media (max-width: 699px), (max-height: 439px) {
   html {
     font-size: 16px;
   }

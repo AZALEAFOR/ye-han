@@ -40,6 +40,8 @@
   --col-w: 20rem;
   /* spare height when the window is taller than the 16:10 composition */
   --spare: max(0px, 100vh - 37.5rem);
+  /* the opposite: missing height, taken out of the gaps between the controls */
+  --short: clamp(0rem, 37.5rem - 100vh, 6.5rem);
 
   /* motion */
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);

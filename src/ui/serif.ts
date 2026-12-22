@@ -14,7 +14,7 @@ export const SERIF = {
   editProfile: "编辑账号",
   manageProfiles: "管理账号",
   recentlyRemoved: "最近移除",
-  recentChannels: "最近使用",
+  commonChannels: "常用渠道",
   allChannels: "全部渠道",
   expiredTitle: "登录已过期",
   steps: "登录步骤",

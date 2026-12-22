@@ -7,7 +7,7 @@ import map from "../assets/art/night-manor-map.png";
 import { createScene, type Scene } from "./art/scene";
 import { rootUnit } from "./scale";
 
-const COMPACT = "(max-width: 699px), (max-height: 479px)";
+const COMPACT = "(max-width: 699px), (max-height: 439px)";
 
 function geometry() {
   // Same anchors as home.css: the action column ends at 350 design units. In the mockup the

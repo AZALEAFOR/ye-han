@@ -38,7 +38,7 @@ docs/qa/                      验收记录（A01/A06）
 
 | 提供方 | Windows 上的官方路径 | 夜函负责的部分 |
 |---|---|---|
-| 网易官服（安卓/iOS 角色） | 在 PC 客户端内用网易账号登录；客户端可能沿用其保留的登录状态 | 档案与备注、选择记忆、按设置经发烧平台或直接启动、检测进程与客户端阶段、引导、取消/超时/恢复、用户确认 |
+| 网易官服（安卓/iOS 角色） | 在 PC 客户端内用网易账号登录；客户端可能沿用其保留的登录状态 | 档案与备注、选择记忆、直接启动游戏程序、检测进程与客户端阶段、引导、取消/超时/恢复、用户确认 |
 | 渠道服（14 个候选） | PC 客户端显示二维码，用对应渠道版手机客户端扫码确认 | 同上，并给出该渠道专属步骤；不能在电脑端代替扫码 |
 
 - 「已登录」永远不由夜函自行断定。唯一的成功态 `Confirmed` 来源为 `ResultSource::User`（用户点击「我已进入游戏」），界面须标注「由你确认」。
@@ -55,7 +55,7 @@ docs/qa/                      验收记录（A01/A06）
 3. `GameEvent` 是全局事实，总是更新 `GameSnapshot`，只推进当前请求的阶段。
 4. 游戏在运行时选择另一档案 → `GameBusy`「游戏已运行，尚未确认当前角色。」，不杀游戏、不重复启动。
 5. 进程在 `EARLY_EXIT_MS` 内退出 → `Failed(ExitedEarly)`「游戏未能保持运行。」，不算登录失败。
-6. `OpeningPlatform` / `StartingGame` 超过 `STALL_AFTER_MS` 无进展 → `stalled = true`，提示「没有看到登录窗口？」，提供返回、重新检测、取消；绝不在后台重复发起。
+6. `StartingGame` 超过 `STALL_AFTER_MS` 无进展 → `stalled = true`，提示「没有看到登录窗口？」，提供返回、重新检测、取消；绝不在后台重复发起。
 7. 退出应用后重开只恢复选择（存储层），不恢复请求、不自动登录。
 
 ### 阶段 → 文案 → 动作
@@ -66,9 +66,8 @@ docs/qa/                      验收记录（A01/A06）
 | Idle（未找到游戏） | 没有找到第五人格，请选择安装位置。 | `choose_install` | `redetect` |
 | Idle（游戏运行中，非本次请求） | 游戏运行中。 | `return_to_game` | `continue_login` |
 | Preparing | 正在检查游戏与网络… | — | `cancel` |
-| OpeningPlatform | 已打开发烧游戏，请在平台中继续。 | `focus_platform` | `show_steps`, `cancel` |
 | StartingGame | 正在启动第五人格… | — | `cancel` |
-| （stalled） | 没有看到登录窗口？ | `focus_client` 或 `focus_platform` | `redetect`, `cancel` |
+| （stalled） | 没有看到登录窗口？ | `focus_client` | `redetect`, `cancel` |
 | AwaitingClient | 请在客户端确认登录。 | `focus_client` | `confirm_in_game`, `show_steps`, `report_expired`, `cancel` |
 | AwaitingClient（客户端仍在更新资源） | 游戏正在更新资源… | `focus_client` | `confirm_in_game`, `show_steps`, `cancel` |
 | Confirmed | 已进入游戏（由你确认）。 | `return_to_game` | `switch_account` |
@@ -79,21 +78,21 @@ docs/qa/                      验收记录（A01/A06）
 | Failed(client_closed) | 客户端已关闭，登录结果未知。 | `retry` | `cancel` |
 | Failed(launch_failed) | 没能打开游戏。 | `retry` | `view_details`, `choose_install` |
 | Failed(game_not_found / install_invalid) | 没有找到第五人格，请选择安装位置。 | `choose_install` | `redetect` |
-| Failed(platform_missing) | 没有找到网易发烧游戏平台。 | `launch_game` | `view_details` |
 | GameBusy | 游戏已运行，尚未确认当前角色。 | `show_steps` | `return_to_game`, `confirm_in_game`（你在客户端切换后自行确认） |
 
 ### 界面按钮文案（A03）
 
-`continue_login` 继续登录（官服且无档案：使用官服登录）· `pick_channel` 选择渠道 · `choose_install` 选择安装位置 · `redetect` 重新检测 · `cancel` 取消等待/取消 · `focus_client` 返回登录窗口 · `focus_platform` 在平台中继续 · `show_steps` 查看登录步骤（GameBusy：查看切换步骤）· `confirm_in_game` 我已进入游戏 · `report_expired` 客户端提示需重新登录 · `relogin` 重新登录 · `retry` 重试 · `switch_account` 切换账号 · `launch_game` 启动游戏 · `return_to_game` 返回游戏 · `view_details` 查看详情。等待中的主按钮文字为「正在打开…」，宽度不变。
+`continue_login` 继续登录（官服且无档案：使用官服登录）· `pick_channel` 选择渠道 · `choose_install` 选择安装位置 · `redetect` 重新检测 · `cancel` 取消等待/取消 · `focus_client` 返回登录窗口 · `show_steps` 登录步骤（GameBusy：查看切换步骤）· `confirm_in_game` 我已进入游戏 · `report_expired` 提示已过期（悬停说明全文） · `relogin` 重新登录 · `retry` 重试 · `switch_account` 切换账号 · `return_to_game` 返回游戏 · `view_details` 查看详情。等待中的主按钮文字为「正在打开…」，宽度不变。
 
 ## 4. Tauri 命令（lead 实现，`src/bridge/api.ts` 为准）
 
-全部命令 `rename_all = "snake_case"`，错误统一为 `CommandError { code, message }`。界面从不传路径或可执行文件；目录、安装包、导出位置都由 Rust 打开原生对话框。事件：`yehan://state`（AppSnapshot）、`yehan://ui`（UiEffect）、`yehan://profiles`、`yehan://settings`。
+全部命令 `rename_all = "snake_case"`，错误统一为 `CommandError { code, message }`。界面从不传路径或可执行文件；目录、安装包、导出位置都由 Rust 打开原生对话框。事件：`yehan://state`（AppSnapshot）、`yehan://ui`（UiEffect）、`yehan://profiles`、`yehan://settings`、`yehan://visibility`（`{visible}`，隐藏到托盘或最小化时停掉动效）。
 
 ## 5. Windows 纪律（全体）
 
 - 发布 EXE 为 GUI 子系统；任何子进程不得是控制台程序；禁止 `cmd`/`powershell`/BAT/VBS；`std::process::Command` 必须带 `CREATE_NO_WINDOW`。
-- 打开协议与网址只用 `ShellExecuteExW`；网址走白名单。
+- 游戏只直接启动 `dwrg.exe`（工作目录为游戏目录，不附加参数）。它的清单要求管理员权限：`CreateProcessW` 返回 740 时改用 `ShellExecuteExW`，由 Windows 自己弹出权限提示。
+- 打开网址只用 `ShellExecuteExW`，走白名单。
 - 只读访问游戏、平台、原版目录；不读 `*mpay*.db` 等凭据库。
 - 路径一律宽字符 API；中文与空格路径必须有测试。
 
@@ -115,3 +114,18 @@ npm.cmd run tauri -- build
 ```
 
 并行开发时每个代理使用独立的 `CARGO_TARGET_DIR`（如 `target/a04`），只测试自己的 crate：`cargo test -p yehan-core`。
+
+## 8. 对原方案的升级
+
+原方案是起点，不是上限。以下几处与 `docs/superpowers/plans/` 不同，以本节为准。
+
+| 原方案 | 现在 | 原因 |
+|---|---|---|
+| 有发烧游戏平台时经平台启动 | 只直接启动游戏程序 | 产品负责人决定：夜函本身就是启动器。发烧平台只剩「安装记录」用于定位游戏目录（只读） |
+| 960 × 600，固定像素布局 | 默认 1120 × 700，整幅构图按 `rem` 等比缩放（960 × 600 为 1 倍），最小 720 × 450 | 大窗口下原布局缩在左侧，偏离设计稿比例 |
+| 首版插画静止 | WebGL 单四边形，按深度图分层：视差、雾、窗灯、火漆飘带。30 fps，失焦、隐藏、减少动画时停在静帧；无 GPU 加速时退回静态图 | 设计稿的氛围来自雾与光，静图表现不出来 |
+| 小字号改黑体，宋体只收录界面字 | 全界面宋体，覆盖 GB2312 与常用繁体，按字频切片加载；只有长说明用系统黑体 | 昵称是自由文本，收录不全会掉回黑体，与设计稿不符 |
+| 圆角面板、通用角花 | 内凹圆角金框（03 稿）与雕版徽章（02 稿） | 对齐已确认的设计稿 |
+| 等待状态会压缩整列布局 | 主体控件不跳位，提示固定出现在主按钮下方 | 状态切换时点击目标不移动 |
+
+界面缩放的唯一来源是 `src/styles/base.css` 中 `html` 的 `font-size`；组件尺寸用设计像素书写，经 `src/ui/scale.ts` 换算。
