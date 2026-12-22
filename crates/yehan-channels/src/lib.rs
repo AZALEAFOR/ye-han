@@ -18,6 +18,7 @@
 
 pub mod adapters;
 pub mod codec;
+pub mod confirm;
 pub mod cookies;
 pub mod device;
 pub mod host;

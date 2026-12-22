@@ -21,11 +21,11 @@ pub mod channel;
 pub mod component;
 pub mod courier;
 pub mod gate;
-pub mod http;
 pub mod link;
 pub mod proto;
 mod pump;
 pub mod signin;
+pub mod web;
 pub mod wire;
 
 pub(crate) const COURIER_ARG: &str = "--courier";

@@ -92,7 +92,7 @@ pub struct Response {
 
 impl Response {
     pub fn ok(&self) -> bool {
-        self.status == 200
+        (200..300).contains(&self.status)
     }
 
     pub fn text(&self) -> String {

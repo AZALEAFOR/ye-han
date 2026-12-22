@@ -14,6 +14,8 @@ use windows_sys::Win32::UI::HiDpi::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
+use yehan_channels::confirm::Handover;
+
 use crate::channel;
 use crate::component::{Component, Events, SignIn, GAME_ID, LAUNCHER_ID};
 use crate::proto::*;
@@ -24,7 +26,7 @@ enum Input {
     InputClosed,
     LoggedIn(SignIn),
     Ticket(i32, String),
-    ChannelTicket(Result<(String, String), channel::ChannelError>),
+    ChannelTicket(yehan_channels::Result<Handover>),
     WindowCheck,
 }
 
@@ -229,7 +231,7 @@ fn host(options: &SignInOptions) -> Option<()> {
                     Some(s) => {
                         let mailbox = mailbox.clone();
                         std::thread::spawn(move || {
-                            mailbox.send(Input::ChannelTicket(channel::confirm(&s)));
+                            mailbox.send(Input::ChannelTicket(channel::hand_over(&s)));
                         });
                     }
                     None => fail(-1),
@@ -242,10 +244,10 @@ fn host(options: &SignInOptions) -> Option<()> {
                 });
             }
             Input::Ticket(code, _) => fail(code),
-            Input::ChannelTicket(Ok((login_channel, ticket))) => {
+            Input::ChannelTicket(Ok(h)) => {
                 say(&SignInEvent::Ticket {
-                    login_channel,
-                    ticket,
+                    login_channel: h.login_channel,
+                    ticket: h.code,
                 });
             }
             Input::ChannelTicket(Err(e)) => {
