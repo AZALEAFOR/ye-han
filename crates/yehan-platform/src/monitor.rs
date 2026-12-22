@@ -30,6 +30,8 @@ pub type EventSink = Box<dyn Fn(ClientEvent) + Send + Sync + 'static>;
 
 /// Most bytes read from the log in one poll (the rest follows next poll).
 const MAX_READ_PER_POLL: u64 = 4 * 1024 * 1024;
+/// A client that has run longer than this when it is first seen is no news.
+const LATE_MS: Millis = 15_000;
 /// A partial line longer than this is discarded.
 const MAX_PENDING: usize = 64 * 1024;
 
@@ -228,7 +230,8 @@ impl Tracker {
                 Tracked {
                     exe: p.exe.clone(),
                     started_at: p.started_at,
-                    skip_old_log: first_look,
+                    // Also one that was found late, e.g. after another folder was chosen.
+                    skip_old_log: first_look || p.started_at.is_some_and(|t| now - t > LATE_MS),
                     log: None,
                 }
             });
@@ -514,6 +517,20 @@ mod tests {
         assert_eq!(look(&[proc(9, 0)], 4_000), [ClientEvent::Gone { pid: 7 }]);
         assert_eq!(look(&[], 5_000), [ClientEvent::Gone { pid: 9 }]);
         assert!(!t.clients.contains_key(&9));
+    }
+
+    #[test]
+    fn the_log_of_a_client_found_late_is_the_past() {
+        let mut t = Tracker::default();
+        let runs = |_, _| true;
+        t.step(&[], &runs, 0, &mut |_| {});
+        t.step(
+            &[proc(7, 99_000), proc(8, 1_000)],
+            &runs,
+            100_000,
+            &mut |_| {},
+        );
+        assert!(!t.clients[&7].skip_old_log && t.clients[&8].skip_old_log);
     }
 
     #[test]

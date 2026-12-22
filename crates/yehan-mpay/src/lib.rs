@@ -44,8 +44,8 @@ pub fn run_helper_process(assets: web::Assets) -> bool {
     let args: Vec<String> = std::env::args().skip(1).take(2).collect();
     match args.as_slice() {
         [mode, name] if mode == COURIER_ARG => {
-            if let Some((commands, events)) = link::connect(name) {
-                courier::run(commands, events);
+            if let Some((commands, events, launcher)) = link::connect(name) {
+                courier::run(commands, events, launcher);
             }
             true
         }

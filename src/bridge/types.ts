@@ -216,6 +216,8 @@ export type FailureReason =
   | "not_accepted"
   | "exited_early"
   | "client_closed"
+  | "still_entering"
+  | "other_windows_account"
   | "internal";
 
 export type UserAction =

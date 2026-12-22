@@ -144,8 +144,9 @@ impl Link {
     }
 }
 
-/// The courier's end: `(commands, events)`. `None` unless the other side is 夜函.
-pub fn connect(name: &str) -> Option<(BufReader<File>, File)> {
+/// The courier's end: `(commands, events, process id of 夜函)`. `None` unless the other
+/// side is 夜函.
+pub fn connect(name: &str) -> Option<(BufReader<File>, File, u32)> {
     let plain = name.strip_prefix("yehan-")?;
     if plain.len() != 32 || !plain.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
@@ -153,14 +154,15 @@ pub fn connect(name: &str) -> Option<(BufReader<File>, File)> {
     let commands = OpenOptions::new().read(true).open(path(name, 'c')).ok()?;
     let events = OpenOptions::new().write(true).open(path(name, 'e')).ok()?;
     let own = std::env::current_exe().ok()?;
+    let mut server = 0u32;
     for pipe in [&commands, &events] {
-        let mut server = 0u32;
         // SAFETY: connected pipe handle and a writable out-value.
         if unsafe { GetNamedPipeServerProcessId(pipe.as_raw_handle() as HANDLE, &mut server) } == 0
-            || yehan_platform::process_image(server).as_deref() != Some(own.as_path())
+            // Not the path as text: a shortcut may lead through a linked folder.
+            || !yehan_platform::same_file(&yehan_platform::process_image(server)?, &own)
         {
             return None;
         }
     }
-    Some((BufReader::new(commands), events))
+    Some((BufReader::new(commands), events, server))
 }

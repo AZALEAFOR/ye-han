@@ -171,7 +171,9 @@ export function primaryModel(snapshot: AppSnapshot, hasProfile: boolean, chooser
     action = null;
   } else if (pending || (action === null && isWaitingPhase(login.phase))) {
     look = "busy";
-    label = login.phase === "starting_game" ? SERIF.starting : login.phase === "entering" ? SERIF.entering : SERIF.opening;
+    // Stalled with nothing to press: the game has closed and may reopen by itself.
+    const closed = login.phase === "starting_game" && login.stalled && !pending;
+    label = closed ? SERIF.waitingForGame : login.phase === "starting_game" ? SERIF.starting : login.phase === "entering" ? SERIF.entering : SERIF.opening;
     action = null;
   } else if (action === "pick_channel" && chooserOpen) {
     look = "disabled";
@@ -237,6 +239,12 @@ export function LoginNotice({ snapshot, hasProfile, onAction }: { snapshot: AppS
               {actionLabel(a, ctx)}
             </button>
           ))}
+          {/* 重新检测 is only offered when the game was not found. */}
+          {rest.includes("redetect") && (
+            <button type="button" className="quiet" onClick={() => api.openOfficialSite().catch(reportError)}>
+              去官网下载
+            </button>
+          )}
         </div>
       )}
     </section>

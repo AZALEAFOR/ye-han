@@ -368,6 +368,12 @@ async fn remove_profile(app: AppHandle, id: ProfileId) -> CmdResult<Profile> {
     let p = {
         let state = st(&app);
         let mut store = state.store();
+        if state.core().flow.plays(&id) {
+            return Err(err(
+                "in_use",
+                "这个账号的游戏还在运行，请先关闭游戏再移除。",
+            ));
+        }
         let p = store.remove_profile(&id, now_ms()).map_err(store_err)?;
         let current = state.core().selection.clone();
         // Keep the tab; fall back to a guest selection on the same channel.
@@ -394,7 +400,8 @@ async fn remove_profile(app: AppHandle, id: ProfileId) -> CmdResult<Profile> {
         p
     };
     tracing::info!(target: "yehan::commands", "profile removed (soft, restorable)");
-    runtime::publish(&app);
+    // Also closes its login window.
+    runtime::feed(&app, FlowInput::ProfileRemoved { profile_id: id });
     runtime::emit_profiles(&app);
     runtime::emit_settings(&app);
     Ok(p)
@@ -644,6 +651,8 @@ async fn restore_backup(app: AppHandle, file_name: String) -> CmdResult<DataHeal
             let mut core = state.core();
             core.health = health.clone();
             core.settings = settings;
+            // What the backup says about running clients is outdated: `publish` writes it anew.
+            core.saved_clients = store.running();
             core.set_selection(selection);
             health
         };
@@ -665,6 +674,14 @@ struct UpdatePackageResult {
 
 #[tauri::command(rename_all = "snake_case")]
 async fn install_update_package(app: AppHandle) -> CmdResult<UpdatePackageResult> {
+    let idle = |app: &AppHandle| {
+        if st(app).core().flow.any_entering() {
+            Err(err("busy", "有账号正在登录，请等它进入游戏后再更新。"))
+        } else {
+            Ok(())
+        }
+    };
+    idle(&app)?;
     let picked = blocking(&app, "无法打开选择窗口，请重试。", |app| {
         with_dialog(app, |d| {
             d.set_title("选择夜函安装包")
@@ -679,19 +696,20 @@ async fn install_update_package(app: AppHandle) -> CmdResult<UpdatePackageResult
         });
     };
     let check = path.clone();
-    let strings =
-        tauri::async_runtime::spawn_blocking(move || yehan_platform::exe_version_strings(&check))
-            .await
-            .map_err(|_| err("internal", "无法读取安装包信息。"))?;
+    let strings = blocking(&app, "无法读取安装包信息。", move |_| {
+        // The program itself bears the same name.
+        let installer = yehan_platform::is_installer(&check);
+        Ok(yehan_platform::exe_version_strings(&check).filter(|_| installer))
+    })
+    .await?;
     let is_ours = strings
         .as_ref()
         .and_then(|s| s.product_name.as_deref())
-        .map(|n| n.trim() == "夜函")
-        .unwrap_or(false);
-    let current_exe = std::env::current_exe().ok();
-    if !is_ours || current_exe.as_deref() == Some(path.as_path()) {
+        .is_some_and(|n| n.trim() == "夜函");
+    if !is_ours {
         return Err(err("not_installer", "所选文件不是夜函安装包。"));
     }
+    idle(&app)?;
     // Keep a pre-update copy of the data so a rollback can restore it.
     blocking(&app, "更新前备份时出错，请重试。", |app| {
         let state = st(app);
@@ -701,7 +719,13 @@ async fn install_update_package(app: AppHandle) -> CmdResult<UpdatePackageResult
                 tracing::warn!(target: "yehan::commands", "pre-update backup failed: {e}");
             }
         }
-        Ok(())
+        drop(store);
+        if entry::close(app) {
+            Ok(())
+        } else {
+            tracing::warn!(target: "yehan::commands", "helper processes still running");
+            Err(err("busy", "登录服务还没有结束，请稍后再试。"))
+        }
     })
     .await?;
     tracing::info!(
@@ -709,10 +733,10 @@ async fn install_update_package(app: AppHandle) -> CmdResult<UpdatePackageResult
         "starting update package (version {:?})",
         strings.and_then(|s| s.product_version)
     );
-    tauri::async_runtime::spawn_blocking(move || yehan_platform::launch_installer(&path))
-        .await
-        .map_err(|_| err("internal", "无法启动安装包。"))?
-        .map_err(platform_err)?;
+    blocking(&app, "无法启动安装包。", move |_| {
+        yehan_platform::launch_installer(&path).map_err(platform_err)
+    })
+    .await?;
     // Give the response time to reach the page, then exit so the installer can replace files.
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {

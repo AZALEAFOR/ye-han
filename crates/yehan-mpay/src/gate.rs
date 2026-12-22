@@ -27,6 +27,9 @@ pub struct Request {
 pub enum GateError {
     #[error("发烧平台正在运行")]
     PlatformRunning,
+    /// The courier of a 夜函 that was closed still waits for a client to sign in.
+    #[error("上一个夜函还在为游戏登录")]
+    OwnCourier,
     #[error("无法建立游戏通道（{0}）")]
     Os(u32),
 }
@@ -57,25 +60,37 @@ pub struct Gate {
     window: HWND,
 }
 
-/// Is another launcher (normally 发烧平台) already serving the game?
-pub fn occupied() -> bool {
+/// Who is already serving the game?
+fn occupied() -> Option<GateError> {
     let name = wide(wire::LAUNCHER_WINDOW);
     // SAFETY: NUL-terminated names.
-    !unsafe {
+    let window = unsafe {
         FindWindowExW(
             HWND_MESSAGE,
             std::ptr::null_mut(),
             name.as_ptr(),
             name.as_ptr(),
         )
+    };
+    if window.is_null() {
+        return None;
     }
-    .is_null()
+    // The product name rather than the path: it may be another version of 夜函.
+    let own = yehan_platform::process_image(window_pid(window))
+        .and_then(|image| yehan_platform::exe_version_strings(&image))
+        .and_then(|v| v.product_name)
+        .is_some_and(|name| name.trim() == "夜函");
+    Some(if own {
+        GateError::OwnCourier
+    } else {
+        GateError::PlatformRunning
+    })
 }
 
 impl Gate {
     pub fn open(sink: Sink) -> Result<Self, GateError> {
-        if occupied() {
-            return Err(GateError::PlatformRunning);
+        if let Some(error) = occupied() {
+            return Err(error);
         }
         SINK.with(|s| *s.borrow_mut() = Some(sink));
         let name = wide(wire::LAUNCHER_WINDOW);

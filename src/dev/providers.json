@@ -29,13 +29,13 @@
       },
       {
         "kind": "reuse_session",
-        "level": "direct",
-        "evidence": "登录窗口记住账号，保存在本机、按档案分开"
+        "level": "unverified",
+        "evidence": "登录窗口记住账号，保存在本机、按档案分开；免密再次登录待实号验证"
       },
       {
         "kind": "pick_account",
-        "level": "direct",
-        "evidence": "每个档案对应自己的账号，切换档案即切换账号"
+        "level": "unverified",
+        "evidence": "每个档案对应自己的账号，切换档案即切换账号；待用两个账号验证"
       },
       {
         "kind": "reauth",

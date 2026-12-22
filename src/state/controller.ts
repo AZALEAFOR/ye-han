@@ -123,7 +123,8 @@ export class Controller {
     try {
       const r = await api.chooseGameDir();
       if (r) {
-        showToast({ text: r.status === "ready" ? "已设置游戏位置。" : "这个位置没有找到可用的第五人格。", tone: r.status === "ready" ? "ok" : "error" });
+        const usable = r.status === "ready" || r.status === "running";
+        showToast({ text: usable ? "已设置游戏位置。" : "这个位置没有找到可用的第五人格。", tone: usable ? "ok" : "error" });
         await this.refresh();
       }
       return r;

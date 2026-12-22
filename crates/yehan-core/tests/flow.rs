@@ -371,7 +371,11 @@ fn client_that_restarts_itself_after_an_update() {
             ran_for_ms: 3_000,
         },
     );
-    assert_eq!(h.view().failure, Some(FailureReason::ExitedEarly));
+    assert_eq!(h.phase(), P::StartingGame, "it may come back");
+    assert!(h.view().message.contains("关闭") && h.view().primary.is_none());
+    assert_eq!(h.status(), (Tone::Warn, "游戏已关闭".into()));
+    assert!(h.begin().is_empty(), "no second client meanwhile");
+    h.wait(3_600_000);
     h.ev(id, EntryEvent::GameStarted { pid: 9 });
     assert_eq!((h.phase(), h.view().failure), (P::StartingGame, None));
     h.ev(id, EntryEvent::HandedOver { pid: 7 });
@@ -416,6 +420,8 @@ fn failures_say_what_to_do() {
     for (reason, primary) in [
         (F::PermissionDeclined, A::Retry),
         (F::PlatformRunning, A::Retry),
+        (F::StillEntering, A::Retry),
+        (F::OtherWindowsAccount, A::Retry),
         (F::SignInUnavailable, A::Retry),
         (F::ChannelRefused, A::Retry),
         (F::LaunchFailed, A::Retry),
@@ -579,10 +585,104 @@ fn clients_of_an_earlier_run_and_of_others() {
         "oldest first"
     );
     assert_eq!(games[1].profile_id.as_deref(), Some("a"));
-    h.stage(5, ClientStage::LoginPage);
-    assert_eq!(h.phase(), P::InGame, "a first login page is no sign-out");
+    // The player signs out: only its login page tells.
+    h.select(official("b"));
+    let fx = h.stage(5, ClientStage::LoginPage);
+    assert!(matches!(&fx[..], [Effect::Notice { .. }]));
+    h.select(official("a"));
+    let id = h.id();
+    assert_eq!(h.view().primary, Some(A::Relogin));
+    h.ev(id, EntryEvent::SignedIn);
+    h.ev(id, EntryEvent::NotAsked { pid: 5 });
+    assert_eq!(h.view().primary, Some(A::ReturnToGame));
+    assert!(h.view().detail.unwrap().contains("再点一次登录"));
+    assert_eq!(h.status().1, "等你在游戏里点登录");
+    h.wait(3_600_000);
+    assert!(!h.view().stalled);
+    h.ev(id, EntryEvent::GameAsked { pid: 5 });
+    assert_eq!((h.phase(), h.view().primary), (P::Entering, None));
+    h.ev(id, EntryEvent::HandedOver { pid: 5 });
+    h.stage(5, ClientStage::SignedIn);
+    assert_eq!(h.phase(), P::InGame);
     h.send(FlowInput::Client(ClientEvent::Gone { pid: 5 }));
     assert_eq!(h.phase(), P::Idle);
+}
+
+#[test]
+fn a_client_that_closes_before_the_sign_in() {
+    // It does not come back.
+    let start = || {
+        let mut h = H::new(official("a"));
+        h.begin();
+        let id = h.id();
+        h.ev(id, EntryEvent::SignedIn);
+        h.ev(id, EntryEvent::GameStarted { pid: 7 });
+        h.send(FlowInput::Client(ClientEvent::Gone { pid: 7 }));
+        (h, id)
+    };
+    let (mut h, id) = start();
+    h.ev(id, EntryEvent::Ended);
+    assert_eq!(
+        (h.phase(), h.view().failure),
+        (P::Failed, Some(FailureReason::ExitedEarly))
+    );
+    // The user does not want to wait.
+    let (mut h, id) = start();
+    assert_eq!(h.click(A::Cancel), [Effect::CancelEntry { request_id: id }]);
+    h.ev(id, EntryEvent::Ended);
+    assert_eq!(h.phase(), P::Cancelled);
+    assert!(h.click(A::Cancel).is_empty());
+    assert_eq!(h.phase(), P::Idle, "the message can be put away");
+    // No courier left that would wait.
+    let (mut h, _) = start();
+    h.send(FlowInput::CourierLost);
+    assert_eq!(h.phase(), P::Failed);
+
+    // The login window for a running client outlives it.
+    let mut h = H::new(official("a"));
+    let id = h.enter(7);
+    h.ev(id, EntryEvent::AskedAgain { pid: 7 });
+    h.ev(id, EntryEvent::SignInShown);
+    h.send(FlowInput::Client(ClientEvent::Gone { pid: 7 }));
+    assert_eq!(h.phase(), P::SigningIn);
+    h.ev(id, EntryEvent::SignedIn);
+    h.ev(id, EntryEvent::GameStarted { pid: 8 });
+    assert_eq!(h.phase(), P::StartingGame);
+}
+
+#[test]
+fn a_removed_profile_leaves_no_login_behind() {
+    let removed = |p: &str| FlowInput::ProfileRemoved {
+        profile_id: p.into(),
+    };
+    let mut h = H::new(official("a"));
+    h.begin();
+    let id = h.id();
+    assert!(h.send(removed("b")).is_empty());
+    assert!(h.flow.any_entering());
+    assert_eq!(
+        h.send(removed("a")),
+        [Effect::CancelEntry { request_id: id }]
+    );
+    assert_eq!(h.phase(), P::Idle);
+    assert!(!h.flow.any_entering());
+    h.enter(7);
+    assert!(h.flow.plays("a") && !h.flow.plays("b"));
+    assert!(h.send(removed("a")).is_empty());
+    assert!(h.flow.plays("a"), "a running client is never lost");
+}
+
+#[test]
+fn entries_that_need_the_user() {
+    let mut h = H::new(official("a"));
+    let a = h.enter(7);
+    assert!(h.flow.stuck().is_empty() && !h.flow.any_entering());
+    h.stage(7, ClientStage::LoginPage);
+    h.select(official("b"));
+    h.begin();
+    let b = h.id();
+    h.ev(b, EntryEvent::Failed(FailureReason::StillEntering));
+    assert_eq!(h.flow.stuck(), [a, b]);
 }
 
 #[test]

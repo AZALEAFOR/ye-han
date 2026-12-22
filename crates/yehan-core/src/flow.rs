@@ -35,6 +35,14 @@ pub enum EntryEvent {
     GameStarted {
         pid: u32,
     },
+    /// The client wants its sign-in.
+    GameAsked {
+        pid: u32,
+    },
+    /// Signed in, but the running client does not want a sign-in right now.
+    NotAsked {
+        pid: u32,
+    },
     /// The client took the sign-in.
     HandedOver {
         pid: u32,
@@ -92,6 +100,10 @@ pub enum FlowInput {
         selection: Selection,
     },
     InstallChanged(InstallationReport),
+    /// The profile has been removed from the list.
+    ProfileRemoved {
+        profile_id: ProfileId,
+    },
     /// Whether the clients' logs are being read.
     LogObserved(bool),
     /// Periodic tick (about 1 s) for stall detection.
@@ -182,6 +194,13 @@ struct Entry {
     stalled: bool,
     failure: Option<FailureReason>,
     pid: Option<u32>,
+    /// The courier knows this entry and will report its end.
+    session: bool,
+    /// The client has closed before it was signed in. If it is updating itself it comes
+    /// back; otherwise this is what went wrong.
+    closed: Option<FailureReason>,
+    /// The player has to ask for the sign-in in the game.
+    unasked: bool,
 }
 
 impl Entry {
@@ -191,6 +210,8 @@ impl Entry {
         self.last_progress = now;
         self.stalled = false;
         self.failure = None;
+        self.closed = None;
+        self.unasked = false;
     }
 
     fn fail(&mut self, phase: LoginPhase, reason: FailureReason, now: Millis) {
@@ -228,6 +249,7 @@ impl Entry {
     /// may take any time to sign in.
     fn patience(&self) -> Option<Millis> {
         match self.phase {
+            _ if self.unasked || self.closed.is_some() => None,
             LoginPhase::Preparing => Some(STALL_AFTER_MS),
             LoginPhase::StartingGame | LoginPhase::Entering => Some(GAME_STALL_AFTER_MS),
             _ => None,
@@ -285,6 +307,7 @@ impl LoginFlow {
             FlowInput::SelectionChanged { selection } => self.select(selection, now),
             FlowInput::CourierLost => {
                 for e in &mut self.entries {
+                    e.session = false;
                     if e.is_opening() {
                         e.fail(LoginPhase::Failed, FailureReason::SignInUnavailable, now);
                     } else if matches!(e.phase, LoginPhase::SigningIn | LoginPhase::StartingGame) {
@@ -298,6 +321,18 @@ impl LoginFlow {
                 since,
                 selection,
             } => self.adopt(pid, since, selection, now),
+            FlowInput::ProfileRemoved { profile_id } => {
+                let slot = Slot::Profile(profile_id);
+                let (gone, kept) = std::mem::take(&mut self.entries)
+                    .into_iter()
+                    .partition(|e| e.slot == slot && e.pid.is_none());
+                self.entries = kept;
+                let gone: Vec<Entry> = gone;
+                let open = gone.into_iter().filter(Entry::is_opening);
+                return open
+                    .map(|e| Effect::CancelEntry { request_id: e.id })
+                    .collect();
+            }
             FlowInput::InstallChanged(report) => {
                 // A failure whose cause has been repaired must not stay on screen: its only
                 // buttons are "choose folder" / "detect again".
@@ -383,6 +418,30 @@ impl LoginFlow {
             .any(|e| e.profile_id().as_deref() == profile_id && (e.is_opening() || e.pid.is_some()))
     }
 
+    /// Is a client running for this profile?
+    pub fn plays(&self, profile_id: &str) -> bool {
+        self.entries
+            .iter()
+            .any(|e| e.pid.is_some() && e.profile_id().as_deref() == Some(profile_id))
+    }
+
+    /// Is any account between the click and the game? Closing 夜函 for good would
+    /// interrupt it. Not one that has got stuck: it must not prevent that for ever.
+    pub fn any_entering(&self) -> bool {
+        self.entries
+            .iter()
+            .any(|e| e.is_opening() || (e.session && e.is_waiting() && !e.stalled && !e.unasked))
+    }
+
+    /// Entries that cannot go on without the user.
+    pub fn stuck(&self) -> Vec<RequestId> {
+        self.entries
+            .iter()
+            .filter(|e| matches!(e.phase, LoginPhase::SignedOut | LoginPhase::Failed))
+            .map(|e| e.id)
+            .collect()
+    }
+
     /// Is `id` still waiting to be opened? The runtime asks right before it hands the
     /// entry to the courier (the Windows permission prompt may have been open for
     /// minutes), so that a cancel that came first really prevents it.
@@ -417,6 +476,9 @@ impl LoginFlow {
             stalled: false,
             failure: None,
             pid: None,
+            session: false,
+            closed: None,
+            unasked: false,
         });
         self.entries.last_mut().expect("just pushed")
     }
@@ -523,6 +585,10 @@ impl LoginFlow {
         let Some(e) = self.entry(id) else {
             return Vec::new();
         };
+        // A failure may also come from 夜函 itself, before the courier heard of the entry.
+        if !matches!(event, EntryEvent::Failed(_)) {
+            e.session = event != EntryEvent::Ended;
+        }
         match event {
             EntryEvent::SignInShown => {
                 if e.is_opening() || e.pid.is_some() {
@@ -551,6 +617,17 @@ impl LoginFlow {
                 e.pid = Some(pid);
                 e.set_phase(LoginPhase::StartingGame, now);
             }
+            EntryEvent::GameAsked { pid } => {
+                if e.pid == Some(pid) && e.unasked {
+                    e.set_phase(LoginPhase::Entering, now);
+                }
+            }
+            EntryEvent::NotAsked { pid } => {
+                if e.pid == Some(pid) {
+                    e.set_phase(LoginPhase::Entering, now);
+                    e.unasked = true;
+                }
+            }
             EntryEvent::HandedOver { pid } => {
                 if e.pid == Some(pid) {
                     let next = if log_observed {
@@ -562,33 +639,40 @@ impl LoginFlow {
                 }
             }
             EntryEvent::AskedAgain { pid } => {
-                if e.pid == Some(pid) {
+                if e.pid == Some(pid) && e.phase != LoginPhase::SignedOut {
                     e.set_phase(LoginPhase::SignedOut, now);
-                    return self.notice(id, Tone::Warn, "游戏回到了登录界面，需要重新登录");
+                    return self.notice(id, Tone::Warn, MSG_SIGNED_OUT);
                 }
             }
             EntryEvent::GameExited { pid, ran_for_ms } => {
                 return self.client_closed(pid, Some(ran_for_ms), now);
             }
             EntryEvent::Failed(reason) => {
-                let phase = if e.pid.is_some() {
-                    LoginPhase::SignedOut
-                } else {
-                    LoginPhase::Failed
-                };
-                e.fail(phase, reason, now);
-                let text = failure_text(reason).0;
-                return self.notice(id, Tone::Warn, text.trim_end_matches('。'));
+                return self.failed(id, reason, now);
             }
             EntryEvent::Ended => {
                 if e.is_opening() {
-                    e.fail(LoginPhase::Failed, FailureReason::Internal, now);
+                    let reason = e.closed.unwrap_or(FailureReason::Internal);
+                    return self.failed(id, reason, now);
                 } else if e.phase == LoginPhase::Idle {
                     self.entries.retain(|e| e.id != id);
                 }
             }
         }
         Vec::new()
+    }
+
+    fn failed(&mut self, id: RequestId, reason: FailureReason, now: Millis) -> Vec<Effect> {
+        if let Some(e) = self.entry(id) {
+            let phase = if e.pid.is_some() {
+                LoginPhase::SignedOut
+            } else {
+                LoginPhase::Failed
+            };
+            e.fail(phase, reason, now);
+        }
+        let text = failure_text(reason).0;
+        self.notice(id, Tone::Warn, text.trim_end_matches('。'))
     }
 
     /// Both the courier and the monitor report a closed client; the first one counts.
@@ -610,13 +694,17 @@ impl LoginFlow {
                 } else {
                     FailureReason::ClientClosed
                 };
-                e.fail(LoginPhase::Failed, reason, now);
+                if e.session {
+                    // Not over yet: a client that updates itself comes back, and the
+                    // courier waits for it. An open login window stays as well.
+                    if e.phase != LoginPhase::SigningIn {
+                        e.set_phase(LoginPhase::StartingGame, now);
+                    }
+                    e.closed = Some(reason);
+                    return Vec::new();
+                }
                 let id = e.id;
-                self.notice(
-                    id,
-                    Tone::Warn,
-                    failure_text(reason).0.trim_end_matches('。'),
-                )
+                self.failed(id, reason, now)
             }
             _ => {
                 e.set_phase(LoginPhase::Idle, now);
@@ -642,24 +730,31 @@ impl LoginFlow {
                 let Some(c) = self.clients.get_mut(&pid) else {
                     return Vec::new();
                 };
+                let owner = self.entries.iter_mut().find(|e| e.pid == Some(pid));
                 // Patch lines keep coming after the login page is up, so stages only move
-                // forward, except when the player signs out: that opens the login page anew.
-                let signed_out =
-                    stage == ClientStage::LoginPage && c.stage >= ClientStage::SignedIn;
+                // forward, except when the player signs out: that opens the login page
+                // anew. Of a client of an earlier run only the entry says that it was in.
+                let was_in = c.stage >= ClientStage::SignedIn
+                    || owner
+                        .as_ref()
+                        .is_some_and(|e| e.phase == LoginPhase::InGame);
+                let signed_out = stage == ClientStage::LoginPage && was_in;
                 if stage <= c.stage && !signed_out {
                     return Vec::new();
                 }
                 c.stage = stage;
-                let Some(e) = self.entries.iter_mut().find(|e| e.pid == Some(pid)) else {
+                let Some(e) = owner else {
                     return Vec::new();
                 };
                 e.last_progress = now;
                 e.stalled = false;
                 if signed_out {
-                    if e.phase == LoginPhase::InGame {
-                        e.set_phase(LoginPhase::SignedOut, now);
+                    if e.phase != LoginPhase::InGame {
+                        return Vec::new();
                     }
-                    return Vec::new();
+                    e.set_phase(LoginPhase::SignedOut, now);
+                    let id = e.id;
+                    return self.notice(id, Tone::Warn, MSG_SIGNED_OUT);
                 }
                 let signed_in = stage >= ClientStage::SignedIn && stage != ClientStage::Exiting;
                 if !signed_in || e.phase == LoginPhase::InGame {
@@ -821,7 +916,24 @@ impl LoginFlow {
                     Vec::new(),
                 )
             }
+            LoginPhase::StartingGame if e.closed.is_some() => (
+                "游戏关闭了。",
+                Some("如果它在更新，会很快自己重新打开。".to_string()),
+                None,
+                vec![A::Cancel],
+            ),
             LoginPhase::StartingGame => ("已登录，正在启动第五人格…", None, None, vec![A::Cancel]),
+            LoginPhase::Entering
+                if e.unasked
+                    && (stage == ClientStage::Unknown || stage >= ClientStage::LoginPage) =>
+            {
+                (
+                    "已登录。",
+                    Some("请回到游戏，再点一次登录。".to_string()),
+                    Some(A::ReturnToGame),
+                    Vec::new(),
+                )
+            }
             LoginPhase::Entering => (
                 "正在登录游戏…",
                 e.stalled
@@ -843,7 +955,7 @@ impl LoginFlow {
             LoginPhase::SignedOut => {
                 let (message, detail) = match e.failure {
                     Some(reason) => failure_text(reason),
-                    None => ("游戏在等待登录。", Some("可以重新登录，或换一个账号。")),
+                    None => ("游戏在等待登录。", Some("登录后会接着进入这个游戏。")),
                 };
                 (
                     message,
@@ -856,7 +968,7 @@ impl LoginFlow {
                 "已取消登录。",
                 None,
                 Some(A::ContinueLogin),
-                vec![A::SwitchAccount],
+                vec![A::Cancel],
             ),
             LoginPhase::Failed => {
                 let reason = e.failure.unwrap_or(FailureReason::Internal);
@@ -884,7 +996,7 @@ impl LoginFlow {
             started_at: Some(e.started_at),
             updated_at: Some(e.updated_at),
             failure: e.failure,
-            stalled: e.stalled,
+            stalled: e.stalled || (e.closed.is_some() && e.phase == LoginPhase::StartingGame),
             message: message.to_string(),
             detail,
             primary,
@@ -915,6 +1027,7 @@ fn is_usable(report: &InstallationReport) -> bool {
 }
 
 const MSG_NOT_FOUND: &str = "没有找到第五人格，请选择安装位置。";
+const MSG_SIGNED_OUT: &str = "游戏回到了登录界面，需要重新登录";
 
 fn failure_text(reason: FailureReason) -> (&'static str, Option<&'static str>) {
     match reason {
@@ -927,6 +1040,14 @@ fn failure_text(reason: FailureReason) -> (&'static str, Option<&'static str>) {
         FailureReason::PlatformRunning => (
             "发烧平台正在运行。",
             Some("它会占用游戏的登录通道。请从托盘退出发烧平台，再重试。"),
+        ),
+        FailureReason::StillEntering => (
+            "上一个游戏还没登录完。",
+            Some("等它进入游戏后再试；也可以先关掉那个游戏。"),
+        ),
+        FailureReason::OtherWindowsAccount => (
+            "渠道登录需要你自己的管理员权限。",
+            Some("刚才授权的是另一个 Windows 账户，它打不开你的登录资料。"),
         ),
         FailureReason::SignInUnavailable => (
             "登录窗口没能正常工作。",
@@ -977,13 +1098,22 @@ pub fn status_line(
         LoginPhase::StartingGame if stage == ClientStage::Patching => {
             Some((Tone::Busy, "游戏正在更新资源"))
         }
+        // Stalled with nothing to click: the client has closed and may come back.
+        LoginPhase::StartingGame if login.stalled && login.primary.is_none() => {
+            Some((Tone::Warn, "游戏已关闭"))
+        }
         LoginPhase::StartingGame => Some((Tone::Busy, "正在启动游戏")),
+        LoginPhase::Entering if login.primary.is_some() && !login.stalled => {
+            Some((Tone::Warn, "等你在游戏里点登录"))
+        }
         LoginPhase::Entering => Some((Tone::Busy, "正在登录游戏")),
         LoginPhase::SignedOut => Some((Tone::Warn, "游戏在等待登录")),
         LoginPhase::Failed => match login.failure {
             Some(FailureReason::NetworkUnavailable) => Some((Tone::Warn, "网络不可用")),
             Some(FailureReason::PermissionDeclined) => Some((Tone::Warn, "没有得到权限")),
             Some(FailureReason::PlatformRunning) => Some((Tone::Warn, "发烧平台正在运行")),
+            Some(FailureReason::StillEntering) => Some((Tone::Warn, "上一个游戏还在登录")),
+            Some(FailureReason::OtherWindowsAccount) => Some((Tone::Warn, "没有得到权限")),
             Some(FailureReason::SignInUnavailable) => Some((Tone::Error, "登录窗口不可用")),
             Some(FailureReason::ChannelRefused) => Some((Tone::Warn, "渠道账号未确认")),
             Some(FailureReason::LaunchFailed) => Some((Tone::Error, "没能打开游戏")),

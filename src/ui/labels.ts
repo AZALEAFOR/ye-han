@@ -26,7 +26,7 @@ export function actionLabel(action: UserAction, ctx: ActionContext): string {
     case "redetect":
       return "重新检测";
     case "cancel":
-      return isWaitingPhase(ctx.phase) ? "取消登录" : ctx.phase === "failed" ? "知道了" : "取消";
+      return isWaitingPhase(ctx.phase) ? "取消登录" : ctx.phase === "failed" || ctx.phase === "cancelled" ? "知道了" : "取消";
     case "focus_client":
       return "返回登录窗口";
     case "show_steps":

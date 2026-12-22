@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use tauri::{AppHandle, Manager};
 use yehan_core::contract::*;
@@ -15,7 +15,7 @@ use yehan_mpay::proto::{ChannelRef, Command, Enter, Event, Trouble};
 use yehan_store::RunningClient;
 
 use crate::desktop;
-use crate::runtime::{feed_bg, now_ms, shared};
+use crate::runtime::{feed_bg, shared};
 
 const TARGET: &str = "yehan::entry";
 /// Folder below the data dir; one folder per account slot inside.
@@ -150,6 +150,20 @@ pub fn cancel(app: &AppHandle, session: RequestId) {
     send(app, &Command::Cancel { session });
 }
 
+/// Let the courier finish and wait until it and the login windows are gone: a new version
+/// cannot be installed while the program file is in use. Blocking.
+pub fn close(app: &AppHandle) -> bool {
+    let state = shared(app);
+    let link = state
+        .courier
+        .link
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take();
+    drop(link);
+    yehan_platform::wait_for_helpers(Duration::from_secs(10))
+}
+
 fn send(app: &AppHandle, command: &Command) -> bool {
     let state = shared(app);
     let slot = state.courier.link.lock().unwrap_or_else(|e| e.into_inner());
@@ -177,7 +191,7 @@ fn on_event(app: &AppHandle, event: Option<Event>) {
     // `Debug` of these types leaves out everything personal.
     tracing::info!(target: TARGET, "{event:?}");
     let (request_id, event) = match event {
-        Event::Ready | Event::GameAsked { .. } => return,
+        Event::Ready => return,
         Event::Window { session } => (session, EntryEvent::SignInShown),
         Event::SignedIn {
             session,
@@ -185,6 +199,8 @@ fn on_event(app: &AppHandle, event: Option<Event>) {
         } => (session, EntryEvent::SignedIn),
         Event::Dismissed { session } => (session, EntryEvent::Dismissed),
         Event::GameStarted { session, pid } => (session, EntryEvent::GameStarted { pid }),
+        Event::GameAsked { session, pid } => (session, EntryEvent::GameAsked { pid }),
+        Event::NotAsked { session, pid } => (session, EntryEvent::NotAsked { pid }),
         Event::AskedAgain { session, pid } => (session, EntryEvent::AskedAgain { pid }),
         Event::HandedOver { session, pid } => (session, EntryEvent::HandedOver { pid }),
         Event::GameExited {
@@ -209,6 +225,8 @@ fn on_event(app: &AppHandle, event: Option<Event>) {
 fn reason(trouble: Trouble) -> FailureReason {
     match trouble {
         Trouble::PlatformRunning => FailureReason::PlatformRunning,
+        Trouble::StillEntering => FailureReason::StillEntering,
+        Trouble::OtherAccount => FailureReason::OtherWindowsAccount,
         Trouble::NotGenuine => FailureReason::InstallInvalid,
         Trouble::SignIn => FailureReason::SignInUnavailable,
         Trouble::Launch => FailureReason::LaunchFailed,
@@ -261,6 +279,28 @@ pub fn accounts_dir(data_dir: &std::path::Path) -> PathBuf {
     data_dir.join(ACCOUNTS_DIR)
 }
 
+/// Ids whose login is stored although no profile has them (an older backup was restored)
+/// and that nobody used since `before`. Until then the newer data may be restored as well.
+pub fn leftovers(
+    accounts: &std::path::Path,
+    known: impl Fn(&str) -> bool,
+    before: SystemTime,
+) -> Vec<String> {
+    let used_since = |dir: &std::path::Path| {
+        let inside = std::fs::read_dir(dir).into_iter().flatten().flatten();
+        let times = inside.map(|e| e.metadata()).chain([dir.metadata()]);
+        // What cannot be read counts as used.
+        times
+            .map(|m| m.and_then(|m| m.modified()))
+            .any(|t| t.map_or(true, |t| t >= before))
+    };
+    let list = std::fs::read_dir(accounts).into_iter().flatten().flatten();
+    list.filter_map(|e| e.file_name().into_string().ok())
+        .filter(|id| !id.starts_with(GUEST_PREFIX) && !known(id))
+        .filter(|id| !used_since(&accounts.join(id)))
+        .collect()
+}
+
 // ───────────────────────────── clients of an earlier run ─────────────────────────────
 
 /// What to remember about the running clients, so that a restarted 夜函 knows them.
@@ -310,9 +350,21 @@ pub fn still_running(remembered: Vec<RunningClient>) -> Vec<FlowInput> {
 }
 
 /// Write the running clients down when they changed. Worker threads only.
-pub fn remember(app: &AppHandle, clients: &[RunningClient]) {
-    if let Err(e) = shared(app).store().set_running(clients) {
-        tracing::warn!(target: TARGET, "running clients not saved at {}: {e}", now_ms());
+pub fn remember(app: &AppHandle) {
+    let state = shared(app);
+    // The list is read under the store lock: of two calls the later one writes the newer.
+    let mut store = state.store();
+    let clients = {
+        let mut core = state.core();
+        let clients = to_remember(&core.flow.games());
+        if clients == core.saved_clients {
+            return;
+        }
+        core.saved_clients = clients.clone();
+        clients
+    };
+    if let Err(e) = store.set_running(&clients) {
+        tracing::warn!(target: TARGET, "running clients not saved: {e}");
     }
 }
 
@@ -339,6 +391,22 @@ mod tests {
         assert!(!accounts.join("ABC123").exists());
         std::fs::remove_dir_all(&base).unwrap();
         forget(&accounts, None).unwrap();
+    }
+
+    #[test]
+    fn only_old_logins_without_a_profile_are_left_over() {
+        let base = std::env::temp_dir().join(format!("夜函 遗留 {}", std::process::id()));
+        let accounts = accounts_dir(&base);
+        for d in ["KNOWN", "GONE", "guest-official"] {
+            std::fs::create_dir_all(accounts.join(d)).unwrap();
+            std::fs::write(accounts.join(d).join("x.db"), b"x").unwrap();
+        }
+        let find = |before| leftovers(&accounts, |id| id == "KNOWN", before);
+        let now = SystemTime::now();
+        assert!(find(now - Duration::from_secs(60)).is_empty(), "just used");
+        assert_eq!(find(now + Duration::from_secs(60)), ["GONE"]);
+        std::fs::remove_dir_all(&base).unwrap();
+        assert!(find(now + Duration::from_secs(60)).is_empty());
     }
 
     #[test]

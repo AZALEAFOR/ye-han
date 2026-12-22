@@ -501,6 +501,13 @@
   min-height: 1.875rem;
   padding: 0 0.5rem;
 }
+/* Below a two-line detail there is just enough room above the status line. */
+.notice__detail + .notice__actions {
+  margin-top: 0;
+}
+.notice__detail + .notice__actions .quiet {
+  min-height: 1.625rem;
+}
 .notice__actions .quiet:first-child {
   margin-left: -0.5rem;
 }

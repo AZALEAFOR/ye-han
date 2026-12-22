@@ -174,13 +174,14 @@ pub fn run(options: &SignInOptions, assets: Assets) -> ! {
 fn host(options: &SignInOptions, commands: &Commands) -> Option<()> {
     // The component draws for 96 DPI; let Windows scale it like the game's own window.
     unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_UNAWARE_GDISCALED) };
-    let fail = |code| {
+    let give_up = |trouble, code| {
         say(&SignInEvent::Failed {
-            trouble: Trouble::SignIn,
+            trouble,
             code,
             step: None,
         })
     };
+    let fail = |code| give_up(Trouble::SignIn, code);
 
     let pump = Pump::new();
     let mailbox = pump.mailbox();
@@ -190,14 +191,20 @@ fn host(options: &SignInOptions, commands: &Commands) -> Option<()> {
     });
 
     let _ = std::fs::create_dir_all(&options.data_dir);
-    let component = match Component::load(Path::new(&options.dll), Rc::new(Relay(mailbox.clone())))
-    {
+    let dll = Path::new(&options.dll);
+    // Held until it is loaded: this process has administrator rights.
+    let Some(held) = yehan_platform::hold_netease_signed(dll) else {
+        give_up(Trouble::NotGenuine, 0);
+        return None;
+    };
+    let component = match Component::load(dll, Rc::new(Relay(mailbox.clone()))) {
         Ok(c) => c,
         Err(e) => {
             fail(e.code());
             return None;
         }
     };
+    drop(held);
     let started = (|| {
         component.use_default_skin()?;
         let mut dir = options.data_dir.clone();

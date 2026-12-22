@@ -179,10 +179,9 @@ export function App({ store = defaultStore }: { store?: Store }) {
             )}
           </div>
           <div className="below">
-            {showNotice ? (
-              <LoginNotice snapshot={snapshot} hasProfile={hasProfile} onAction={onAction} />
-            ) : (
-              !signedOut && <SecondaryActions onAdd={addProfile} onManage={() => setManage(true)} readOnly={readOnly} />
+            {showNotice && <LoginNotice snapshot={snapshot} hasProfile={hasProfile} onAction={onAction} />}
+            {!signedOut && (!showNotice || login.phase === "cancelled") && (
+              <SecondaryActions onAdd={addProfile} onManage={() => setManage(true)} readOnly={readOnly} />
             )}
           </div>
         </main>
@@ -200,6 +199,7 @@ export function App({ store = defaultStore }: { store?: Store }) {
           readOnly={readOnly}
           onSelect={(p) => void controller.selectProfile(p)}
           onAdd={addProfile}
+          onManage={() => setManage(true)}
           onPickChannel={() => setPicker("channels")}
         />
         <ChannelChooser

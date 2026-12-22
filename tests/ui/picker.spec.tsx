@@ -34,6 +34,7 @@ function Harness({ onSelect }: { onSelect: (p: Profile) => void }) {
         readOnly={false}
         onSelect={onSelect}
         onAdd={() => {}}
+        onManage={() => {}}
         onPickChannel={() => {}}
       />
     </>

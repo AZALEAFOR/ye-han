@@ -11,10 +11,12 @@
 //! - the window is built here (`create: false` in `tauri.conf.json`) after all state is
 //!   registered, sized to the monitor's work area, and may only show the app's own pages.
 //! - while it is hidden or minimised the WebView is told so (`yehan://visibility`).
+//! - when the WebView's page or browser crashes, it is reloaded or the window rebuilt.
 //! - quitting never touches the game process.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -22,6 +24,7 @@ use tauri::{
     App, AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, Runtime, Url,
     WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
+use yehan_platform::WebViewFailure;
 
 /// Label of the main window in `tauri.conf.json`.
 pub const MAIN_WINDOW: &str = "main";
@@ -32,6 +35,10 @@ const SHOW_FALLBACK: Duration = Duration::from_millis(2500);
 
 /// Payload `{ "visible": bool }`: hidden to tray / minimised, or back on screen.
 pub const EV_VISIBILITY: &str = "yehan://visibility";
+
+/// A WebView that crashes more often than this within `CRASH_SPAN` will not recover.
+const CRASHES: usize = 3;
+const CRASH_SPAN: Duration = Duration::from_secs(120);
 
 const MENU_OPEN: &str = "yehan-open";
 const MENU_QUIT: &str = "yehan-quit";
@@ -47,6 +54,9 @@ pub struct DesktopPrefs {
     shown: AtomicBool,
     /// Last state reported to the WebView (`true` = not visible).
     webview_hidden: AtomicBool,
+    /// The window is being replaced; its disappearance is not the end.
+    rebuilding: AtomicBool,
+    crashes: Mutex<Vec<Instant>>,
 }
 
 fn prefs<R: Runtime>(app: &AppHandle<R>) -> Option<tauri::State<'_, DesktopPrefs>> {
@@ -85,8 +95,13 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         Err(e) => tracing::warn!("托盘图标创建失败，关闭窗口将直接退出：{e}"),
     }
 
-    // Show the window even if the UI never signals readiness.
-    let h = handle.clone();
+    show_soon(&handle);
+    Ok(())
+}
+
+/// Show the window even if the UI never signals readiness.
+fn show_soon<R: Runtime>(app: &AppHandle<R>) {
+    let h = app.clone();
     let spawned = std::thread::Builder::new()
         .name("yehan-show-fallback".into())
         .spawn(move || {
@@ -97,9 +112,81 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
             }
         });
     if spawned.is_err() {
-        show_first_time(&handle);
+        show_first_time(app);
+    }
+}
+
+/// Is `t` one crash too many? Forgets the old ones.
+fn too_many(crashes: &mut Vec<Instant>, t: Instant) -> bool {
+    crashes.retain(|old| t.saturating_duration_since(*old) < CRASH_SPAN);
+    crashes.push(t);
+    crashes.len() > CRASHES
+}
+
+/// Runs inside the WebView's event: anything done to the WebView has to wait.
+fn webview_failed(app: &AppHandle, failure: WebViewFailure) {
+    tracing::error!("界面进程意外结束：{failure:?}");
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        let Some(p) = prefs(&app) else { return };
+        let hopeless = {
+            let mut crashes = p.crashes.lock().unwrap_or_else(PoisonError::into_inner);
+            too_many(&mut crashes, Instant::now())
+        };
+        let done = match (hopeless, failure) {
+            (true, _) => Err("界面反复意外结束。".to_string()),
+            (false, WebViewFailure::Page) => main_window(&app)
+                .ok_or("窗口已关闭。".to_string())
+                .and_then(|w| w.reload().map_err(|e| e.to_string())),
+            (false, WebViewFailure::Browser) => {
+                p.rebuilding.store(true, Ordering::SeqCst);
+                let built = rebuild_window(&app);
+                p.rebuilding.store(false, Ordering::SeqCst);
+                built
+            }
+        };
+        if let Err(e) = done {
+            tracing::error!("界面没有恢复：{e}");
+            yehan_platform::native_error_box(
+                "夜函",
+                "界面无法继续显示，夜函将退出。\n\n正在运行的游戏不受影响，重新打开夜函即可。",
+            );
+            app.exit(1);
+        }
+    });
+}
+
+/// A WebView cannot outlive its browser process. Not on the main thread: that one has to
+/// create the window meanwhile.
+fn rebuild_window(app: &AppHandle) -> Result<(), String> {
+    let p = prefs(app).ok_or("no state")?;
+    let mut on_screen = true;
+    if let Some(old) = main_window(app) {
+        on_screen = old.is_visible().unwrap_or(true);
+        old.destroy().map_err(|e| e.to_string())?;
+        for _ in 0..50 {
+            if main_window(app).is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    p.webview_hidden.store(false, Ordering::SeqCst);
+    // In the tray it stays there; otherwise it appears once the page has been painted.
+    p.shown.store(!on_screen, Ordering::SeqCst);
+    create_window(app).map_err(|e| e.to_string())?;
+    if on_screen {
+        show_soon(app);
+    } else {
+        sync_visibility(app);
     }
     Ok(())
+}
+
+/// See `DesktopPrefs::rebuilding`.
+pub fn rebuilding<R: Runtime>(app: &AppHandle<R>) -> bool {
+    prefs(app).is_some_and(|p| p.rebuilding.load(Ordering::SeqCst))
 }
 
 fn create_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
@@ -123,9 +210,15 @@ fn create_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         })
         .build()?;
 
-    if let Err(e) = win.with_webview(|w| {
+    let h = app.clone();
+    if let Err(e) = win.with_webview(move |w| {
         if let Err(e) = yehan_platform::harden_webview(&w.controller()) {
             tracing::warn!("WebView 设置未完全生效：{e}");
+        }
+        let watched =
+            yehan_platform::on_webview_failed(&w.controller(), move |f| webview_failed(&h, f));
+        if let Err(e) = watched {
+            tracing::warn!("无法监视 WebView：{e}");
         }
     }) {
         tracing::warn!("无法访问 WebView：{e}");
@@ -310,6 +403,18 @@ pub fn reveal_main<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
+/// An account needs the user, who may be in the game or anywhere else: let the taskbar
+/// button blink. Never takes the focus.
+pub fn call_attention<R: Runtime>(app: &AppHandle<R>) {
+    let h = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let shown = prefs(&h).is_some_and(|p| p.shown.load(Ordering::SeqCst));
+        if let Some(Ok(window)) = main_window(&h).filter(|_| shown).map(|w| w.hwnd()) {
+            yehan_platform::call_attention(window.0 as isize);
+        }
+    });
+}
+
 /// Hide the main window to the tray (no-op + reveal if the tray is unavailable).
 pub fn hide_to_tray<R: Runtime>(app: &AppHandle<R>) {
     if tray_available(app) {
@@ -392,6 +497,14 @@ mod tests {
         // Smaller than the minimum (1024×768 at 200 %): the screen wins.
         let area = (512.0, 344.0);
         assert_eq!(fit_size(WANT, MIN, area), (area, area));
+    }
+
+    #[test]
+    fn a_webview_that_keeps_crashing_is_given_up() {
+        let (mut crashes, t) = (Vec::new(), Instant::now());
+        assert!(!(0..3).any(|_| too_many(&mut crashes, t)));
+        assert!(too_many(&mut crashes, t + Duration::from_secs(60)));
+        assert!(!too_many(&mut crashes, t + Duration::from_secs(150)));
     }
 
     #[test]

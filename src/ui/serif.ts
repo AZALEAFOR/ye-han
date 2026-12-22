@@ -27,6 +27,7 @@ export const SERIF = {
   opening: "正在打开…",
   starting: "正在启动…",
   entering: "正在登录…",
+  waitingForGame: "等待游戏…",
   checking: "正在检测…",
   // Settings section headings
   secGame: "游戏位置",

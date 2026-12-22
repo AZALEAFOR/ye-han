@@ -229,12 +229,18 @@ impl Login<'_> {
                 _ => self.enter(),
             };
             match packet.and_then(|p| self.ticket(&p)) {
-                Ok(h) => tell(SignInEvent::Ticket {
-                    login_channel: h.login_channel,
-                    ticket: h.code,
-                }),
+                Ok(h) => {
+                    self.doubt(false);
+                    tell(SignInEvent::Ticket {
+                        login_channel: h.login_channel,
+                        ticket: h.code,
+                    });
+                }
                 Err(Error::Cancelled) => return tell(SignInEvent::Dismissed),
-                Err(e) => tell(failed(&e)),
+                Err(e) => {
+                    self.doubt(!matches!(e, Error::Network { .. } | Error::Window(_)));
+                    tell(failed(&e));
+                }
             }
         }
     }
@@ -242,7 +248,7 @@ impl Login<'_> {
     /// A confirmation for this account: from what is stored if possible, otherwise the
     /// player signs in. The window is gone afterwards.
     fn enter(&mut self) -> Result<Packet> {
-        let mut known = self.account.saved.is_some();
+        let mut known = self.account.saved.is_some() && !self.account.doubtful;
         let result = loop {
             let tried = if known {
                 self.packet()
@@ -259,7 +265,10 @@ impl Login<'_> {
                 // What is stored is no longer good for anything: straight to the login.
                 Err(Error::Expired | Error::Refused { .. }) if known => known = false,
                 // Nobody is looking at the window: 夜函 itself shows what went wrong.
-                Err(e) if !self.web.in_use() => break Err(e),
+                Err(e) if !self.web.in_use() => {
+                    self.doubt(!matches!(e, Error::Network { .. }));
+                    break Err(e);
+                }
                 Err(e) => {
                     if let Err(e) = self.explain(&e) {
                         break Err(e);
@@ -308,8 +317,18 @@ impl Login<'_> {
             random: os_random,
         };
         self.account.saved = Some(self.adapter.login(&cx)?);
+        self.account.doubtful = false;
         self.keep();
         Ok(())
+    }
+
+    /// Without this a stored login that the channel accepts but NetEase does not would
+    /// fail in the same way for ever.
+    fn doubt(&mut self, doubtful: bool) {
+        if self.account.doubtful != doubtful {
+            self.account.doubtful = doubtful;
+            self.keep();
+        }
     }
 
     fn packet(&mut self) -> Result<Packet> {
@@ -382,6 +401,7 @@ mod tests {
     #[derive(Default)]
     struct Service {
         forget_first: bool,
+        refuse: AtomicBool,
         registered: AtomicU32,
         sent: Mutex<Vec<String>>,
     }
@@ -393,6 +413,8 @@ mod tests {
             let body = if r.url.contains("/devices") {
                 let n = self.registered.fetch_add(1, Ordering::Relaxed);
                 format!(r#"{{"device":{{"id":"PC{n}"}}}}"#)
+            } else if r.url.contains("create_login") && self.refuse.load(Ordering::Relaxed) {
+                r#"{"code":1000}"#.into()
             } else if r.url.contains("create_login") && self.forget_first && old {
                 r#"{"code":1311}"#.into()
             } else if r.url.contains("create_login") {
@@ -599,6 +621,33 @@ mod tests {
         // Renewed tokens are kept although the step after that failed.
         assert_eq!(case.saved(), Some(json!({"login": 0, "renewed": 2})));
         assert_eq!(case.run(1), DONE);
+    }
+
+    #[test]
+    fn a_login_netease_refuses_is_not_tried_for_ever() {
+        let case = Case::new("doubtful");
+        assert_eq!(case.run(1), DONE);
+        case.service.refuse.store(true, Ordering::Relaxed);
+        let said = case.run(1);
+        assert!(said[1].starts_with("Failed(Channel"), "{said:?}");
+        assert_eq!(case.channel.logins.load(Ordering::Relaxed), 1);
+        case.service.refuse.store(false, Ordering::Relaxed);
+        assert_eq!(case.run(1), DONE);
+        assert_eq!(
+            case.channel.logins.load(Ordering::Relaxed),
+            2,
+            "a new login"
+        );
+        assert_eq!(case.run(1), DONE);
+        assert_eq!(case.channel.logins.load(Ordering::Relaxed), 2);
+
+        // The same for an answer of the channel that makes no sense.
+        let mut packets = case.channel.packets.lock().unwrap();
+        packets.push_back(Error::Unexpected { step: "c.token" });
+        drop(packets);
+        assert_eq!(case.run(1).len(), 1);
+        assert_eq!(case.run(1), DONE);
+        assert_eq!(case.channel.logins.load(Ordering::Relaxed), 3);
     }
 
     #[test]

@@ -1,8 +1,9 @@
 // Development-only in-memory backend. Reachable ONLY through the `import.meta.env.DEV`
 // branch in src/bridge/api.ts — production bundles never contain this module.
 // Scenario: `?scenario=` empty | single | multi | same-name-cross-channel | long-name |
-// not-installed | checking | game-running | offline | waiting | stalled | signed-out |
-// in-game | two-games | channel-open.  Extra: `&health=newer|corrupt|migrated`.
+// not-installed | install-invalid | checking | game-running | offline | waiting | stalled |
+// cancelled | game-closed | still-entering | other-windows-account | sign-in-again |
+// signed-out | in-game | two-games | channel-open.  Extra: `&health=newer|corrupt|migrated`.
 import type { Backend } from "../bridge/api";
 import type {
   ActionOutcome,
@@ -14,6 +15,7 @@ import type {
   ClientStage,
   DataHealth,
   DiagnosticsReport,
+  FailureReason,
   GameClient,
   InstallationReport,
   LoginSnapshot,
@@ -127,8 +129,17 @@ export function createMockBackend(): Backend {
   const clientOf = (l: LoginSnapshot) => s.games.find((g) => l.request_id !== null && g.request_id === l.request_id);
 
   function statusOf(l: LoginSnapshot): Pick<AppSnapshot, "status_tone" | "status_text"> {
-    if (l.phase === "failed") return { status_tone: "warn", status_text: "网络不可用" };
+    if (l.phase === "failed") {
+      const failed: Partial<Record<FailureReason, string>> = {
+        network_unavailable: "网络不可用",
+        still_entering: "上一个游戏还在登录",
+        other_windows_account: "没有得到权限",
+      };
+      return { status_tone: "warn", status_text: (l.failure && failed[l.failure]) ?? "登录没有完成" };
+    }
     if (l.phase === "signed_out") return { status_tone: "warn", status_text: "游戏在等待登录" };
+    if (l.phase === "starting_game" && l.stalled) return { status_tone: "warn", status_text: "游戏已关闭" };
+    if (l.phase === "entering" && l.primary) return { status_tone: "warn", status_text: "等你在游戏里点登录" };
     const words: Partial<Record<LoginSnapshot["phase"], string>> = {
       preparing: "正在打开登录窗口",
       signing_in: "等待你登录",
@@ -145,6 +156,8 @@ export function createMockBackend(): Backend {
     return { status_tone: "ok", status_text: "已找到游戏" };
   }
 
+  const installNow = (): InstallationReport => ({ ...s.install, status: s.install.status === "ready" && s.games.length ? "running" : s.install.status });
+
   function snapshot(): AppSnapshot {
     const login = current();
     return {
@@ -152,7 +165,7 @@ export function createMockBackend(): Backend {
       selection: { ...s.selection },
       login: { ...login, actions: [...login.actions] },
       games: s.games.map((g) => ({ ...g })),
-      install: { ...s.install, status: s.install.status === "ready" && s.games.length ? "running" : s.install.status },
+      install: installNow(),
       network: s.network,
       ...statusOf(login),
     };
@@ -177,6 +190,16 @@ export function createMockBackend(): Backend {
   };
   const starting: Partial<LoginSnapshot> = { phase: "starting_game", message: "正在启动第五人格…", detail: null, primary: null, actions: [] };
   const entering: Partial<LoginSnapshot> = { phase: "entering", message: "正在登录游戏…", detail: null, primary: null, actions: [] };
+  const cancelled: Partial<LoginSnapshot> = { phase: "cancelled", message: "已取消登录。", detail: null, primary: "continue_login", actions: ["cancel"], stalled: false };
+  const failed = (failure: FailureReason, message: string, detail: string | null = null): Partial<LoginSnapshot> => ({
+    phase: "failed",
+    failure,
+    message,
+    detail,
+    primary: "retry",
+    actions: ["view_details", "cancel"],
+  });
+  const offline = failed("network_unavailable", "暂时连不上服务，已保留你的选择。");
   const inGame = (stage: ClientStage): Partial<LoginSnapshot> => ({
     phase: "in_game",
     message: stage === "choose_platform" ? "已登录，请在游戏里选择角色平台。" : "已进入游戏。",
@@ -210,7 +233,7 @@ export function createMockBackend(): Backend {
       }, ms);
     step(700, () =>
       s.network === "offline"
-        ? { phase: "failed", failure: "network_unavailable", message: "暂时连不上服务，已保留你的选择。", primary: "retry", actions: ["view_details", "cancel"] }
+        ? offline
         : signingIn(entry.provider),
     );
     step(5200, () => {
@@ -251,7 +274,7 @@ export function createMockBackend(): Backend {
         return { snapshot: begin(), ui: null };
       case "cancel":
         if (["preparing", "signing_in", "starting_game"].includes(l.phase) && !clientOf(l))
-          Object.assign(l, { phase: "cancelled", message: "已取消登录。", detail: null, primary: "continue_login", actions: ["switch_account"], stalled: false });
+          Object.assign(l, cancelled);
         else if (!clientOf(l)) s.entries.delete(slotOf(s.selection));
         break;
       case "relogin":
@@ -330,6 +353,10 @@ export function createMockBackend(): Backend {
       multi();
       s.install = { ...readyInstall(), status: "missing", game_dir: null, exe_path: null, source: null, signature_ok: false, issues: ["dir_missing"] };
       break;
+    case "install-invalid":
+      multi();
+      s.install = { ...readyInstall(), status: "invalid", signature_ok: false, issues: ["signature_invalid"] };
+      break;
     case "checking":
       multi();
       s.install = { ...readyInstall(), status: "checking", game_dir: null, exe_path: null, source: null };
@@ -346,7 +373,7 @@ export function createMockBackend(): Backend {
     case "offline":
       multi();
       s.network = "offline";
-      open(wanfeng, { phase: "failed", failure: "network_unavailable", message: "暂时连不上服务，已保留你的选择。", primary: "retry", actions: ["view_details", "cancel"] }, null, 0);
+      open(wanfeng, offline, null, 0);
       break;
     case "waiting":
       multi();
@@ -355,6 +382,27 @@ export function createMockBackend(): Backend {
     case "stalled":
       multi();
       open(wanfeng, { phase: "preparing", stalled: true, message: "没有看到登录窗口？", detail: "如果 Windows 正在询问是否允许更改，请选择「是」；提示可能在任务栏闪烁。", actions: ["view_details", "cancel"] }, null, 40_000);
+      break;
+    case "cancelled":
+      multi();
+      open(wanfeng, cancelled, null, 0);
+      break;
+    case "game-closed":
+      multi();
+      open(wanfeng, { phase: "starting_game", stalled: true, message: "游戏关闭了。", detail: "如果它在更新，会很快自己重新打开。", actions: ["cancel"] }, null, 40_000);
+      break;
+    case "still-entering":
+      multi();
+      open(wanfeng, failed("still_entering", "上一个游戏还没登录完。", "等它进入游戏后再试；也可以先关掉那个游戏。"), null, 0);
+      break;
+    case "other-windows-account":
+      multi();
+      s.selection = laixin;
+      open(laixin, failed("other_windows_account", "渠道登录需要你自己的管理员权限。", "刚才授权的是另一个 Windows 账户，它打不开你的登录资料。"), null, 0);
+      break;
+    case "sign-in-again":
+      multi();
+      open(wanfeng, { phase: "entering", message: "已登录。", detail: "请回到游戏，再点一次登录。", primary: "return_to_game" }, "login_page", 40_000);
       break;
     case "signed-out":
       multi();
@@ -481,7 +529,7 @@ export function createMockBackend(): Backend {
       s.settings.game_dir = s.install.game_dir;
       push();
       emit("yehan://settings", { ...s.settings });
-      return { ...s.install };
+      return installNow();
     },
     clear_game_dir: () => {
       s.settings.game_dir = null;

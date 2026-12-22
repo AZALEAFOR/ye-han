@@ -22,11 +22,12 @@ export interface ProfilePickerProps {
   readOnly: boolean;
   onSelect: (p: Profile) => void;
   onAdd: () => void;
+  onManage: () => void;
   onPickChannel: () => void;
 }
 
 export function ProfilePicker(props: ProfilePickerProps) {
-  const { open, onClose, anchor, profiles, providers, games, currentId, channelMode, readOnly, onSelect, onAdd, onPickChannel } = props;
+  const { open, onClose, anchor, profiles, providers, games, currentId, channelMode, readOnly, onSelect, onAdd, onManage, onPickChannel } = props;
   const titleId = useId();
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
@@ -144,10 +145,22 @@ export function ProfilePicker(props: ProfilePickerProps) {
             <Icon name="chevron-right" size={14} />
           </button>
         )}
-        <button type="button" className="outlinebtn" onClick={onAdd} disabled={readOnly}>
-          <Icon name="plus" size={16} strokeWidth={1.4} />
-          {SERIF.addProfile}
-        </button>
+        <div className="panel__pair">
+          <button type="button" className="outlinebtn" onClick={onAdd} disabled={readOnly}>
+            <Icon name="plus" size={16} strokeWidth={1.4} />
+            {SERIF.addProfile}
+          </button>
+          <button
+            type="button"
+            className="quiet quiet--lg"
+            onClick={() => {
+              close();
+              onManage();
+            }}
+          >
+            {SERIF.manageProfiles}
+          </button>
+        </div>
       </footer>
     </Overlay>
   );

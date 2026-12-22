@@ -18,8 +18,16 @@ export function showToast(t: Omit<Toast, "id" | "ttl"> & { ttl?: number }): numb
   const toast: Toast = { ttl: t.action ? 8000 : 4000, ...t, id };
   toasts = [...toasts.slice(-2), toast];
   emit();
-  window.setTimeout(() => dismissToast(id), toast.ttl);
+  expire(id, toast.ttl);
   return id;
+}
+
+/** Nobody has read a toast that ran out while the window was hidden: it starts over. */
+function expire(id: number, ttl: number) {
+  window.setTimeout(() => {
+    if (!document.hidden) return dismissToast(id);
+    document.addEventListener("visibilitychange", () => expire(id, ttl), { once: true });
+  }, ttl);
 }
 
 export function dismissToast(id: number) {

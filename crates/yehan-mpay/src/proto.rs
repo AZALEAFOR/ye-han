@@ -54,6 +54,10 @@ pub enum Command {
 pub enum Trouble {
     /// 发烧平台 is running and already serves the game.
     PlatformRunning,
+    /// The courier of an earlier 夜函 still serves a client that is starting.
+    StillEntering,
+    /// Another Windows account gave the administrator rights.
+    OtherAccount,
     /// Game program or login component missing or not signed by NetEase.
     NotGenuine,
     /// The login component did not work.
@@ -92,6 +96,11 @@ pub enum Event {
     },
     /// The game asked for its ticket.
     GameAsked {
+        session: SessionId,
+        pid: u32,
+    },
+    /// Signed in for a running client that is not asking for a ticket right now.
+    NotAsked {
         session: SessionId,
         pid: u32,
     },

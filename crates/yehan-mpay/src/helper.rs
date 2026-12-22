@@ -48,13 +48,12 @@ impl Helper {
     /// Returns the process and its standard output. `lowered`: without administrator
     /// rights, if this process has any.
     pub fn start(args: [&str; 2], lowered: bool) -> Result<Started, i32> {
+        // No falling back: web pages never run with administrator rights.
         if lowered {
-            if let Ok(started) = start_lowered(args) {
-                return Ok(started);
-            }
-            // Better with too many rights than not at all.
+            start_lowered(args)
+        } else {
+            start_plain(args)
         }
-        start_plain(args)
     }
 
     pub fn send(&mut self, line: &[u8]) -> bool {

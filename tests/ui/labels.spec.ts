@@ -13,10 +13,12 @@ describe("action → label", () => {
     expect(actionLabel("continue_login", ctx("cancelled", "channel", true))).toBe("继续登录");
   });
 
-  it("cancel reads 取消登录 while waiting and 知道了 on a failure", () => {
+  it("cancel reads 取消登录 while waiting and 知道了 once it is over", () => {
     expect(actionLabel("cancel", ctx("preparing"))).toBe("取消登录");
     expect(actionLabel("cancel", ctx("signing_in"))).toBe("取消登录");
+    expect(actionLabel("cancel", ctx("starting_game"))).toBe("取消登录");
     expect(actionLabel("cancel", ctx("failed"))).toBe("知道了");
+    expect(actionLabel("cancel", ctx("cancelled"))).toBe("知道了");
     expect(actionLabel("cancel", ctx("idle"))).toBe("取消");
   });
 
@@ -64,6 +66,8 @@ describe("primary button model", () => {
     const at = (phase: LoginPhase) => primaryModel(snap({ phase, primary: null }), true, false, false);
     expect(at("preparing")).toMatchObject({ look: "busy", label: "正在打开…", action: null });
     expect(at("starting_game")).toMatchObject({ look: "busy", label: "正在启动…", action: null });
+    const closed = primaryModel(snap({ phase: "starting_game", primary: null, stalled: true }), true, false, false);
+    expect(closed).toMatchObject({ look: "busy", label: "等待游戏…", action: null });
     expect(at("entering")).toMatchObject({ look: "busy", label: "正在登录…", action: null });
   });
   it("is a neutral loading look while the install is being checked", () => {
@@ -78,6 +82,7 @@ describe("primary button model", () => {
   });
   it("brings the open login window or game to the front", () => {
     expect(primaryModel(snap({ phase: "signing_in", primary: "focus_client" }), true, false, false).label).toBe("返回登录窗口");
+    expect(primaryModel(snap({ phase: "entering", primary: "return_to_game" }), true, false, false)).toMatchObject({ look: "ready", label: "返回游戏" });
     expect(primaryModel(snap({ phase: "in_game", primary: "return_to_game" }), true, false, false).label).toBe("返回游戏");
   });
 });

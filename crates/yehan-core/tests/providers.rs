@@ -80,7 +80,7 @@ fn every_provider_has_six_capabilities_once_each() {
 
 /// Only what has been tried with a real account may say so.
 #[test]
-fn channels_claim_nothing_that_needs_a_channel_account() {
+fn nothing_untried_is_claimed() {
     for p in catalog() {
         let level = |kind| {
             p.capabilities
@@ -96,7 +96,9 @@ fn channels_claim_nothing_that_needs_a_channel_account() {
         match p.provider {
             ProviderRef::Official => {
                 assert_eq!(p.verification, VerificationStatus::Verified);
-                assert_eq!(results, [CapabilityLevel::Direct; 2]);
+                // The remembered login has not been used for a second start yet.
+                let expected = [CapabilityLevel::Unverified, CapabilityLevel::Direct];
+                assert_eq!(results, expected);
             }
             ProviderRef::Channel { .. } => {
                 assert_eq!(p.verification, VerificationStatus::ImplementedUnverified);

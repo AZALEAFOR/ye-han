@@ -24,6 +24,9 @@ pub struct Account {
     /// What the channel's adapter wants to have back.
     #[serde(default)]
     pub saved: Option<Value>,
+    /// NetEase did not accept what `saved` leads to: sign in anew next time.
+    #[serde(default)]
+    pub doubtful: bool,
     /// The player prefers to scan with the phone.
     #[serde(default)]
     pub scan: bool,
@@ -45,6 +48,7 @@ impl Account {
                 device: Device::new(os_random),
                 computer: None,
                 saved: None,
+                doubtful: false,
                 scan: false,
                 file,
             },

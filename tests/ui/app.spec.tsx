@@ -24,6 +24,19 @@ async function renderApp(m: Awaited<ReturnType<typeof load>>) {
   return store;
 }
 
+/** Renders the window in one of the mock backend's scenarios. */
+async function inScenario(name: string, run: (user: ReturnType<typeof userEvent.setup>, m: Awaited<ReturnType<typeof load>>) => Promise<void>) {
+  window.history.replaceState(null, "", `?scenario=${name}`);
+  try {
+    const m = await load();
+    render(<m.App store={new m.Store()} />);
+    await screen.findByRole("tablist", { name: "服务器" });
+    await run(userEvent.setup(), m);
+  } finally {
+    window.history.replaceState(null, "", "/");
+  }
+}
+
 describe("home window", () => {
   it("selecting a profile calls api.select and never begins a login", async () => {
     const user = userEvent.setup();
@@ -98,5 +111,64 @@ describe("home window", () => {
     } finally {
       window.history.replaceState(null, "", "/");
     }
+  });
+
+  it("manages accounts from the account list while a login is waiting", async () => {
+    await inScenario("waiting", async (user) => {
+      const selector = await screen.findByRole("button", { name: /当前：晚枫/ });
+      expect(screen.queryByRole("button", { name: "管理账号" })).toBeNull();
+      await user.click(selector);
+      const picker = await screen.findByRole("dialog", { name: "切换账号" });
+      await user.click(within(picker).getByRole("button", { name: "管理账号" }));
+      const manage = await screen.findByRole("dialog", { name: "管理账号" });
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "切换账号" })).toBeNull());
+      await user.click(within(manage).getByRole("button", { name: "关闭" }));
+      expect(document.activeElement).toBe(selector);
+    });
+  });
+
+  it("a cancelled login can be dismissed and leaves the account actions in place", async () => {
+    await inScenario("cancelled", async (user, m) => {
+      const cancel = vi.spyOn(m.api, "cancelLogin");
+      await screen.findByText("已取消登录。");
+      expect(screen.getByRole("button", { name: "添加账号" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "管理账号" })).toBeTruthy();
+      await user.click(screen.getByRole("button", { name: "知道了" }));
+      await waitFor(() => expect(screen.queryByText("已取消登录。")).toBeNull());
+      expect(cancel).toHaveBeenCalledTimes(1);
+      await screen.findByRole("button", { name: "继续登录" });
+    });
+  });
+
+  it.each(["not-installed", "install-invalid"])("links to the official site at home and in the settings (%s)", async (scenario) => {
+    await inScenario(scenario, async (user, m) => {
+      const site = vi.spyOn(m.api, "openOfficialSite");
+      await user.click(await screen.findByRole("button", { name: "去官网下载" }));
+      expect(site).toHaveBeenCalledTimes(1);
+      await user.click(screen.getByRole("button", { name: "游戏位置详情" }));
+      const settings = await screen.findByRole("dialog", { name: "设置" });
+      await user.click(within(settings).getByRole("button", { name: "去官网下载" }));
+      expect(site).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it("does not offer the download once the game was found", async () => {
+    const user = userEvent.setup();
+    const m = await load();
+    await renderApp(m);
+    await user.click(screen.getByRole("button", { name: "游戏位置详情" }));
+    await screen.findByRole("dialog", { name: "设置" });
+    expect(screen.queryByRole("button", { name: "去官网下载" })).toBeNull();
+  });
+
+  it("accepts the folder of a game that is running", async () => {
+    await inScenario("game-running", async (user, m) => {
+      const choose = vi.spyOn(m.api, "chooseGameDir");
+      await user.click(await screen.findByRole("button", { name: "设置" }));
+      const settings = await screen.findByRole("dialog", { name: "设置" });
+      await user.click(within(settings).getByRole("button", { name: "选择位置" }));
+      await screen.findByText("已设置游戏位置。");
+      expect((await choose.mock.results[0].value).status).toBe("running");
+    });
   });
 });

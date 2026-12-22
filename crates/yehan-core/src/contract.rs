@@ -525,6 +525,11 @@ pub enum FailureReason {
     PermissionDeclined,
     /// 发烧平台 is running and already serves the game.
     PlatformRunning,
+    /// 夜函 was closed while a client was starting; that client is still being signed in.
+    StillEntering,
+    /// Another Windows account gave the administrator rights; it cannot open this
+    /// player's stored channel login.
+    OtherWindowsAccount,
     /// NetEase's login window could not be opened or stopped working.
     SignInUnavailable,
     /// The channel account could not be confirmed.

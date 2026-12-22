@@ -136,6 +136,11 @@ export function SettingsSheet({
               <Icon name="refresh" size={16} />
               重新检测
             </button>
+            {(install.status === "missing" || install.status === "invalid") && (
+              <button type="button" className="quiet" onClick={() => task("site", api.openOfficialSite)}>
+                去官网下载
+              </button>
+            )}
             {settings.game_dir && (
               <button
                 type="button"

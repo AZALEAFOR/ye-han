@@ -91,7 +91,9 @@ pub struct Core {
     published_revision: u64,
     published_login: (Option<RequestId>, LoginPhase),
     /// Running clients as last written to the database.
-    saved_clients: Vec<RunningClient>,
+    pub saved_clients: Vec<RunningClient>,
+    /// Entries that needed the user when the state was last published.
+    known_stuck: Vec<RequestId>,
 }
 
 impl Core {
@@ -216,28 +218,30 @@ fn mark_published(core: &mut Core, snap: &AppSnapshot) -> (bool, bool) {
     (changed, arrived)
 }
 
+/// Has an entry got stuck since the last call?
+fn newly_stuck(core: &mut Core) -> bool {
+    let stuck = core.flow.stuck();
+    let known = std::mem::replace(&mut core.known_stuck, stuck);
+    core.known_stuck.iter().any(|id| !known.contains(id))
+}
+
 /// Emit the snapshot if it changed and apply the side effects of changes.
 pub fn publish(app: &AppHandle) -> AppSnapshot {
     let state = shared(app);
-    let (snap, changed, hide, clients) = {
+    let (snap, changed, hide, unsaved, stuck) = {
         let mut core = state.core();
         let snap = refresh_snapshot(&mut core);
         let (changed, arrived) = mark_published(&mut core, &snap);
-        let clients = entry::to_remember(&snap.games);
-        let clients = (clients != core.saved_clients).then_some(clients);
-        if let Some(clients) = &clients {
-            core.saved_clients = clients.clone();
-        }
-        (
-            snap,
-            changed,
-            arrived && core.settings.tray_after_launch,
-            clients,
-        )
+        let unsaved = entry::to_remember(&snap.games) != core.saved_clients;
+        let hide = arrived && core.settings.tray_after_launch;
+        let stuck = newly_stuck(&mut core);
+        (snap, changed, hide, unsaved, stuck)
     };
-    if let Some(clients) = clients {
-        let app = app.clone();
-        tauri::async_runtime::spawn_blocking(move || entry::remember(&app, &clients));
+    if unsaved {
+        on_worker(app, entry::remember);
+    }
+    if stuck {
+        desktop::call_attention(app);
     }
     if changed {
         if let Err(e) = app.emit(EV_STATE, &snap) {
@@ -629,6 +633,13 @@ fn init(app: &mut tauri::App) -> Result<(), String> {
             }
             Err(e) => tracing::warn!(target: "yehan::runtime", "purge failed: {e}"),
         }
+        let accounts = entry::accounts_dir(&paths.data_dir);
+        let known = |id: &str| store.knows(id).unwrap_or(true);
+        let before = SystemTime::now() - Duration::from_millis(PURGE_AFTER_MS as u64);
+        for id in entry::leftovers(&accounts, known, before) {
+            let forgotten = entry::forget(&accounts, Some(&id));
+            tracing::info!(target: "yehan::runtime", "left-over login purged: {forgotten:?}");
+        }
     }
     let settings = store.settings().unwrap_or_default();
     let selection = store.restore_selection().unwrap_or_default();
@@ -664,6 +675,7 @@ fn init(app: &mut tauri::App) -> Result<(), String> {
         published_revision: 0,
         published_login: (None, LoginPhase::Idle),
         saved_clients,
+        known_stuck: Vec::new(),
     };
     app.manage(Shared {
         core: Mutex::new(core),
@@ -788,10 +800,13 @@ pub fn run_app() {
         .build(context());
 
     match built {
-        Ok(app) => app.run(|handle, event| {
-            if let RunEvent::Exit = event {
-                shutdown(handle);
-            }
+        Ok(app) => app.run(|handle, event| match event {
+            // The only window has gone because its browser crashed; a new one follows.
+            RunEvent::ExitRequested {
+                code: None, api, ..
+            } if desktop::rebuilding(handle) => api.prevent_exit(),
+            RunEvent::Exit => shutdown(handle),
+            _ => {}
         }),
         Err(e) => {
             yehan_platform::native_error_box(
@@ -829,6 +844,7 @@ mod tests {
             published_revision: 0,
             published_login: (None, LoginPhase::Idle),
             saved_clients: Vec::new(),
+            known_stuck: Vec::new(),
         }
     }
 
@@ -874,6 +890,24 @@ mod tests {
         assert!(!show(Some(1), LoginPhase::InGame), "once");
         assert!(!show(Some(2), LoginPhase::SigningIn));
         assert!(!show(Some(1), LoginPhase::InGame), "only selected again");
+    }
+
+    #[test]
+    fn each_stuck_entry_calls_for_attention_once() {
+        let mut c = core();
+        let ready = report(InstallStatus::Ready);
+        c.flow.handle(FlowInput::InstallChanged(ready), 1);
+        let begin = FlowInput::Begin {
+            network_check: false,
+        };
+        c.flow.handle(begin.clone(), 1);
+        assert!(!newly_stuck(&mut c));
+        c.flow.handle(FlowInput::CourierLost, 1);
+        assert!(newly_stuck(&mut c) && !newly_stuck(&mut c));
+        c.flow.handle(begin, 1);
+        assert!(!newly_stuck(&mut c));
+        c.flow.handle(FlowInput::CourierLost, 1);
+        assert!(newly_stuck(&mut c));
     }
 
     /// A command reading the snapshot must not swallow the event for everyone else.
