@@ -1,7 +1,7 @@
 // Settings center (gear): a full-height sheet with calm sections.
 import { useEffect, useId, useRef, useState } from "react";
 import { api } from "../bridge/api";
-import type { AppInfo, BackupInfo, InstallationReport, Settings, SettingsPatch } from "../bridge/types";
+import type { AppInfo, BackupInfo, InstallationReport, Settings, SettingsPatch, UpdateStatus } from "../bridge/types";
 import { reportError, useController } from "../state/controller";
 import { showToast } from "../state/toasts";
 import { Segmented, Switch } from "./controls";
@@ -10,8 +10,19 @@ import { LogoMark } from "./icons/Brass";
 import { Overlay } from "./Overlay";
 import { SERIF } from "./serif";
 import { INSTALL_ISSUE, INSTALL_SOURCE, INSTALL_STATUS, formatBytes, formatTime } from "./text";
+import { UpdateSection } from "./UpdateSection";
 
-export type SettingsSection = "game" | "data" | null;
+export type SettingsSection = "game" | "data" | "update" | null;
+
+/** Inside the sheet, so that it runs once the sections are there. */
+function ScrollTo({ section, settled }: { section: SettingsSection; settled: boolean }) {
+  const here = useRef<HTMLSpanElement>(null);
+  // Again when the list of backups has come and moved what is below it.
+  useEffect(() => {
+    if (section) here.current?.parentElement?.querySelector(`[data-section="${section}"]`)?.scrollIntoView?.({ block: "start" });
+  }, [section, settled]);
+  return <span ref={here} hidden />;
+}
 
 export function SettingsSheet({
   open,
@@ -20,6 +31,7 @@ export function SettingsSheet({
   settings,
   install,
   app,
+  update,
   onDiagnostics,
 }: {
   open: boolean;
@@ -28,6 +40,7 @@ export function SettingsSheet({
   settings: Settings;
   install: InstallationReport;
   app: AppInfo | null;
+  update: UpdateStatus;
   onDiagnostics: () => void;
 }) {
   const titleId = useId();
@@ -36,7 +49,6 @@ export function SettingsSheet({
   const [busy, setBusy] = useState<string | null>(null);
   const [restoring, setRestoring] = useState<string | null>(null);
   const [licences, setLicences] = useState(false);
-  const bodyRef = useRef<HTMLDivElement>(null);
 
   const loadBackups = () =>
     void api
@@ -48,13 +60,7 @@ export function SettingsSheet({
     if (!open) return;
     setRestoring(null);
     loadBackups();
-    if (focusSection) {
-      requestAnimationFrame(() => {
-        const el = bodyRef.current?.querySelector<HTMLElement>(`[data-section="${focusSection}"]`);
-        el?.scrollIntoView?.({ block: "start" });
-      });
-    }
-  }, [open, focusSection]);
+  }, [open]);
 
   const patch = async (p: SettingsPatch) => {
     try {
@@ -86,7 +92,8 @@ export function SettingsSheet({
           <Icon name="close" size={18} />
         </button>
       </header>
-      <div className="sheet__body" ref={bodyRef}>
+      <div className="sheet__body">
+        <ScrollTo section={focusSection} settled={backups !== null} />
         <section className="sset" data-section="game" aria-labelledby={`${titleId}-game`}>
           <h3 id={`${titleId}-game`} className="sset__title serif">
             {SERIF.secGame}
@@ -296,31 +303,13 @@ export function SettingsSheet({
           </div>
         </section>
 
-        <section className="sset" aria-labelledby={`${titleId}-upd`}>
-          <h3 id={`${titleId}-upd`} className="sset__title serif">
-            {SERIF.secUpdate}
-          </h3>
-          <p className="sset__row sset__row--plain">
-            <span className="sset__label">当前版本</span>
-            <span className="sset__value">{app ? `${app.version}（${app.build}）` : "—"}</span>
-          </p>
-          <div className="btnrow">
-            <button
-              type="button"
-              className="outlinebtn outlinebtn--sm"
-              aria-busy={busy === "update" || undefined}
-              onClick={() =>
-                task("update", async () => {
-                  const r = await api.installUpdatePackage();
-                  if (r.status === "started") showToast({ text: "正在安装更新，夜函将关闭。", tone: "ok" });
-                })
-              }
-            >
-              安装更新包
-            </button>
-          </div>
-          <p className="sset__hint">选择下载好的夜函安装程序，校验后开始安装。</p>
-        </section>
+        <UpdateSection
+          id={`${titleId}-upd`}
+          app={app}
+          update={update}
+          automatic={settings.update_check}
+          onAutomatic={(v) => patch({ update_check: v })}
+        />
 
         <section className="sset" aria-labelledby={`${titleId}-diag`}>
           <h3 id={`${titleId}-diag`} className="sset__title serif">

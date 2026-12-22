@@ -19,6 +19,9 @@ pub const ALLOWED_URLS: &[&str] = &[
     "https://id5.163.com/",
     "https://go.microsoft.com/fwlink/p/?LinkId=2124703",
     "https://developer.microsoft.com/microsoft-edge/webview2/",
+    // The pages with new versions of 夜函.
+    concat!(env!("CARGO_PKG_HOMEPAGE"), "/releases"),
+    concat!(env!("CARGO_PKG_REPOSITORY"), "/releases"),
 ];
 
 /// The WebView2 Evergreen bootstrapper download page.

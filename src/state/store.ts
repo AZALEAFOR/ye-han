@@ -1,7 +1,7 @@
 // Single source of UI truth, fed by bootstrap + Rust events. Snapshots older than the
 // current revision are dropped so a late reply never overwrites newer state.
 import { useSyncExternalStore } from "react";
-import { api, onProfiles, onSettings, onVisibility, onState, onUi, toCommandError } from "../bridge/api";
+import { api, onProfiles, onSettings, onVisibility, onState, onUi, onUpdate, toCommandError } from "../bridge/api";
 import type {
   AppInfo,
   AppSnapshot,
@@ -15,6 +15,7 @@ import type {
   ServerMode,
   Settings,
   UiEffect,
+  UpdateStatus,
 } from "../bridge/types";
 
 export interface TabMemory {
@@ -32,6 +33,7 @@ export interface AppState {
   providers: ProviderInfo[];
   snapshot: AppSnapshot | null;
   memory: TabMemory;
+  update: UpdateStatus;
 }
 
 type Listener = () => void;
@@ -47,6 +49,7 @@ const initial: AppState = {
   providers: [],
   snapshot: null,
   memory: { official: { profile_id: null }, channel: { profile_id: null, channel: null } },
+  update: { state: "idle" },
 };
 
 function sortProfiles(p: Profile[]): Profile[] {
@@ -92,6 +95,7 @@ export class Store {
 
   setProfiles = (p: Profile[]) => this.set({ profiles: sortProfiles(p) });
   setSettings = (s: Settings) => this.set({ settings: s });
+  setUpdate = (u: UpdateStatus) => this.set({ update: u });
 
   private initing: Promise<void> | null = null;
 
@@ -106,6 +110,7 @@ export class Store {
 
   private async doInit() {
     this.dispose();
+    let told = false;
     try {
       // Subscribe first so nothing pushed during bootstrap is lost.
       this.unlisten.push(
@@ -113,6 +118,10 @@ export class Store {
         await onUi((e) => this.emitUi(e)),
         await onProfiles(this.setProfiles),
         await onSettings(this.setSettings),
+        await onUpdate((u) => {
+          told = true;
+          this.setUpdate(u);
+        }),
         await onVisibility((visible) => window.dispatchEvent(new CustomEvent("yehan:visibility", { detail: visible }))),
       );
       const b = await api.bootstrap();
@@ -134,6 +143,7 @@ export class Store {
         providers: b.providers,
         snapshot: cur && cur.revision > b.snapshot.revision ? cur : b.snapshot,
         memory,
+        update: told ? this.state.update : b.update,
       });
     } catch (e) {
       this.set({ status: "error", error: toCommandError(e) });

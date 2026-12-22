@@ -1,7 +1,7 @@
 // The main window: title bar, the left action column and the status line.
 import { forwardRef, useRef, useState, type KeyboardEvent } from "react";
 import { api } from "../bridge/api";
-import type { AppSnapshot, DataHealth, Profile, ProviderInfo, ServerMode, UserAction } from "../bridge/types";
+import type { AppSnapshot, DataHealth, Profile, ProviderInfo, ServerMode, UpdateStatus, UserAction } from "../bridge/types";
 import { reportError, usePending } from "../state/controller";
 import { Icon } from "./icons/Icon";
 import { BrokenSealEnvelope, CompassMark, LogoMark, Medallion, MonogramSeal } from "./icons/Brass";
@@ -9,10 +9,21 @@ import { actionHint, actionLabel, isWaitingPhase } from "./labels";
 import { MiddleEllipsis } from "./MiddleEllipsis";
 import { SERIF } from "./serif";
 import { channelName, ownershipLine } from "./text";
+import { percent } from "./UpdateSection";
 
 /* ---------------------------------------------------------------- title bar */
 
-export function TitleBar({ onSettings, settingsRef }: { onSettings: () => void; settingsRef: React.Ref<HTMLButtonElement> }) {
+export function TitleBar({
+  onSettings,
+  settingsRef,
+  update,
+  onUpdate,
+}: {
+  onSettings: () => void;
+  settingsRef: React.Ref<HTMLButtonElement>;
+  update?: UpdateStatus;
+  onUpdate?: () => void;
+}) {
   const win = (fn: () => Promise<void>) => () => fn().catch(reportError);
   return (
     <header className="titlebar" data-tauri-drag-region>
@@ -24,6 +35,11 @@ export function TitleBar({ onSettings, settingsRef }: { onSettings: () => void; 
       </div>
       <div className="titlebar__fill" data-tauri-drag-region />
       <div className="wincontrols">
+        {(update?.state === "available" || update?.state === "downloading") && (
+          <button type="button" className="newver" onClick={onUpdate}>
+            {update.state === "available" ? `新版本 ${update.release.version}` : `正在下载 ${percent(update)}%`}
+          </button>
+        )}
         <button ref={settingsRef} type="button" className="winbtn" aria-label="设置" data-tip="设置" onClick={onSettings}>
           <Icon name="gear" size={20} />
         </button>

@@ -128,6 +128,7 @@ export interface Settings {
   motion: MotionPref;
   observe_client_log: boolean;
   network_check: boolean;
+  update_check: boolean;
   last_mode: ServerMode;
   last_official_profile: ProfileId | null;
   last_channel_profile: ProfileId | null;
@@ -142,6 +143,7 @@ export interface SettingsPatch {
   motion?: MotionPref;
   observe_client_log?: boolean;
   network_check?: boolean;
+  update_check?: boolean;
   first_run_done?: boolean;
 }
 
@@ -291,7 +293,25 @@ export interface Bootstrap {
   profiles: Profile[];
   providers: ProviderInfo[];
   snapshot: AppSnapshot;
+  update: UpdateStatus;
 }
+
+/** A newer 夜函 on the release page. */
+export interface ReleaseInfo {
+  version: string;
+  /** Plain text; empty when there is none. */
+  notes: string;
+  size_bytes: number;
+  /** `false`: only the page can be opened. */
+  installable: boolean;
+}
+
+export type UpdateStatus =
+  | { state: "off" | "idle" | "checking" }
+  | { state: "up_to_date"; checked_at: Millis }
+  | { state: "available"; release: ReleaseInfo; problem: string | null }
+  | { state: "downloading"; release: ReleaseInfo; done_bytes: number }
+  | { state: "failed"; message: string };
 
 export interface EnvInfo {
   app_version: string;

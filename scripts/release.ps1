@@ -153,7 +153,9 @@ function Invoke-Release {
     try {
         New-Item -ItemType Directory -Path $staging -Force | Out-Null
         Copy-Item -LiteralPath $exe -Destination $staging
-        Copy-Item -LiteralPath $setup -Destination $staging
+        # A plain name: GitHub drops other letters, and the updater looks for this ending
+        # (src-tauri/src/update.rs). It reads size and checksum from build-info.json.
+        Copy-Item -LiteralPath $setup -Destination (Join-Path $staging "yehan_${version}_x64-setup.exe")
         Copy-Item -LiteralPath (Join-Path $Root 'LICENSE') -Destination $staging
         Copy-Item -LiteralPath (Join-Path $Root 'docs\THIRD-PARTY-NOTICES.md') -Destination $staging
 

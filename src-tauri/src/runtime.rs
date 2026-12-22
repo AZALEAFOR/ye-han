@@ -119,6 +119,7 @@ pub struct Shared {
     /// A native file dialog is open.
     pub dialog_open: AtomicBool,
     pub courier: entry::Courier,
+    pub updates: crate::update::Updates,
 }
 
 impl Shared {
@@ -677,6 +678,7 @@ fn init(app: &mut tauri::App) -> Result<(), String> {
         saved_clients,
         known_stuck: Vec::new(),
     };
+    let updates = crate::update::Updates::new(&paths.data_dir);
     app.manage(Shared {
         core: Mutex::new(core),
         store: Mutex::new(store),
@@ -687,6 +689,7 @@ fn init(app: &mut tauri::App) -> Result<(), String> {
         detection: AtomicU64::new(0),
         dialog_open: AtomicBool::new(false),
         courier: entry::Courier::default(),
+        updates,
     });
     desktop::set_close_to_tray(app.handle(), settings.close_behavior == CloseBehavior::Tray);
     Ok(())
@@ -754,7 +757,8 @@ fn setup(app: &mut tauri::App) -> Result<(), String> {
     })?;
     let handle = app.handle().clone();
     redetect(handle.clone());
-    start_ticker(handle);
+    start_ticker(handle.clone());
+    crate::update::start(handle);
     Ok(())
 }
 

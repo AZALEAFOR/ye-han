@@ -74,7 +74,7 @@ npm.cmd run tauri -- build
 | 产物 | 位置 |
 |---|---|
 | 可直接双击运行的 EXE | `target\release\yehan.exe` |
-| Windows 安装包（NSIS，当前用户安装） | `target\release\bundle\nsis\夜函_<版本>_x64-setup.exe` |
+| Windows 安装包（NSIS，当前用户安装） | `target\release\bundle\nsis\夜函_<版本>_x64-setup.exe`（发布脚本收集时改名为 `yehan_<版本>_x64-setup.exe`） |
 
 设置了 `CARGO_TARGET_DIR` 时，以上 `target` 换成该目录；发布脚本同样遵循它。
 

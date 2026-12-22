@@ -5,6 +5,7 @@ mod commands;
 mod desktop;
 mod entry;
 mod runtime;
+mod update;
 
 pub fn run() {
     // The same program file also runs as the courier and as the login window's process.

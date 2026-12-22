@@ -3,7 +3,8 @@
 // Scenario: `?scenario=` empty | single | multi | same-name-cross-channel | long-name |
 // not-installed | install-invalid | checking | game-running | offline | waiting | stalled |
 // cancelled | game-closed | still-entering | other-windows-account | sign-in-again |
-// signed-out | in-game | two-games | channel-open.  Extra: `&health=newer|corrupt|migrated`.
+// signed-out | in-game | two-games | channel-open.  Extra: `&health=newer|corrupt|migrated`,
+// `&update=available|problem|page-only|downloading|failed|off`.
 import type { Backend } from "../bridge/api";
 import type {
   ActionOutcome,
@@ -23,16 +24,25 @@ import type {
   ProfileInput,
   ProviderInfo,
   ProviderRef,
+  ReleaseInfo,
   Selection,
   Settings,
   SettingsPatch,
   UiEffect,
+  UpdateStatus,
   UserAction,
 } from "../bridge/types";
 // Written by crates/yehan-core/tests/providers.rs from the real catalog.
 import catalog from "./providers.json";
 
 export const MOCK_MARKER = "YEHAN_DEV_MOCK_BACKEND";
+
+const RELEASE: ReleaseInfo = {
+  version: "0.2.0",
+  notes: "渠道账号登录后可以选择小号。\n修复减少动画时主视觉不显示的问题。\n安装前请先退出游戏里的登录窗口。",
+  size_bytes: 11_790_121,
+  installable: true,
+};
 
 type Listener = (payload: unknown) => void;
 
@@ -53,6 +63,7 @@ function defaultSettings(): Settings {
     motion: "system",
     observe_client_log: true,
     network_check: true,
+    update_check: true,
     last_mode: "official",
     last_official_profile: null,
     last_channel_profile: null,
@@ -89,6 +100,9 @@ class MockState {
   games: GameClient[] = [];
   selection: Selection = { mode: "official", profile_id: null, channel: null };
   health: DataHealth = { state: "healthy" };
+  update: UpdateStatus = { state: "up_to_date", checked_at: now() };
+  updateAnswer: UpdateStatus = { state: "up_to_date", checked_at: now() };
+  updateStop = false;
   nextRequest = 1;
   pendingUi: UiEffect | null = null;
   backups: BackupInfo[] = [
@@ -106,6 +120,10 @@ export function createMockBackend(): Backend {
   const listeners = new Map<string, Set<Listener>>();
 
   const emit = (event: string, payload: unknown) => listeners.get(event)?.forEach((l) => l(payload));
+  const setUpdate = (u: UpdateStatus) => {
+    s.update = u;
+    emit("yehan://update", u);
+  };
   const providerRef = (): ProviderRef | null =>
     s.selection.mode === "official" ? { kind: "official" } : s.selection.channel ? { kind: "channel", channel: s.selection.channel } : null;
   const providerInfo = () => {
@@ -430,6 +448,13 @@ export function createMockBackend(): Backend {
     default:
       multi();
   }
+  const update = params.get("update");
+  if (update === "available") s.update = s.updateAnswer = { state: "available", release: RELEASE, problem: null };
+  if (update === "problem") s.update = { state: "available", release: RELEASE, problem: "下载没有完成。可以重试，或打开发布页自己下载。" };
+  if (update === "page-only") s.update = { state: "available", release: { ...RELEASE, installable: false }, problem: null };
+  if (update === "downloading") s.update = { state: "downloading", release: RELEASE, done_bytes: 5_100_000 };
+  if (update === "failed") s.update = s.updateAnswer = { state: "failed", message: "连不上发布页，没有查到新版本。可以稍后再试，或自己打开发布页看看。" };
+  if (update === "off") s.update = { state: "off" };
   const health = params.get("health");
   if (health === "newer") s.health = { state: "newer_version", found: 4, supported: 2 };
   if (health === "corrupt") s.health = { state: "recovered_from_corrupt", preserved: "yehan.corrupt-20261222-0210.db" };
@@ -445,6 +470,7 @@ export function createMockBackend(): Backend {
       profiles: s.profiles.filter((p) => !p.deleted_at),
       providers: s.providers,
       snapshot: snapshot(),
+      update: s.update,
     }),
     get_snapshot: () => snapshot(),
     ui_ready: () => {
@@ -565,6 +591,28 @@ export function createMockBackend(): Backend {
     },
     restore_backup: () => ({ state: "healthy" }),
     install_update_package: () => ({ status: "cancelled" }),
+    check_update: () => {
+      setUpdate({ state: "checking" });
+      window.setTimeout(() => setUpdate(s.updateAnswer), 500);
+      return null;
+    },
+    start_update: () => {
+      let done = 0;
+      s.updateStop = false;
+      const step = () => {
+        if (s.updateStop) return setUpdate({ state: "available", release: RELEASE, problem: null });
+        done = Math.min(RELEASE.size_bytes, done + RELEASE.size_bytes / 20);
+        setUpdate({ state: "downloading", release: RELEASE, done_bytes: done });
+        if (done < RELEASE.size_bytes) window.setTimeout(step, 200);
+      };
+      step();
+      return null;
+    },
+    cancel_update: () => {
+      s.updateStop = true;
+      return null;
+    },
+    open_release_page: () => null,
     open_official_site: () => null,
     window_minimize: () => null,
     window_close: () => null,

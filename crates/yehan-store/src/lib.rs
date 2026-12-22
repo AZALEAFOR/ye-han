@@ -919,6 +919,9 @@ impl Store {
         if let Some(v) = patch.network_check {
             kv::put(&tx, kv::K_NETWORK_CHECK, &v)?;
         }
+        if let Some(v) = patch.update_check {
+            kv::put(&tx, kv::K_UPDATE_CHECK, &v)?;
+        }
         if let Some(v) = patch.first_run_done {
             kv::put(&tx, kv::K_FIRST_RUN_DONE, &v)?;
         }

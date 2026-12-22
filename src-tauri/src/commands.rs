@@ -18,6 +18,7 @@ use yehan_store::{Store, StoreError};
 use crate::desktop;
 use crate::entry;
 use crate::runtime::{self, now_ms, Shared, UiEffect};
+use crate::update;
 
 type CmdResult<T> = Result<T, CommandError>;
 
@@ -119,6 +120,7 @@ async fn bootstrap(app: AppHandle) -> CmdResult<Bootstrap> {
         profiles,
         providers,
         snapshot: runtime::snapshot(&app),
+        update: st(&app).updates.status(),
     })
 }
 
@@ -674,14 +676,7 @@ struct UpdatePackageResult {
 
 #[tauri::command(rename_all = "snake_case")]
 async fn install_update_package(app: AppHandle) -> CmdResult<UpdatePackageResult> {
-    let idle = |app: &AppHandle| {
-        if st(app).core().flow.any_entering() {
-            Err(err("busy", "有账号正在登录，请等它进入游戏后再更新。"))
-        } else {
-            Ok(())
-        }
-    };
-    idle(&app)?;
+    nobody_enters(&app)?;
     let picked = blocking(&app, "无法打开选择窗口，请重试。", |app| {
         with_dialog(app, |d| {
             d.set_title("选择夜函安装包")
@@ -695,8 +690,22 @@ async fn install_update_package(app: AppHandle) -> CmdResult<UpdatePackageResult
             status: "cancelled",
         });
     };
+    install_from(&app, path).await?;
+    Ok(UpdatePackageResult { status: "started" })
+}
+
+fn nobody_enters(app: &AppHandle) -> CmdResult<()> {
+    if st(app).core().flow.any_entering() {
+        Err(err("busy", "有账号正在登录，请等它进入游戏后再更新。"))
+    } else {
+        Ok(())
+    }
+}
+
+/// Check the installer, make a backup, end the helper processes, start it and leave.
+async fn install_from(app: &AppHandle, path: PathBuf) -> CmdResult<()> {
     let check = path.clone();
-    let strings = blocking(&app, "无法读取安装包信息。", move |_| {
+    let strings = blocking(app, "无法读取安装包信息。", move |_| {
         // The program itself bears the same name.
         let installer = yehan_platform::is_installer(&check);
         Ok(yehan_platform::exe_version_strings(&check).filter(|_| installer))
@@ -709,9 +718,9 @@ async fn install_update_package(app: AppHandle) -> CmdResult<UpdatePackageResult
     if !is_ours {
         return Err(err("not_installer", "所选文件不是夜函安装包。"));
     }
-    idle(&app)?;
+    nobody_enters(app)?;
     // Keep a pre-update copy of the data so a rollback can restore it.
-    blocking(&app, "更新前备份时出错，请重试。", |app| {
+    blocking(app, "更新前备份时出错，请重试。", |app| {
         let state = st(app);
         let store = state.store();
         if !store.is_read_only() {
@@ -733,7 +742,7 @@ async fn install_update_package(app: AppHandle) -> CmdResult<UpdatePackageResult
         "starting update package (version {:?})",
         strings.and_then(|s| s.product_version)
     );
-    blocking(&app, "无法启动安装包。", move |_| {
+    blocking(app, "无法启动安装包。", move |_| {
         yehan_platform::launch_installer(&path).map_err(platform_err)
     })
     .await?;
@@ -745,7 +754,48 @@ async fn install_update_package(app: AppHandle) -> CmdResult<UpdatePackageResult
                 .await;
         handle.exit(0);
     });
-    Ok(UpdatePackageResult { status: "started" })
+    Ok(())
+}
+
+/// Look for a newer version now. The answer comes as an event.
+#[tauri::command(rename_all = "snake_case")]
+async fn check_update(app: AppHandle) -> CmdResult<()> {
+    blocking(&app, "检查更新时出错，请重试。", |app| {
+        update::check(app, true);
+        Ok(())
+    })
+    .await
+}
+
+/// Fetch the version on offer and install it. Progress and problems come as events.
+#[tauri::command(rename_all = "snake_case")]
+async fn start_update(app: AppHandle) -> CmdResult<()> {
+    nobody_enters(&app)?;
+    let fetched = blocking(&app, "下载更新时出错，请重试。", |app| {
+        Ok(update::download(app))
+    })
+    .await?;
+    let Some(path) = fetched else { return Ok(()) };
+    let installed = install_from(&app, path).await;
+    if let Err(e) = &installed {
+        update::offer(&app, Some(e.message.clone()));
+    }
+    installed
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn cancel_update(app: AppHandle) -> CmdResult<()> {
+    update::cancel(&app);
+    Ok(())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn open_release_page(app: AppHandle) -> CmdResult<()> {
+    let page = update::page(&app).ok_or_else(|| err("not_found", "还没有发布页。"))?;
+    blocking(&app, "无法打开网页。", move |_| {
+        yehan_platform::open_allowed_url(&page).map_err(platform_err)
+    })
+    .await
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -829,6 +879,10 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         backup_now,
         restore_backup,
         install_update_package,
+        check_update,
+        start_update,
+        cancel_update,
+        open_release_page,
         open_official_site,
         window_minimize,
         window_toggle_maximize,

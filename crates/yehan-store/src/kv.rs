@@ -15,6 +15,7 @@ pub(crate) const K_TRAY_AFTER_LAUNCH: &str = "tray_after_launch";
 pub(crate) const K_MOTION: &str = "motion";
 pub(crate) const K_OBSERVE_CLIENT_LOG: &str = "observe_client_log";
 pub(crate) const K_NETWORK_CHECK: &str = "network_check";
+pub(crate) const K_UPDATE_CHECK: &str = "update_check";
 pub(crate) const K_LAST_MODE: &str = "last_mode";
 pub(crate) const K_LAST_OFFICIAL_PROFILE: &str = "last_official_profile";
 pub(crate) const K_LAST_CHANNEL_PROFILE: &str = "last_channel_profile";
@@ -61,6 +62,7 @@ pub(crate) fn load(conn: &Connection) -> Result<Settings, StoreError> {
             K_MOTION => parse(&key, raw, &mut s.motion),
             K_OBSERVE_CLIENT_LOG => parse(&key, raw, &mut s.observe_client_log),
             K_NETWORK_CHECK => parse(&key, raw, &mut s.network_check),
+            K_UPDATE_CHECK => parse(&key, raw, &mut s.update_check),
             K_LAST_MODE => parse(&key, raw, &mut s.last_mode),
             K_LAST_OFFICIAL_PROFILE => parse(&key, raw, &mut s.last_official_profile),
             K_LAST_CHANNEL_PROFILE => parse(&key, raw, &mut s.last_channel_profile),

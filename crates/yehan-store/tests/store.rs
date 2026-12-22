@@ -506,7 +506,12 @@ fn settings_defaults_patch_and_invalid_values() {
     assert_eq!(st.close_behavior, CloseBehavior::Tray);
     assert_eq!(st.motion, MotionPref::Reduced);
     assert!(st.first_run_done);
-    assert!(st.network_check, "untouched default");
+    assert!(st.network_check && st.update_check, "untouched defaults");
+    let off = SettingsPatch {
+        update_check: Some(false),
+        ..Default::default()
+    };
+    assert!(!s.update_settings(off).unwrap().update_check);
 
     let st = s
         .set_game_dir(Some("  D:\\Games\\第五人格 PC\\dwrg  "))

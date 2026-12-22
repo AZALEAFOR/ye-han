@@ -157,6 +157,40 @@ describe("home window", () => {
     });
   });
 
+  it("tells about a newer version and installs it on request only", async () => {
+    await inScenario("multi&update=available", async (user, m) => {
+      const start = vi.spyOn(m.api, "startUpdate");
+      const shown: unknown[] = [];
+      Element.prototype.scrollIntoView = function () {
+        shown.push(this.getAttribute("data-section"));
+      };
+      await user.click(await screen.findByRole("button", { name: "新版本 0.2.0" }));
+      const sheet = await screen.findByRole("dialog", { name: "设置" });
+      await within(sheet).findByText(/修复减少动画/);
+      expect(shown.filter(Boolean)).toContain("update");
+      expect(start).not.toHaveBeenCalled();
+      await user.click(within(sheet).getByRole("button", { name: "下载并安装" }));
+      const bar = await within(sheet).findByRole("progressbar", { name: "下载进度" });
+      await waitFor(() => expect(Number(bar.getAttribute("aria-valuenow"))).toBeGreaterThan(5));
+      await user.click(within(sheet).getByRole("button", { name: "取消" }));
+      await within(sheet).findByRole("button", { name: "下载并安装" });
+    });
+  });
+
+  it("looks for updates when asked and can be told not to", async () => {
+    await inScenario("multi", async (user, m) => {
+      const patch = vi.spyOn(m.api, "updateSettings");
+      expect(screen.queryByRole("button", { name: /新版本/ })).toBeNull();
+      await user.click(screen.getByRole("button", { name: "设置" }));
+      const sheet = await screen.findByRole("dialog", { name: "设置" });
+      await user.click(within(sheet).getByRole("button", { name: "检查更新" }));
+      await within(sheet).findByText("正在检查…");
+      await within(sheet).findByText(/已经是最新版本/);
+      await user.click(within(sheet).getByRole("switch", { name: /自动检查更新/ }));
+      expect(patch).toHaveBeenCalledWith({ update_check: false });
+    });
+  });
+
   it("asks before a backup replaces the data, and works on read-only data", async () => {
     await inScenario("multi&health=newer", async (user, m) => {
       const restore = vi.spyOn(m.api, "restoreBackup");

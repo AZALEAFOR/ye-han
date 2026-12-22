@@ -343,6 +343,8 @@ pub struct Settings {
     pub observe_client_log: bool,
     /// Probe NetEase update host before launching to report offline state.
     pub network_check: bool,
+    /// Look for a newer 夜函 after the start.
+    pub update_check: bool,
     pub last_mode: ServerMode,
     pub last_official_profile: Option<ProfileId>,
     pub last_channel_profile: Option<ProfileId>,
@@ -362,6 +364,7 @@ impl Default for Settings {
             motion: MotionPref::System,
             observe_client_log: true,
             network_check: true,
+            update_check: true,
             last_mode: ServerMode::Official,
             last_official_profile: None,
             last_channel_profile: None,
@@ -380,6 +383,7 @@ pub struct SettingsPatch {
     pub motion: Option<MotionPref>,
     pub observe_client_log: Option<bool>,
     pub network_check: Option<bool>,
+    pub update_check: Option<bool>,
     pub first_run_done: Option<bool>,
 }
 
@@ -669,6 +673,46 @@ pub struct Bootstrap {
     pub profiles: Vec<Profile>,
     pub providers: Vec<ProviderInfo>,
     pub snapshot: AppSnapshot,
+    pub update: UpdateStatus,
+}
+
+// ─────────────────────────────── updates ───────────────────────────────
+
+/// A newer 夜函 on the release page.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct ReleaseInfo {
+    pub version: String,
+    /// Plain text written by the publisher; empty when there is none.
+    pub notes: String,
+    pub size_bytes: u64,
+    /// `false`: nothing to install from here, only the page can be opened.
+    pub installable: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum UpdateStatus {
+    /// This build knows no release page.
+    Off,
+    /// Not looked yet, or an unasked look did not succeed.
+    Idle,
+    Checking,
+    UpToDate {
+        checked_at: Millis,
+    },
+    /// `problem`: why the download did not end well.
+    Available {
+        release: ReleaseInfo,
+        problem: Option<String>,
+    },
+    Downloading {
+        release: ReleaseInfo,
+        done_bytes: u64,
+    },
+    /// The user asked and the page could not be read.
+    Failed {
+        message: String,
+    },
 }
 
 // ─────────────────────────────── diagnostics ───────────────────────────────

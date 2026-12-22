@@ -4,6 +4,8 @@ description = "夜函 Windows layer: install detection, signature checks, proces
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+homepage.workspace = true
+repository.workspace = true
 publish = false
 
 [dependencies]

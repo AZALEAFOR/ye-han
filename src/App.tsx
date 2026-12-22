@@ -160,7 +160,7 @@ export function App({ store = defaultStore }: { store?: Store }) {
     <ControllerContext.Provider value={controller}>
       <div className="app">
         <Art />
-        <TitleBar onSettings={() => setSettingsOpen({ section: null })} settingsRef={gearRef} />
+        <TitleBar onSettings={() => setSettingsOpen({ section: null })} settingsRef={gearRef} update={state.update} onUpdate={() => setSettingsOpen({ section: "update" })} />
         <main
           className="column"
           id="home-panel"
@@ -242,6 +242,7 @@ export function App({ store = defaultStore }: { store?: Store }) {
           settings={settings}
           install={snapshot.install}
           app={state.app}
+          update={state.update}
           onDiagnostics={() => setDiag(true)}
         />
         <Diagnostics open={diag} onClose={() => setDiag(false)} />

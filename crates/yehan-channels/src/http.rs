@@ -135,7 +135,7 @@ pub use win::WinHttp;
 mod win {
     use std::ffi::c_void;
 
-    use windows_sys::Win32::Foundation::{GetLastError, ERROR_INVALID_PARAMETER};
+    use windows_sys::Win32::Foundation::{GetLastError, ERROR_CANCELLED, ERROR_INVALID_PARAMETER};
     use windows_sys::Win32::Networking::WinHttp::*;
 
     use super::{Http, HttpError, Request, Response};
@@ -224,6 +224,24 @@ mod win {
 
     impl Http for WinHttp {
         fn send(&self, r: &Request) -> Result<Response, HttpError> {
+            let mut body = Vec::new();
+            let answer = self.stream(r, &mut |_, data| {
+                body.extend_from_slice(data);
+                body.len() <= MAX_BODY
+            })?;
+            Ok(Response { body, ..answer })
+        }
+    }
+
+    impl WinHttp {
+        /// Like `send`, but hands the body to `on_data` piece by piece, together with the
+        /// status and headers, and returns the answer without it. `false` ends the transfer
+        /// with an error.
+        pub fn stream(
+            &self,
+            r: &Request,
+            on_data: &mut dyn FnMut(&Response, &[u8]) -> bool,
+        ) -> Result<Response, HttpError> {
             let bad = HttpError {
                 os: ERROR_INVALID_PARAMETER,
             };
@@ -309,7 +327,11 @@ mod win {
                 ))?;
                 check(WinHttpReceiveResponse(request.0, std::ptr::null_mut()))?;
                 let (status, headers) = headers_of(&request)?;
-                let mut body = Vec::new();
+                let answer = Response {
+                    status,
+                    headers,
+                    body: Vec::new(),
+                };
                 let mut chunk = [0u8; 16 * 1024];
                 loop {
                     let mut read = 0u32;
@@ -322,16 +344,13 @@ mod win {
                     if read == 0 {
                         break;
                     }
-                    body.extend_from_slice(&chunk[..read as usize]);
-                    if body.len() > MAX_BODY {
-                        return Err(bad);
+                    if !on_data(&answer, &chunk[..read as usize]) {
+                        return Err(HttpError {
+                            os: ERROR_CANCELLED,
+                        });
                     }
                 }
-                Ok(Response {
-                    status,
-                    headers,
-                    body,
-                })
+                Ok(answer)
             }
         }
     }
@@ -402,6 +421,25 @@ mod win {
             assert_eq!(empty.trim_end(), "X-Empty:");
             assert!(asked.contains("User-Agent: Phone 1\r\n"));
             assert!(asked.ends_with("\r\n\r\n名=1"));
+        }
+
+        #[test]
+        fn a_long_body_arrives_in_pieces_and_can_be_stopped() {
+            let answer = b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n0123456789";
+            let (base, _server) = serve(answer);
+            let mut got = Vec::new();
+            let a = WinHttp.stream(&Request::get(&base), &mut |head, data| {
+                assert_eq!(
+                    (head.status, head.header("content-length")),
+                    (200, Some("10"))
+                );
+                got.extend_from_slice(data);
+                true
+            });
+            assert_eq!((got.as_slice(), a.unwrap().body.len()), (&answer[39..], 0));
+            let (base, _server) = serve(answer);
+            let stopped = WinHttp.stream(&Request::get(&base), &mut |_, _| false);
+            assert_eq!(stopped.err().map(|e| e.os), Some(ERROR_CANCELLED));
         }
 
         #[test]

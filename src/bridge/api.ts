@@ -22,6 +22,7 @@ import type {
   SettingsPatch,
   UiEffect,
   UpdatePackageResult,
+  UpdateStatus,
   UserAction,
   DataHealth,
 } from "./types";
@@ -84,6 +85,7 @@ export const EVENTS = {
   profiles: "yehan://profiles",
   settings: "yehan://settings",
   visibility: "yehan://visibility",
+  update: "yehan://update",
 } as const;
 
 export const api = {
@@ -130,6 +132,11 @@ export const api = {
   restoreBackup: (file_name: string) => call<DataHealth>("restore_backup", { file_name }),
   /** Native file picker for a 夜函 setup EXE; validates, starts it, then the app exits. */
   installUpdatePackage: () => call<UpdatePackageResult>("install_update_package"),
+  /** The answers of these come through `onUpdate`. */
+  checkUpdate: () => call<void>("check_update"),
+  startUpdate: () => call<void>("start_update"),
+  cancelUpdate: () => call<void>("cancel_update"),
+  openReleasePage: () => call<void>("open_release_page"),
   openOfficialSite: () => call<void>("open_official_site"),
 
   // window
@@ -151,6 +158,9 @@ export async function onProfiles(handler: (p: Profile[]) => void) {
 }
 export async function onSettings(handler: (s: Settings) => void) {
   return (await backend()).listen<Settings>(EVENTS.settings, handler);
+}
+export async function onUpdate(handler: (u: UpdateStatus) => void) {
+  return (await backend()).listen<UpdateStatus>(EVENTS.update, handler);
 }
 /** Window hidden to tray / minimised, or shown again. */
 export async function onVisibility(handler: (visible: boolean) => void) {

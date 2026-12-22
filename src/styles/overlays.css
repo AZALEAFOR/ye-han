@@ -987,6 +987,68 @@ input.input:focus {
   display: flex;
   align-items: center;
 }
+/* 更新 */
+.sset > .updatestate {
+  width: 100%;
+}
+.updatestate:empty {
+  display: none;
+}
+.news {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.75rem 0.875rem;
+  border: 1px solid rgba(201, 164, 106, 0.28);
+  border-radius: 0.375rem;
+  background: rgba(4, 14, 16, 0.42);
+}
+.news__title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-size: 0.9375rem;
+  color: #ecd3a1;
+}
+.news__size {
+  font-size: 0.75rem;
+  color: var(--text-3);
+}
+.news__notes {
+  max-height: 9rem;
+  overflow-y: auto;
+  font-family: var(--sans);
+  font-size: 0.7812rem;
+  line-height: 1.25rem;
+  color: var(--text-2);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.news__problem {
+  font-family: var(--sans);
+  font-size: 0.7812rem;
+  line-height: 1.1875rem;
+  color: var(--error);
+}
+.news__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 2rem;
+}
+.progress {
+  height: 0.25rem;
+  overflow: hidden;
+  border-radius: 0.125rem;
+  background: rgba(201, 164, 106, 0.18);
+}
+.progress__bar {
+  display: block;
+  height: 100%;
+  transform-origin: 0 50%;
+  background: linear-gradient(90deg, #b88f55, #ecd3a1);
+  transition: transform 160ms linear;
+}
 .about__brand {
   display: flex;
   align-items: center;

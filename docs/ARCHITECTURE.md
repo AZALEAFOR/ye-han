@@ -69,7 +69,7 @@ tools/                   无黑窗监视器等验收工具
 
 ## 5. Tauri 命令与事件
 
-命令以 `src/bridge/api.ts` 为准，`rename_all = "snake_case"`，错误统一为 `CommandError { code, message }`。界面从不传路径或可执行文件；目录、安装包、导出位置都由 Rust 打开系统对话框。事件：`yehan://state`、`yehan://ui`、`yehan://profiles`、`yehan://settings`、`yehan://visibility`（隐藏时停掉动效）。
+命令以 `src/bridge/api.ts` 为准，`rename_all = "snake_case"`，错误统一为 `CommandError { code, message }`。界面从不传路径或可执行文件；目录、安装包、导出位置都由 Rust 打开系统对话框。事件：`yehan://state`、`yehan://ui`、`yehan://profiles`、`yehan://settings`、`yehan://visibility`（隐藏时停掉动效）、`yehan://update`（更新状态）。
 
 界面进程崩溃后自动恢复：页面进程结束就重新载入，浏览器进程结束就重建窗口，主程序和登录不受影响。两分钟内超过 3 次才提示并退出。
 
@@ -90,6 +90,7 @@ tools/                   无黑窗监视器等验收工具
 
 - 发布版是 GUI 子系统；不启动任何控制台程序；`std::process::Command` 必须带 `CREATE_NO_WINDOW`。验收方法见 [qa/windows.md](qa/windows.md)。
 - 只读访问游戏、平台和参考登录器的目录。
+- 联网的只有三处：登录（网易和渠道）、启动前的网络检查、更新检查（`src-tauri/src/update.rs`，Gitee 优先、GitHub 备用；流程见 [RELEASE.md](RELEASE.md)）。
 - 打开网址只用 `ShellExecuteExW`，走白名单。登录窗口里的网页不能启动外部程序、不能下载、拿不到权限（摄像头、位置等）。
 - 路径一律宽字符；中文和空格路径有测试。
 
