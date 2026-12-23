@@ -12,9 +12,10 @@
 | 官服登录并自动进游戏 | 有 | 已实现且实测通过 | [login-results.md](login-results.md) |
 | 官服免密再次登录 | 有 | 已实现且实测通过 | [login-results.md](login-results.md) |
 | 14 种渠道登录 | 有 | 已实现但待实号验证 | [login-matrix.md](login-matrix.md) |
+| 一号玩家扫码登录 | 只能按未适配渠道扫码，未核实 | 已实现且实测通过 | [login-results.md](login-results.md) |
 | 渠道登录后免登录 | 有 | 已实现但待实号验证 | `crates/yehan-mpay/src/direct.rs` 内测试 |
 | 登录失效后重新登录 | 有 | 已实现但待实号验证 | `direct.rs`、`courier.rs` 内测试 |
-| 改用手机上的游戏扫码 | 有 | 已实现但待实号验证 | 小米已实测能切到扫码；扫码登录未测 |
+| 改用手机上的游戏扫码 | 有 | 已实现且实测通过 | 一号玩家用真实账号扫码登录过；其他渠道未测 |
 | 官服用 QQ 或微信登录 | 未核实 | 外部平台限制 | 官服不支持，见 [login-results.md](login-results.md) |
 | 选默认账号后开游戏即自动登录 | 有 | 尚未实现 | 夜函记住上次选择，由玩家点「继续登录」 |
 

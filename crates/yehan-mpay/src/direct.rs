@@ -14,6 +14,7 @@ use yehan_channels::host::{ask, Choice, Host, View};
 use yehan_channels::http::{Http, HttpError, Request, Response, WinHttp};
 use yehan_channels::{adapters, Adapter, Cx, Error, Packet, Result};
 
+use crate::component::GAME_ID;
 use crate::proto::*;
 use crate::pump::Pump;
 use crate::signin::{say, Commands};
@@ -66,13 +67,62 @@ pub fn wanted(options: &SignInOptions) -> bool {
 /// Remember whether this account signs in by scanning. Only a scan that worked counts:
 /// who opens the QR code and closes it again gets the login page next time.
 pub fn prefer_scan(options: &SignInOptions, scan: bool) {
+    change(options, |a| std::mem::replace(&mut a.scan, scan) != scan);
+}
+
+/// Remember whether NetEase refused the scanned login, see [`fresh_scan`].
+pub fn doubt_scan(options: &SignInOptions, doubtful: bool) {
+    change(options, |a| {
+        std::mem::replace(&mut a.scan_doubtful, doubtful) != doubtful
+    });
+}
+
+/// `edit` returns whether there is anything to store.
+fn change(options: &SignInOptions, edit: impl Fn(&mut Account) -> bool) {
     if let Some(channel) = &options.channel {
         let mut account = Account::load(Path::new(&options.data_dir), &channel.id);
-        if account.scan != scan {
-            account.scan = scan;
+        if edit(&mut account) {
             let _ = account.store();
         }
     }
+}
+
+/// Does this error speak against the stored login, rather than the connection?
+pub fn login_refused(e: &Error) -> bool {
+    !matches!(
+        e,
+        Error::Network { .. } | Error::Window(_) | Error::Cancelled
+    )
+}
+
+/// A scan lasts about three days. Should the component still offer one that NetEase no
+/// longer accepts, every entry would fail in the same way: take it away, so that the
+/// component shows a new QR code. Call before the component is loaded.
+pub fn fresh_scan(options: &SignInOptions) {
+    let dir = Path::new(&options.data_dir);
+    let doubtful = |c: &ChannelRef| Account::load(dir, &c.id).scan_doubtful;
+    if !options.channel.as_ref().is_some_and(doubtful) {
+        return;
+    }
+    // The process that was refused may hold the file for another moment.
+    for _ in 0..20 {
+        if remove_scans(dir).is_ok() {
+            return doubt_scan(options, false);
+        }
+        std::thread::sleep(Duration::from_millis(150));
+    }
+}
+
+/// Only the component's accounts for the game: a channel's own login stays.
+fn remove_scans(dir: &Path) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(dir)?.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with(GAME_ID) && name.contains("mpay.db") {
+            std::fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
 }
 
 pub fn host(
@@ -200,7 +250,7 @@ fn now_ms() -> i64 {
     now.map_or(0, |d| d.as_millis() as i64)
 }
 
-fn failed(e: &Error) -> SignInEvent {
+pub fn failed(e: &Error) -> SignInEvent {
     SignInEvent::Failed {
         trouble: match e {
             Error::Window(_) => Trouble::SignIn,
@@ -239,7 +289,7 @@ impl Login<'_> {
                 }
                 Err(Error::Cancelled) => return tell(SignInEvent::Dismissed),
                 Err(e) => {
-                    self.doubt(!matches!(e, Error::Network { .. } | Error::Window(_)));
+                    self.doubt(login_refused(&e));
                     tell(failed(&e));
                 }
             }
@@ -686,20 +736,62 @@ mod tests {
         assert_eq!(stored.as_deref(), Some("PC0"));
     }
 
-    #[test]
-    fn scanning_is_remembered_only_after_it_worked() {
-        let case = Case::new("scan");
-        let options = SignInOptions {
+    fn options(dir: &Path, channel: &str) -> SignInOptions {
+        SignInOptions {
             channel: Some(ChannelRef {
-                id: "xiaomi".into(),
-                name: "小米".into(),
+                id: channel.into(),
+                name: channel.into(),
             }),
             dll: String::new(),
-            data_dir: case.dir.display().to_string(),
+            data_dir: dir.display().to_string(),
             remember: true,
             center: (0, 0),
             light: false,
-        };
+        }
+    }
+
+    #[test]
+    fn a_refused_scan_leads_to_a_new_code() {
+        let case = Case::new("rescan");
+        let options = options(&case.dir, "ewan");
+        assert!(!wanted(&options), "there is only the code to scan");
+        fresh_scan(&options); // the very first time there is no folder yet
+        let db = format!("{GAME_ID}-64-mpay.db");
+        let official = "aecglf6ee4aaaarz-g-a50-64-mpay.db".to_owned();
+        std::fs::create_dir_all(&case.dir).unwrap();
+        for name in [&db, &official] {
+            std::fs::write(case.dir.join(name), b"x").unwrap();
+        }
+        prefer_scan(&options, true);
+        fresh_scan(&options);
+        assert!(case.dir.join(&db).exists(), "a good login is kept");
+
+        doubt_scan(&options, true);
+        fresh_scan(&options);
+        assert!(!case.dir.join(&db).exists());
+        assert!(case.dir.join(&official).exists());
+        let account = Account::load(&case.dir, "ewan");
+        assert!(account.scan && !account.scan_doubtful);
+    }
+
+    #[test]
+    fn a_lost_connection_does_not_cost_the_scan() {
+        let (step, code) = ("netease.confirm", 1);
+        assert!(login_refused(&Error::Refused { step, code: 1 }));
+        assert!(login_refused(&Error::Expired));
+        let offline = Error::Network { step, code };
+        assert!(!login_refused(&offline));
+        assert_eq!(
+            format!("{:?}", failed(&offline)),
+            r#"Failed(Network, 1, Some("netease.confirm"))"#
+        );
+        assert!(!login_refused(&Error::Cancelled));
+    }
+
+    #[test]
+    fn scanning_is_remembered_only_after_it_worked() {
+        let case = Case::new("scan");
+        let options = options(&case.dir, "xiaomi");
         assert!(wanted(&options));
         prefer_scan(&options, false);
         assert!(!case.dir.exists(), "nothing to write down");

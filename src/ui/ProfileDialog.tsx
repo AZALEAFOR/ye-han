@@ -144,7 +144,11 @@ export function ProfileDialog({
   };
   const browse = () => fileRef.current?.click();
 
-  const channelInfo = channel ? providers.find((p) => p.provider.kind === "channel" && p.provider.channel === channel) : null;
+  const infoOf = (c: ChannelId | null) => (c ? providers.find((p) => p.provider.kind === "channel" && p.provider.channel === c) : null);
+  const channelInfo = infoOf(channel);
+  const scanOnly = mode === "channel" && channelInfo?.route === "channel_scan";
+  // The stored login belongs to the channel as saved, not to the one being chosen.
+  const savedByScan = editing?.mode === "channel" && infoOf(editing.channel)?.route === "channel_scan";
   const imeGuard = {
     onCompositionStart: () => (composing.current = true),
     onCompositionEnd: () => (composing.current = false),
@@ -184,7 +188,7 @@ export function ProfileDialog({
         <div className="panel__body form">
           <p className="form__lead">
             备注只保存在本机。
-            {mode === "channel" ? "渠道账号在该渠道自己的登录页里登录，夜函不保存密码。" : "账号密码在网易的登录窗口里输入，夜函不接触。官服的安卓与 iOS 角色互不相通。"}
+            {scanOnly ? `${channelInfo?.display_name}只能扫码登录，大约保存三天，到期后要重新扫码。` : mode === "channel" ? "渠道账号在该渠道自己的登录页里登录，夜函不保存密码。" : "账号密码在网易的登录窗口里输入，夜函不接触。官服的安卓与 iOS 角色互不相通。"}
           </p>
           <Field label="备注名" htmlFor={remarkId} error={errors.remark}>
             <input
@@ -352,7 +356,7 @@ export function ProfileDialog({
               <span className="savedlogin__text">
                 <span className="savedlogin__label">保存的登录</span>
                 <span className="savedlogin__hint">
-                  {editing.mode === "channel" ? "渠道登录成功后得到的凭据，加密保存在本机。" : "登录窗口勾选「记住账号」后，由网易的组件保存在本机。"}
+                  {savedByScan ? "扫码后由网易的组件保存在本机，大约三天。" : editing.mode === "channel" ? "渠道登录成功后得到的凭据，加密保存在本机。" : "登录窗口勾选「记住账号」后，由网易的组件保存在本机。"}
                 </span>
               </span>
               <button type="button" className="quiet" onClick={() => void forget()}>

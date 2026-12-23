@@ -98,6 +98,7 @@ export function applicabilityText(a: Applicability): string {
 export const ROUTE_LABEL = {
   client_account: "在网易的登录窗口里用手机号、邮箱或扫码登录",
   channel_account: "在渠道自己的登录页里登录一次，之后免登录；也可以改用手机扫码",
+  channel_scan: "用手机上的游戏扫码登录，大约保存三天，到期后再扫一次",
 } as const;
 
 export const INSTALL_STATUS: Record<InstallStatus, { label: string; tone: "ok" | "busy" | "warn" | "error" }> = {

@@ -4,7 +4,8 @@
 //! (`simulate_scan`, `simulate_confirm`).
 //!
 //! Registering a computer, creating the sign-in and scanning it need no account and were
-//! checked against the real service on 2026-12-22; confirming was not.
+//! checked against the real service on 2026-12-22. Confirming works as well: a scanned
+//! 一号玩家 account got into the game with it on 2026-12-23.
 
 use std::time::Duration;
 

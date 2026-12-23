@@ -191,6 +191,7 @@ fn host(options: &SignInOptions, commands: &Commands) -> Option<()> {
     });
 
     let _ = std::fs::create_dir_all(&options.data_dir);
+    direct::fresh_scan(options);
     let dll = Path::new(&options.dll);
     // Held until it is loaded: this process has administrator rights.
     let Some(held) = yehan_platform::hold_netease_signed(dll) else {
@@ -287,17 +288,17 @@ fn host(options: &SignInOptions, commands: &Commands) -> Option<()> {
             }
             Input::Ticket(code, _) => fail(code),
             Input::ChannelTicket(Ok(h)) => {
+                direct::doubt_scan(options, false);
                 say(&SignInEvent::Ticket {
                     login_channel: h.login_channel,
                     ticket: h.code,
                 });
             }
             Input::ChannelTicket(Err(e)) => {
-                say(&SignInEvent::Failed {
-                    trouble: Trouble::Channel,
-                    code: e.code(),
-                    step: Some(e.step().to_owned()),
-                });
+                if direct::login_refused(&e) {
+                    direct::doubt_scan(options, true);
+                }
+                say(&direct::failed(&e));
             }
         }
         true

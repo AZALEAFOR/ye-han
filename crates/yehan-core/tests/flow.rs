@@ -415,6 +415,23 @@ fn a_new_entry_replaces_a_closed_one() {
 }
 
 #[test]
+fn a_scanned_channel_speaks_of_scanning() {
+    let detail = |id, event| {
+        let mut h = H::new(channel(id, None));
+        h.begin();
+        let id = h.id();
+        h.ev(id, event);
+        h.view().detail.unwrap()
+    };
+    let refused = || EntryEvent::Failed(FailureReason::ChannelRefused);
+    let shown = detail(ChannelId::Ewan, EntryEvent::SignInShown);
+    assert!(shown.contains("扫描二维码") && shown.contains("三天"));
+    assert!(detail(ChannelId::Ewan, refused()).contains("再用手机扫一次码"));
+    assert!(detail(ChannelId::Xiaomi, EntryEvent::SignInShown).contains("小米账号"));
+    assert!(detail(ChannelId::Xiaomi, refused()).contains("改用手机上的游戏扫码"));
+}
+
+#[test]
 fn failures_say_what_to_do() {
     use FailureReason as F;
     for (reason, primary) in [

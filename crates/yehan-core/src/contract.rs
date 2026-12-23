@@ -40,8 +40,8 @@ pub enum RolePlatform {
 }
 
 /// Channel (渠道服) identifiers. Persisted as their snake_case string.
-/// The list mirrors the 14 channel modules of the reference project; whether each
-/// applies to Identity V is recorded per provider in `ProviderInfo::applicability`.
+/// The list mirrors the 14 channel modules of the reference project, plus 一号玩家; whether
+/// each applies to Identity V is recorded per provider in `ProviderInfo::applicability`.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 pub enum ChannelId {
@@ -59,10 +59,12 @@ pub enum ChannelId {
     Baidu,
     Lenovo,
     Guopan,
+    /// 益玩, which players call 一号玩家. Scan only.
+    Ewan,
 }
 
 impl ChannelId {
-    pub const ALL: [ChannelId; 14] = [
+    pub const ALL: [ChannelId; 15] = [
         ChannelId::Bilibili,
         ChannelId::Xiaomi,
         ChannelId::Huawei,
@@ -77,6 +79,7 @@ impl ChannelId {
         ChannelId::Baidu,
         ChannelId::Lenovo,
         ChannelId::Guopan,
+        ChannelId::Ewan,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -95,6 +98,7 @@ impl ChannelId {
             ChannelId::Baidu => "baidu",
             ChannelId::Lenovo => "lenovo",
             ChannelId::Guopan => "guopan",
+            ChannelId::Ewan => "ewan",
         }
     }
 
@@ -147,6 +151,9 @@ pub enum LoginRoute {
     /// 渠道服: the channel's own login page or form; scanning with its mobile client is
     /// the other way.
     ChannelAccount,
+    /// 渠道服 without a login of its own in 夜函: NetEase's window shows a QR code for the
+    /// channel's mobile client.
+    ChannelScan,
 }
 
 /// Capability levels. Only these four values exist (方案 §4 能力约定).

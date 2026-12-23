@@ -30,6 +30,9 @@ pub struct Account {
     /// The player prefers to scan with the phone.
     #[serde(default)]
     pub scan: bool,
+    /// NetEase did not accept the scanned login its component remembers: scan anew.
+    #[serde(default)]
+    pub scan_doubtful: bool,
     #[serde(skip)]
     file: PathBuf,
 }
@@ -50,6 +53,7 @@ impl Account {
                 saved: None,
                 doubtful: false,
                 scan: false,
+                scan_doubtful: false,
                 file,
             },
         }

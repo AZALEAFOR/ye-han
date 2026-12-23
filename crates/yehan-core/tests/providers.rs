@@ -1,7 +1,7 @@
 //! Provider catalog invariants.
 
 use std::collections::HashSet;
-use yehan_core::providers::{account_name, catalog, find};
+use yehan_core::providers::{account_name, catalog, find, scan_only};
 use yehan_core::*;
 
 const ALL_KINDS: [CapabilityKind; 6] = [
@@ -14,9 +14,9 @@ const ALL_KINDS: [CapabilityKind; 6] = [
 ];
 
 #[test]
-fn catalog_has_official_then_fourteen_channels_in_order() {
+fn catalog_has_official_then_fifteen_channels_in_order() {
     let c = catalog();
-    assert_eq!(c.len(), 15);
+    assert_eq!(c.len(), 16);
     assert_eq!(c[0].provider, ProviderRef::Official);
     assert_eq!(c[0].display_name, "网易官服");
     assert_eq!(c[0].monogram, "网");
@@ -48,7 +48,8 @@ fn catalog_has_official_then_fourteen_channels_in_order() {
             "360",
             "百度（旧版）",
             "联想",
-            "果盘"
+            "果盘",
+            "一号玩家"
         ]
     );
 }
@@ -101,6 +102,19 @@ fn nothing_untried_is_claimed() {
                 let pick = level(CapabilityKind::PickAccount);
                 assert_eq!(pick, CapabilityLevel::Unverified);
             }
+            // Scanned with a real account on 2026-12-23.
+            ProviderRef::Channel {
+                channel: ChannelId::Ewan,
+            } => {
+                assert_eq!(p.verification, VerificationStatus::Verified);
+                assert_eq!(results, [CapabilityLevel::Direct; 2]);
+                // Nobody has waited for the end of the three days yet.
+                let reauth = p
+                    .capabilities
+                    .iter()
+                    .find(|c| c.kind == CapabilityKind::Reauth);
+                assert!(reauth.unwrap().evidence.contains("待实号验证"));
+            }
             ProviderRef::Channel { .. } => {
                 assert_eq!(p.verification, VerificationStatus::ImplementedUnverified);
                 assert_eq!(results, [CapabilityLevel::Unverified; 2], "{}", p.id);
@@ -129,6 +143,14 @@ fn routes_categories_and_applicability() {
                     .limitations
                     .iter()
                     .any(|l| l == "选择安卓或 iOS 角色在游戏内完成"));
+            }
+            ProviderRef::Channel {
+                channel: ChannelId::Ewan,
+            } => {
+                assert_eq!(p.route, LoginRoute::ChannelScan);
+                assert_eq!(p.category, ProviderCategory::Publisher);
+                assert!(matches!(p.applicability, Applicability::Confirmed { .. }));
+                assert!(p.limitations.iter().any(|l| l.contains("三天")));
             }
             ProviderRef::Channel { channel } => {
                 assert_eq!(p.route, LoginRoute::ChannelAccount, "{}", p.id);
@@ -192,6 +214,18 @@ fn guides_have_three_to_five_specific_steps() {
         }
     }
     assert_eq!(account_name(ProviderRef::Official), None);
+}
+
+#[test]
+fn only_ewan_has_to_be_scanned() {
+    for p in catalog() {
+        let scan = p.route == LoginRoute::ChannelScan;
+        assert_eq!(scan_only(p.provider).is_some(), scan, "{}", p.id);
+        assert_eq!(scan, p.id == "channel:ewan", "{}", p.id);
+        // Nobody is sent to a login page that does not exist.
+        let text = p.guide.iter().any(|s| s.detail.contains("登录页"));
+        assert!(!(scan && text));
+    }
 }
 
 #[test]

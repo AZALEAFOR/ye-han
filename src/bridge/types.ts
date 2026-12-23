@@ -21,12 +21,13 @@ export type ChannelId =
   | "qihoo"
   | "baidu"
   | "lenovo"
-  | "guopan";
+  | "guopan"
+  | "ewan";
 
 export type ProviderRef = { kind: "official" } | { kind: "channel"; channel: ChannelId };
 
 export type ProviderCategory = "official_server" | "publisher" | "login_method";
-export type LoginRoute = "client_account" | "channel_account";
+export type LoginRoute = "client_account" | "channel_account" | "channel_scan";
 export type CapabilityLevel = "direct" | "user_action" | "unverified" | "unavailable";
 export type CapabilityKind =
   | "select_channel"

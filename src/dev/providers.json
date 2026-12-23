@@ -1213,5 +1213,88 @@
       "渠道登录尚未用真实渠道账号验证",
       "社区资料称部分渠道可能无法登录 PC 版（未经官方证实）"
     ]
+  },
+  {
+    "id": "channel:ewan",
+    "provider": {
+      "kind": "channel",
+      "channel": "ewan"
+    },
+    "display_name": "一号玩家",
+    "aliases": [
+      "ewan",
+      "益玩",
+      "yw",
+      "yihaowanjia",
+      "yhwj",
+      "1号玩家"
+    ],
+    "category": "publisher",
+    "monogram": "壹",
+    "route": "channel_scan",
+    "capabilities": [
+      {
+        "kind": "select_channel",
+        "level": "direct",
+        "evidence": "每个档案记录自己的渠道，登录窗口直接显示二维码"
+      },
+      {
+        "kind": "open_auth",
+        "level": "direct",
+        "evidence": "夜函直接打开网易的登录窗口，用手机上的游戏扫码（实号验证）"
+      },
+      {
+        "kind": "reuse_session",
+        "level": "direct",
+        "evidence": "登录窗口记住账号，保存在本机、按档案分开，大约三天（实号验证）"
+      },
+      {
+        "kind": "pick_account",
+        "level": "user_action",
+        "evidence": "每个档案单独保存账号；扫码时手机上登录的是哪个账号，就登录哪个"
+      },
+      {
+        "kind": "reauth",
+        "level": "user_action",
+        "evidence": "登录到期后要重新扫码；到期后自动回到二维码待实号验证"
+      },
+      {
+        "kind": "confirm_result",
+        "level": "direct",
+        "evidence": "由游戏自己的日志判断是否登录成功（实号验证）"
+      }
+    ],
+    "verification": "verified",
+    "applicability": {
+      "state": "confirmed",
+      "evidence": "BWIKI 渠道服页列有「益玩（一号玩家）」；2026-12-23 用真实账号扫码登录过，见 docs/qa/login-results.md"
+    },
+    "guide": [
+      {
+        "title": "打开二维码",
+        "detail": "点击「继续登录」，夜函会打开网易的登录窗口，里面是二维码。若 Windows 询问是否允许更改，请选择「是」：第五人格需要管理员权限才能启动。"
+      },
+      {
+        "title": "用手机扫码",
+        "detail": "在一号玩家版第五人格手机客户端里登录你的一号玩家账号，用游戏里的扫码功能扫描电脑上的二维码，再在手机上确认。"
+      },
+      {
+        "title": "自动进入游戏",
+        "detail": "确认后夜函会启动第五人格并自动进入这个账号。"
+      },
+      {
+        "title": "切换账号与多开",
+        "detail": "每个档案各自保存一个账号。游戏运行时换一个档案再点「继续登录」，就会多开一个客户端。"
+      },
+      {
+        "title": "大约三天后重新扫码",
+        "detail": "扫码登录大约保存三天。到期后再点「继续登录」，重新扫一次码即可，档案的备注、头像和背景图都不变。"
+      }
+    ],
+    "limitations": [
+      "扫码登录大约保存三天，到期后要重新扫码",
+      "只能扫码：夜函还不能直接用账号密码或验证码登录这个渠道",
+      "手机上要装有该渠道的第五人格，并已登录要用的账号"
+    ]
   }
 ]

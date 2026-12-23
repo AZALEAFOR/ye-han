@@ -205,7 +205,7 @@ export function createMockBackend(): Backend {
     return {
       phase: "signing_in",
       message: "请在登录窗口完成登录。",
-      detail: ref?.kind === "channel" ? `在窗口里登录你的${info?.display_name ?? "渠道"}账号，下次不用再输入。` : "可用手机号、邮箱或扫码。勾选「记住账号」后，下次不用再输入。",
+      detail: info?.route === "channel_scan" ? `用${info.display_name}版第五人格手机客户端扫描二维码，登录大约保存三天。` : ref?.kind === "channel" ? `在窗口里登录你的${info?.display_name ?? "渠道"}账号，下次不用再输入。` : "可用手机号、邮箱或扫码。勾选「记住账号」后，下次不用再输入。",
       primary: "focus_client",
       actions: ["show_steps", "cancel"],
     };

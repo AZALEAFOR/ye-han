@@ -959,7 +959,7 @@ impl LoginFlow {
             ),
             LoginPhase::SignedOut => {
                 let (message, detail) = match e.failure {
-                    Some(reason) => failure_text(reason),
+                    Some(reason) => failure_lines(reason, e.provider),
                     None => ("游戏在等待登录。", Some("登录后会接着进入这个游戏。")),
                 };
                 (
@@ -977,7 +977,7 @@ impl LoginFlow {
             ),
             LoginPhase::Failed => {
                 let reason = e.failure.unwrap_or(FailureReason::Internal);
-                let (message, detail) = failure_text(reason);
+                let (message, detail) = failure_lines(reason, e.provider);
                 let (primary, actions) = match reason {
                     FailureReason::GameNotFound | FailureReason::InstallInvalid => {
                         (A::ChooseInstall, vec![A::Redetect])
@@ -1073,8 +1073,27 @@ fn failure_text(reason: FailureReason) -> (&'static str, Option<&'static str>) {
     }
 }
 
+/// The same for one provider: a channel that is scanned has no login page to turn to.
+fn failure_lines(
+    reason: FailureReason,
+    provider: ProviderRef,
+) -> (&'static str, Option<&'static str>) {
+    let (message, detail) = failure_text(reason);
+    let scan = providers::scan_only(provider).is_some();
+    if scan && reason == FailureReason::ChannelRefused {
+        return (
+            message,
+            Some("登录可能已经到期。请重试，再用手机扫一次码。"),
+        );
+    }
+    (message, detail)
+}
+
 /// Second line while the login window is open.
 fn sign_in_hint(provider: ProviderRef) -> String {
+    if let Some(client) = providers::scan_only(provider) {
+        return format!("用{client}扫描二维码，登录大约保存三天。");
+    }
     match providers::account_name(provider) {
         None => "可用手机号、邮箱或扫码。勾选「记住账号」后，下次不用再输入。".to_string(),
         Some(account) => format!("在窗口里登录你的{account}，下次不用再输入。"),
