@@ -17,8 +17,9 @@ use yehan_store::{Store, StoreError};
 
 use crate::desktop;
 use crate::entry;
+use crate::finish;
 use crate::runtime::{self, now_ms, Shared, UiEffect};
-use crate::update;
+use crate::update::{self, Fetched};
 
 type CmdResult<T> = Result<T, CommandError>;
 
@@ -130,8 +131,19 @@ async fn get_snapshot(app: AppHandle) -> CmdResult<AppSnapshot> {
 }
 
 #[tauri::command(rename_all = "snake_case")]
-async fn ui_ready(app: AppHandle) -> CmdResult<()> {
+async fn ui_ready(app: AppHandle, works: bool) -> CmdResult<()> {
+    let news = match finish::page_opened(works) {
+        finish::Next::Leave => {
+            app.exit(1);
+            return Ok(());
+        }
+        finish::Next::Go => None,
+        finish::Next::Tell(tone, text) => Some((tone, text)),
+    };
     desktop::ui_ready(&app);
+    if let Some((tone, text)) = news {
+        let _ = tauri::Emitter::emit(&app, runtime::EV_UI, &UiEffect::Notice { tone, text });
+    }
     Ok(())
 }
 
@@ -852,6 +864,37 @@ async fn install_from(app: &AppHandle, path: PathBuf) -> CmdResult<()> {
     if !is_ours {
         return Err(err("not_installer", "所选文件不是夜函安装包。"));
     }
+    ready_to_leave(app).await?;
+    tracing::info!(
+        target: "yehan::commands",
+        "starting update package (version {:?})",
+        strings.and_then(|s| s.product_version)
+    );
+    blocking(app, "无法启动安装包。", move |_| {
+        yehan_platform::launch_installer(&path).map_err(platform_err)
+    })
+    .await?;
+    leave(app);
+    Ok(())
+}
+
+/// Let the finisher put the staged files in place and leave.
+async fn switch_over(app: &AppHandle, version: String, files: Vec<String>) -> CmdResult<()> {
+    ready_to_leave(app).await?;
+    tracing::info!(target: "yehan::commands", "switching to {version}: {files:?}");
+    blocking(app, "无法启动更新。", move |_| {
+        finish::hand_over(&version, files).map_err(|e| {
+            tracing::warn!(target: "yehan::commands", "finisher not started: {e}");
+            err("launch_failed", "无法启动更新，请重试。")
+        })
+    })
+    .await?;
+    leave(app);
+    Ok(())
+}
+
+/// Everything that has to be done before the program file is replaced.
+async fn ready_to_leave(app: &AppHandle) -> CmdResult<()> {
     nobody_enters(app)?;
     // Keep a pre-update copy of the data so a rollback can restore it.
     blocking(app, "更新前备份时出错，请重试。", |app| {
@@ -870,17 +913,11 @@ async fn install_from(app: &AppHandle, path: PathBuf) -> CmdResult<()> {
             Err(err("busy", "登录服务还没有结束，请稍后再试。"))
         }
     })
-    .await?;
-    tracing::info!(
-        target: "yehan::commands",
-        "starting update package (version {:?})",
-        strings.and_then(|s| s.product_version)
-    );
-    blocking(app, "无法启动安装包。", move |_| {
-        yehan_platform::launch_installer(&path).map_err(platform_err)
-    })
-    .await?;
-    // Give the response time to reach the page, then exit so the installer can replace files.
+    .await
+}
+
+/// Give the response time to reach the page, then exit so that files can be replaced.
+fn leave(app: &AppHandle) {
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         let _ =
@@ -888,7 +925,6 @@ async fn install_from(app: &AppHandle, path: PathBuf) -> CmdResult<()> {
                 .await;
         handle.exit(0);
     });
-    Ok(())
 }
 
 /// Look for a newer version now. The answer comes as an event.
@@ -909,8 +945,21 @@ async fn start_update(app: AppHandle) -> CmdResult<()> {
         Ok(update::download(app))
     })
     .await?;
-    let Some(path) = fetched else { return Ok(()) };
-    let installed = install_from(&app, path).await;
+    let installed = match fetched {
+        None => return Ok(()),
+        Some(Fetched::Installer(path)) => install_from(&app, path).await,
+        Some(Fetched::Staged { version, files }) => {
+            let done = switch_over(&app, version, files).await;
+            if done.is_err() {
+                let _ = blocking(&app, "", |_| {
+                    finish::unstage();
+                    Ok(())
+                })
+                .await;
+            }
+            done
+        }
+    };
     if let Err(e) = &installed {
         update::offer(&app, Some(e.message.clone()));
     }

@@ -11,7 +11,8 @@ crates/yehan-mpay/       登录宿主：信使进程、登录进程、票据交�
 crates/yehan-platform/   Windows 层：安装识别、签名校验、进程与窗口、网络探测、WebView2
 crates/yehan-store/      SQLite 档案与设置、迁移、备份
 crates/yehan-diag/       脱敏日志、轮换、诊断导出
-src-tauri/               主程序：窗口、托盘、单实例、命令层、状态机驱动（runtime.rs）、登录宿主接线（entry.rs）
+crates/yehan-patch/      更新补丁：生成（make-patch，只给发布脚本用）、核对、还原、替换文件
+src-tauri/               主程序：窗口、托盘、单实例、命令层、状态机驱动（runtime.rs）、登录宿主接线（entry.rs）、更新（update.rs、finish.rs）
 src/                     React 界面；src/login/ 是渠道登录窗口的界面（login.html）
 tests/ui/                界面测试
 tools/                   无黑窗监视器等验收工具
@@ -21,13 +22,14 @@ tools/                   无黑窗监视器等验收工具
 
 ## 2. 进程
 
-同一个 `yehan.exe` 有三种身份：
+同一个 `yehan.exe` 有四种身份：
 
 | 进程 | 权限 | 数量 | 职责 |
 |---|---|---|---|
 | 主程序 | 普通 | 1 | 界面、档案、状态机 |
 | 信使 `--courier <管道名>` | 管理员（游戏本身要求） | 0–1，用到时才启动 | 占用平台登录通道、启动游戏、接收游戏的登录请求、交付票据 |
 | 登录进程 `--sign-in <选项>` | 官服随信使；渠道登录降为普通权限 | 每次登录 1 个 | 官服：承载网易登录组件 `mpay.dll`。渠道：承载渠道登录页（WebView2） |
+| 更新收尾 `--finish-update <计划>` | 普通 | 更新时 1 个，新版打开后就结束 | 等主程序退出，换上新文件，启动新版；新版打不开就换回旧版（见 [RELEASE.md](RELEASE.md) 第 3 节） |
 
 - 主程序与信使之间是两条随机命名的单向管道，双方互验对方进程。信使与登录进程之间用标准输入输出，每行一个 JSON（`proto.rs`）。
 - 信使不信任收到的内容：启动游戏和加载 `mpay.dll` 之前，都先以“禁止他人改写”的方式打开文件，再通过这个句柄校验网易签名，用完才放开。校验和使用之间文件换不掉。

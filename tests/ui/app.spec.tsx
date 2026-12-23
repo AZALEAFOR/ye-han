@@ -167,6 +167,7 @@ describe("home window", () => {
       await user.click(await screen.findByRole("button", { name: "新版本 0.2.0" }));
       const sheet = await screen.findByRole("dialog", { name: "设置" });
       await within(sheet).findByText(/修复减少动画/);
+      within(sheet).getByText(/^1\.\d MB，只下载改动的部分$/);
       expect(shown.filter(Boolean)).toContain("update");
       expect(start).not.toHaveBeenCalled();
       await user.click(within(sheet).getByRole("button", { name: "下载并安装" }));
@@ -175,6 +176,36 @@ describe("home window", () => {
       await user.click(within(sheet).getByRole("button", { name: "取消" }));
       await within(sheet).findByRole("button", { name: "下载并安装" });
     });
+  });
+
+  it("says so when the whole installer has to be fetched after all", async () => {
+    const section = async (scenario: string, run: (sheet: HTMLElement) => void) =>
+      inScenario(`multi&update=${scenario}`, async (user) => {
+        await user.click(screen.getByRole("button", { name: "设置" }));
+        run(await screen.findByRole("dialog", { name: "设置" }));
+        cleanup();
+      });
+    await section("full", (sheet) => {
+      within(sheet).getByText(/^1\d\.\d MB$/);
+      expect(within(sheet).queryByText(/补丁/)).toBeNull();
+    });
+    await section("instead", (sheet) => within(sheet).getByText("补丁没有用上，改为下载完整安装包。"));
+  });
+
+  it("reports whether the window works, so that a broken new version can be undone", async () => {
+    const m = await load();
+    const ready = vi.spyOn(m.api, "uiReady");
+    render(<m.App store={new m.Store()} />);
+    await waitFor(() => expect(ready).toHaveBeenCalledWith(true));
+    cleanup();
+
+    const broken = await load();
+    const told = vi.spyOn(broken.api, "uiReady");
+    vi.spyOn(broken.api, "bootstrap").mockRejectedValue({ code: "x", message: "坏了" });
+    render(<broken.App store={new broken.Store()} />);
+    await screen.findByRole("alert");
+    await waitFor(() => expect(told).toHaveBeenCalledWith(false));
+    expect(told).toHaveBeenCalledTimes(1);
   });
 
   it("looks for updates when asked and can be told not to", async () => {

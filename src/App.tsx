@@ -64,12 +64,13 @@ export function App({ store = defaultStore }: { store?: Store }) {
   useEffect(() => {
     if (state.status === "loading" || readyNotified.current) return;
     readyNotified.current = true;
+    const works = state.status === "ready";
     // rAF may be throttled while the native window is still hidden, so race it with a timer.
     let sent = false;
     const notify = () => {
       if (sent) return;
       sent = true;
-      void api.uiReady().catch(() => {});
+      void api.uiReady(works).catch(() => {});
     };
     requestAnimationFrame(() => requestAnimationFrame(notify));
     window.setTimeout(notify, 120);

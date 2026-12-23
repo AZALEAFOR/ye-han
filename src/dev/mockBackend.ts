@@ -4,7 +4,7 @@
 // not-installed | install-invalid | checking | game-running | offline | waiting | stalled |
 // cancelled | game-closed | still-entering | other-windows-account | sign-in-again |
 // signed-out | in-game | two-games | channel-open.  Extra: `&health=newer|corrupt|migrated`,
-// `&update=available|problem|page-only|downloading|failed|off`.
+// `&update=available|full|instead|problem|page-only|downloading|failed|off`.
 import type { Backend } from "../bridge/api";
 import type {
   ActionOutcome,
@@ -40,9 +40,11 @@ export const MOCK_MARKER = "YEHAN_DEV_MOCK_BACKEND";
 const RELEASE: ReleaseInfo = {
   version: "0.2.0",
   notes: "渠道账号登录后可以选择小号。\n修复减少动画时主视觉不显示的问题。\n安装前请先退出游戏里的登录窗口。",
-  size_bytes: 11_790_121,
+  size_bytes: 1_178_393,
+  package: "patch",
   installable: true,
 };
+const WHOLE: ReleaseInfo = { ...RELEASE, size_bytes: 12_398_231, package: "full" };
 
 type Listener = (payload: unknown) => void;
 
@@ -454,9 +456,11 @@ export function createMockBackend(): Backend {
   }
   const update = params.get("update");
   if (update === "available") s.update = s.updateAnswer = { state: "available", release: RELEASE, problem: null };
-  if (update === "problem") s.update = { state: "available", release: RELEASE, problem: "下载没有完成。可以重试，或打开发布页自己下载。" };
-  if (update === "page-only") s.update = { state: "available", release: { ...RELEASE, installable: false }, problem: null };
-  if (update === "downloading") s.update = { state: "downloading", release: RELEASE, done_bytes: 5_100_000 };
+  if (update === "full") s.update = s.updateAnswer = { state: "available", release: WHOLE, problem: null };
+  if (update === "instead") s.update = { state: "downloading", release: { ...WHOLE, package: "full_instead" }, done_bytes: 5_100_000 };
+  if (update === "problem") s.update = { state: "available", release: WHOLE, problem: "下载没有完成。可以重试，或打开发布页自己下载。" };
+  if (update === "page-only") s.update = { state: "available", release: { ...WHOLE, size_bytes: 0, installable: false }, problem: null };
+  if (update === "downloading") s.update = { state: "downloading", release: WHOLE, done_bytes: 5_100_000 };
   if (update === "failed") s.update = s.updateAnswer = { state: "failed", message: "连不上发布页，没有查到新版本。可以稍后再试，或自己打开发布页看看。" };
   if (update === "off") s.update = { state: "off" };
   const health = params.get("health");
@@ -619,11 +623,12 @@ export function createMockBackend(): Backend {
     start_update: () => {
       let done = 0;
       s.updateStop = false;
+      const release = s.update.state === "available" ? s.update.release : RELEASE;
       const step = () => {
-        if (s.updateStop) return setUpdate({ state: "available", release: RELEASE, problem: null });
-        done = Math.min(RELEASE.size_bytes, done + RELEASE.size_bytes / 20);
-        setUpdate({ state: "downloading", release: RELEASE, done_bytes: done });
-        if (done < RELEASE.size_bytes) window.setTimeout(step, 200);
+        if (s.updateStop) return setUpdate({ state: "available", release, problem: null });
+        done = Math.min(release.size_bytes, done + release.size_bytes / 20);
+        setUpdate({ state: "downloading", release, done_bytes: done });
+        if (done < release.size_bytes) window.setTimeout(step, 200);
       };
       step();
       return null;

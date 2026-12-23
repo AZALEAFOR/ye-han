@@ -17,6 +17,7 @@ mod installer;
 mod monitor;
 mod net;
 mod process;
+mod relaunch;
 mod shell;
 mod shortcut;
 mod signature;
@@ -34,6 +35,7 @@ pub use monitor::{
     EventSink, GameMonitor, LogTailer, MonitorOptions, MonitorWaiter, StageClassifier,
 };
 pub use net::{PROBE_HOST, PROBE_PORT};
+pub use relaunch::Signal;
 pub use shell::{is_allowed_url, ElevateError, ALLOWED_URLS, WEBVIEW2_DOWNLOAD_URL};
 pub use signature::SignatureVerdict;
 pub use sysinfo::VersionStrings;
@@ -111,6 +113,42 @@ pub fn process_image(pid: u32) -> Option<PathBuf> {
 /// Block until `pid` has ended (immediately when it cannot be opened).
 pub fn wait_for_exit(pid: u32) {
     process::wait_for_exit(pid)
+}
+
+/// The same with a limit; `false` when it still runs.
+pub fn wait_for_exit_within(pid: u32, patience: Duration) -> bool {
+    relaunch::wait_for_exit_within(pid, patience)
+}
+
+/// Does any process run this program file?
+pub fn is_running(program: &Path) -> bool {
+    process::is_running(program)
+}
+
+/// How a program that was started turned out, see [`Signal::wait`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Opening {
+    /// It says so itself.
+    Works,
+    Ended,
+    /// It runs, but has not said anything.
+    Silent,
+}
+
+/// Let process `pid` bring its window to the front. Only counts while 夜函 itself is there.
+pub fn let_come_forward(pid: u32) {
+    relaunch::let_come_forward(pid)
+}
+
+/// Tell Explorer that a program file has been replaced, so that it shows the new icon.
+pub fn program_changed(program: &Path) {
+    relaunch::program_changed(program)
+}
+
+/// Correct the version Windows lists for the installed `product`, if `program` is the
+/// installed one. Returns whether it was changed.
+pub fn note_installed_version(product: &str, program: &Path, version: &str) -> bool {
+    relaunch::note_installed_version(product, program, version)
 }
 
 /// Does process `pid` run as the same Windows user as this one? `None` when it cannot be

@@ -49,20 +49,26 @@ function News({ update }: { update: UpdateStatus }) {
         <div className="news">
           <p className="news__title">
             <span className="serif">新版本 {release.version}</span>
-            {release.size_bytes > 0 && <span className="news__size">{formatBytes(release.size_bytes)}</span>}
+            {release.size_bytes > 0 && (
+              <span className="news__size">
+                {formatBytes(release.size_bytes)}
+                {release.package === "patch" && "，只下载改动的部分"}
+              </span>
+            )}
           </p>
           {release.notes && (
             <div className="news__notes" tabIndex={0} aria-label="更新说明">
               {release.notes}
             </div>
           )}
+          {release.package === "full_instead" && <p className="sset__hint">补丁没有用上，改为下载完整安装包。</p>}
           {done !== null ? (
             <>
               <div className="progress" role="progressbar" aria-label="下载进度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={done}>
                 <span className="progress__bar" style={{ transform: `scaleX(${done / 100})` }} />
               </div>
               <div className="news__row">
-                <span className="sset__hint">{done < 100 ? `正在下载 ${done}%` : "正在启动安装，夜函会自己重新打开。"}</span>
+                <span className="sset__hint">{done < 100 ? `正在下载 ${done}%` : release.package === "patch" ? "正在换成新版，夜函会自己重新打开。" : "正在启动安装，夜函会自己重新打开。"}</span>
                 {done < 100 && (
                   <button type="button" className="quiet" onClick={run(api.cancelUpdate)}>
                     取消

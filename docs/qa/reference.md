@@ -40,7 +40,7 @@
 | 渠道凭据 | 存在账号记录里 | 用 Windows DPAPI 加密，按档案分开 | 换用户或换电脑后不能用 |
 | 渠道参数 | 云配置，运行时更新 | 编译在程序里 | 没有远程配置；代价是渠道改动后要发新版 |
 | 界面 | 可加载云端页面 | 随程序打包 | 显示内容不受远程控制 |
-| 更新 | 联网提示 | 联网提示，玩家点了才下载；下载后核对校验值 | 做法相近，不替玩家决定 |
+| 更新 | 联网提示；热更新替换单个源码文件 | 联网提示，玩家点了才下载；只下载补丁，核对校验值；新版打不开会换回旧版 | 夜函是编译好的单个程序，不能换源码文件，改用新旧程序的差异 |
 | 运行方式 | Python，经批处理启动 | 单个 Windows 程序 | 不出现命令行窗口 |
 
 ## 有意不做
@@ -49,7 +49,7 @@
 |---|---|
 | 改 hosts、装根证书、代理和改写响应（[mitm_proxy.py](https://github.com/KKeygen/idv-login/blob/ac3c3c91072fdb007472766c7bae2afc8f4bd2f2/src/mitm_proxy.py)、[hostmgr.py](https://github.com/KKeygen/idv-login/blob/ac3c3c91072fdb007472766c7bae2afc8f4bd2f2/src/hostmgr.py)） | 影响整台电脑，出错后难恢复；第二条路不需要它们 |
 | 云同步（[cloudSync.py](https://github.com/KKeygen/idv-login/blob/ac3c3c91072fdb007472766c7bae2afc8f4bd2f2/src/cloudSync.py)） | 登录凭据不离开本机 |
-| 热更新（[hotfixmgr.py](https://github.com/KKeygen/idv-login/blob/ac3c3c91072fdb007472766c7bae2afc8f4bd2f2/src/hotfixmgr.py)） | 不在玩家不知情时运行远程代码 |
+| 热更新（[hotfixmgr.py](https://github.com/KKeygen/idv-login/blob/ac3c3c91072fdb007472766c7bae2afc8f4bd2f2/src/hotfixmgr.py)） | 不在玩家不知情时运行远程代码。只做玩家点了才装的小补丁 |
 | 遥测（[telemetry.py](https://github.com/KKeygen/idv-login/blob/ac3c3c91072fdb007472766c7bae2afc8f4bd2f2/src/telemetry.py)） | 不上报数据；诊断包由玩家自己导出 |
 | 其他游戏 | 只做第五人格 |
 | 下载、更新、修复游戏 | 由官方程序负责 |

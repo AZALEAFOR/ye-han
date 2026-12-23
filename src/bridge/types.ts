@@ -327,10 +327,15 @@ export interface ReleaseInfo {
   version: string;
   /** Plain text; empty when there is none. */
   notes: string;
+  /** Of what will be downloaded. */
   size_bytes: number;
+  package: UpdatePackage;
   /** `false`: only the page can be opened. */
   installable: boolean;
 }
+
+/** `patch`: only what has changed. `full_instead`: the installer, because the patch did not fit. */
+export type UpdatePackage = "patch" | "full" | "full_instead";
 
 export type UpdateStatus =
   | { state: "off" | "idle" | "checking" }

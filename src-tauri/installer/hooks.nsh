@@ -8,7 +8,23 @@
 ; otherwise, on the desktop and in the start menu.
 !define MUI_CUSTOMFUNCTION_GUIINIT YehanGuiInit
 
+; A small update keeps the previous files as *.old for a moment (src-tauri/src/finish.rs).
+; Should one be left behind, neither installing nor uninstalling may leave it there.
+!macro YehanRemoveUpdateFiles
+  Delete "$INSTDIR\yehan.exe.old"
+  Delete "$INSTDIR\yehan.exe.new"
+  Delete "$INSTDIR\LICENSE.txt.old"
+  Delete "$INSTDIR\LICENSE.txt.new"
+  Delete "$INSTDIR\THIRD-PARTY-NOTICES.md.old"
+  Delete "$INSTDIR\THIRD-PARTY-NOTICES.md.new"
+!macroend
+
+!macro NSIS_HOOK_PREUNINSTALL
+  !insertmacro YehanRemoveUpdateFiles
+!macroend
+
 !macro NSIS_HOOK_POSTINSTALL
+  !insertmacro YehanRemoveUpdateFiles
   ; SHCNE_ASSOCCHANGED
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 !macroend

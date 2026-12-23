@@ -148,6 +148,14 @@ fn helper_running(own: &Path) -> bool {
     })
 }
 
+pub(crate) fn is_running(program: &Path) -> bool {
+    let name = program.file_name().unwrap_or_default().to_string_lossy();
+    snapshot().iter().any(|(pid, other)| {
+        other.to_lowercase() == name.to_lowercase()
+            && image_path(*pid).is_some_and(|image| same_file(program, &image))
+    })
+}
+
 pub(crate) fn wait_for_helpers(timeout: Duration) -> bool {
     let Ok(own) = std::env::current_exe() else {
         return false;

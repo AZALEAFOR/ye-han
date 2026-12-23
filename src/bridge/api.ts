@@ -94,8 +94,9 @@ export const EVENTS = {
 export const api = {
   bootstrap: () => call<Bootstrap>("bootstrap"),
   snapshot: () => call<AppSnapshot>("get_snapshot"),
-  /** Window painted: lets Rust show the (initially hidden) window. */
-  uiReady: () => call<void>("ui_ready"),
+  /** Window painted: lets Rust show the (initially hidden) window. A new version that does not
+   *  work is replaced by the old one again. */
+  uiReady: (works: boolean) => call<void>("ui_ready", { works }),
 
   // selection & login
   select: (selection: Selection) => call<AppSnapshot>("select", { selection }),

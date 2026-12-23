@@ -1,6 +1,7 @@
 //! Newer versions of 夜函: looks at the project's release pages, Gitee first and GitHub
-//! when that does not help, and on request fetches the installer and checks it. Starting
-//! it is `commands::install_from`.
+//! when that does not help, and on request fetches what is needed and checks it. That is a
+//! small patch when the release has one for exactly this program, otherwise the installer.
+//! `finish.rs` puts patched files in place, `commands::install_from` starts the installer.
 //!
 //! Only these pages are asked, without anything about the user or this PC. Nothing is
 //! downloaded or installed before the user says so.
@@ -8,14 +9,16 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter};
 use yehan_channels::http::{Http, Request, WinHttp};
-use yehan_core::contract::{ReleaseInfo, UpdateStatus};
+use yehan_core::contract::{ReleaseInfo, UpdatePackage, UpdateStatus};
+use yehan_patch::{swap, Patch};
 
+use crate::finish::{started, Started};
 use crate::runtime::{now_ms, shared};
 
 pub const EV_UPDATE: &str = "yehan://update";
@@ -31,7 +34,6 @@ const MANIFEST: &str = "build-info.json";
 /// Not in the way of the start itself.
 const FIRST_LOOK: Duration = Duration::from_secs(4);
 const NEXT_LOOK: Duration = Duration::from_secs(24 * 60 * 60);
-const MAX_INSTALLER: u64 = 300 * 1024 * 1024;
 const MAX_NOTES: usize = 2000;
 
 const NO_ANSWER: &str = "连不上发布页，没有查到新版本。可以稍后再试，或自己打开发布页看看。";
@@ -82,12 +84,81 @@ fn sources() -> Vec<Source> {
     sites.into_iter().filter_map(of).collect()
 }
 
+/// A file of a release.
+#[derive(Clone, Debug, PartialEq)]
+struct Package {
+    url: String,
+    size: u64,
+    sha256: String,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 struct Release {
     info: ReleaseInfo,
-    url: String,
-    sha256: String,
+    installer: Option<Package>,
+    /// Only with an installer to fall back on.
+    patch: Option<(Package, Patch)>,
     source: Source,
+}
+
+impl Release {
+    fn new(
+        version: [u64; 3],
+        notes: String,
+        installer: Option<Package>,
+        patch: Option<(Package, Patch)>,
+        source: &Source,
+    ) -> Box<Release> {
+        let mut release = Release {
+            info: ReleaseInfo {
+                version: version.map(|n| n.to_string()).join("."),
+                notes,
+                size_bytes: 0,
+                package: UpdatePackage::Full,
+                installable: installer.is_some(),
+            },
+            patch: patch.filter(|_| installer.is_some()),
+            installer,
+            source: source.clone(),
+        };
+        release.describe(UpdatePackage::Full);
+        Box::new(release)
+    }
+
+    fn describe(&mut self, otherwise: UpdatePackage) {
+        let (package, file) = match &self.patch {
+            Some((file, _)) => (UpdatePackage::Patch, Some(file)),
+            None => (otherwise, self.installer.as_ref()),
+        };
+        self.info.package = package;
+        self.info.size_bytes = file.map_or(0, |f| f.size);
+    }
+
+    /// The patch is of no use here.
+    fn without_patch(mut self) -> Release {
+        if self.patch.take().is_some() {
+            self.describe(UpdatePackage::FullInstead);
+        }
+        self
+    }
+}
+
+/// This program.
+struct Me {
+    version: String,
+    /// SHA-256 of its file: a patch only fits exactly the one it was made for.
+    program: Option<String>,
+}
+
+fn me() -> &'static Me {
+    static ME: OnceLock<Me> = OnceLock::new();
+    ME.get_or_init(|| Me {
+        version: CURRENT.to_owned(),
+        program: std::env::current_exe()
+            .and_then(std::fs::read)
+            .map(|data| yehan_patch::sha256(&data))
+            .ok(),
+    })
 }
 
 #[derive(Debug, PartialEq)]
@@ -126,6 +197,17 @@ fn file(answer: &serde_json::Value, end: &str, source: &Source) -> Option<(Strin
     ours.then(|| (text(found, "name"), url))
 }
 
+/// The patch of the release that is for this program.
+fn patch_for(manifest: &serde_json::Value, me: &Me) -> Option<Patch> {
+    let program = me.program.as_ref()?;
+    let list = manifest["patches"].as_array()?.iter();
+    let mut patches = list.filter_map(|p| serde_json::from_value::<Patch>(p.clone()).ok());
+    patches.find(|p| {
+        let made_for = p.program().and_then(|f| f.from.as_ref());
+        p.from == me.version && made_for == Some(program) && p.is_sound()
+    })
+}
+
 /// Size and checksum of `name` according to the manifest.
 fn described(manifest: &serde_json::Value, name: &str) -> Option<(u64, String)> {
     let files = manifest["files"].as_array()?;
@@ -133,7 +215,7 @@ fn described(manifest: &serde_json::Value, name: &str) -> Option<(u64, String)> 
     let size = file["size"].as_u64()?;
     let sha256 = text(file, "sha256").to_lowercase();
     let whole = sha256.len() == 64 && sha256.bytes().all(|b| b.is_ascii_hexdigit());
-    (whole && (1..=MAX_INSTALLER).contains(&size)).then_some((size, sha256))
+    (whole && (1..=yehan_patch::MAX_FILE).contains(&size)).then_some((size, sha256))
 }
 
 /// GitHub wants a name; it gets the program's and nothing else.
@@ -166,72 +248,82 @@ fn json(url: &str) -> Result<Option<serde_json::Value>, &'static str> {
         .map_err(|_| ODD_ANSWER)
 }
 
-fn look(source: &Source, current: &str) -> Result<Found, &'static str> {
+fn look(source: &Source, me: &Me) -> Result<Found, &'static str> {
     let answer = match json(&source.latest) {
         Ok(Some(answer)) => answer,
         Ok(None) => return Ok(Found::Nothing),
-        Err(e) => return look_at_manifest(source, current).ok_or(e),
+        Err(e) => return look_at_manifest(source, me).ok_or(e),
     };
     // Gitee answers `null` or an empty object for a project without releases.
     if answer.is_null() || answer.as_object().is_some_and(|o| o.is_empty()) {
         return Ok(Found::Nothing);
     }
     let found = version(&text(&answer, "tag_name")).ok_or(ODD_ANSWER)?;
-    if Some(found) <= version(current) {
+    if Some(found) <= version(&me.version) {
         return Ok(Found::Same);
     }
     let installer = file(&answer, INSTALLER, source);
     // Without a checksum to compare the player had better fetch it from the page.
-    let known = file(&answer, MANIFEST, source)
+    let manifest = file(&answer, MANIFEST, source)
         .filter(|_| installer.is_some())
         .and_then(|(_, url)| json(&url).ok().flatten())
-        .and_then(|manifest| described(&manifest, &installer.as_ref()?.0));
-    let installable = known.is_some();
-    let (size_bytes, sha256) = known.unwrap_or_default();
+        .unwrap_or_default();
+    let installer = installer.and_then(|(name, url)| {
+        let (size, sha256) = described(&manifest, &name)?;
+        Some(Package { url, size, sha256 })
+    });
+    let patch = patch_for(&manifest, me).and_then(|patch| {
+        let (_, url) = file(&answer, &patch.name, source)?;
+        Some((packed(url, &patch), patch))
+    });
     let notes = text(&answer, "body").replace('\r', "");
-    Ok(Found::Newer(Box::new(Release {
-        info: ReleaseInfo {
-            version: found.map(|n| n.to_string()).join("."),
-            notes: notes.trim().chars().take(MAX_NOTES).collect(),
-            size_bytes,
-            installable,
-        },
-        url: installer.map(|(_, url)| url).unwrap_or_default(),
-        sha256,
-        source: source.clone(),
-    })))
+    let notes = notes.trim().chars().take(MAX_NOTES).collect();
+    Ok(Found::Newer(Release::new(
+        found, notes, installer, patch, source,
+    )))
+}
+
+fn packed(url: String, patch: &Patch) -> Package {
+    Package {
+        url,
+        size: patch.size,
+        sha256: patch.sha256.clone(),
+    }
 }
 
 /// The same from the manifest alone. It has no notes.
-fn look_at_manifest(source: &Source, current: &str) -> Option<Found> {
+fn look_at_manifest(source: &Source, me: &Me) -> Option<Found> {
     let manifest = json(source.manifest.as_ref()?).ok()??;
     let found = version(&text(&manifest, "version"))?;
-    if Some(found) <= version(current) {
+    if Some(found) <= version(&me.version) {
         return Some(Found::Same);
     }
     let files = manifest["files"].as_array()?;
     let mut names = files.iter().map(|f| text(f, "name"));
     let name = names.find(|n| n.ends_with(INSTALLER) && !n.contains(['/', '\\']))?;
-    let (size_bytes, sha256) = described(&manifest, &name)?;
+    let (size, sha256) = described(&manifest, &name)?;
     let version = found.map(|n| n.to_string()).join(".");
-    Some(Found::Newer(Box::new(Release {
-        url: format!("{}v{version}/{name}", source.downloads),
-        info: ReleaseInfo {
-            version,
-            notes: String::new(),
-            size_bytes,
-            installable: true,
-        },
+    let at = |name: &str| format!("{}v{version}/{name}", source.downloads);
+    let installer = Package {
+        url: at(&name),
+        size,
         sha256,
-        source: source.clone(),
-    })))
+    };
+    let patch = patch_for(&manifest, me).map(|p| (packed(at(&p.name), &p), p));
+    Some(Found::Newer(Release::new(
+        found,
+        String::new(),
+        Some(installer),
+        patch,
+        source,
+    )))
 }
 
 /// The first page with something newer. An error only when no page could tell.
-fn look_everywhere(sources: &[Source], current: &str) -> Result<Option<Release>, &'static str> {
+fn look_everywhere(sources: &[Source], me: &Me) -> Result<Option<Release>, &'static str> {
     let (mut told, mut problem) = (false, None);
     for source in sources {
-        match look(source, current) {
+        match look(source, me) {
             Ok(Found::Newer(release)) => return Ok(Some(*release)),
             Ok(Found::Same) => told = true,
             Ok(Found::Nothing) => {}
@@ -244,18 +336,30 @@ fn look_everywhere(sources: &[Source], current: &str) -> Result<Option<Release>,
     }
 }
 
-/// The same file on another page.
-fn elsewhere(release: &Release, sources: &[Source], current: &str) -> Option<Release> {
-    let others = sources.iter().filter(|s| **s != release.source);
-    others
-        .filter_map(|s| match look(s, current) {
-            Ok(Found::Newer(r)) => Some(*r),
-            _ => None,
-        })
-        .find(|r| r.info.installable && r.sha256 == release.sha256)
+/// Which file of a release is meant.
+type Pick = fn(&Release) -> Option<&Package>;
+
+fn the_patch(release: &Release) -> Option<&Package> {
+    release.patch.as_ref().map(|(file, _)| file)
 }
 
-// ───────────────────────────── the installer ─────────────────────────────
+fn the_installer(release: &Release) -> Option<&Package> {
+    release.installer.as_ref()
+}
+
+/// The same file on another page.
+fn elsewhere(release: &Release, pick: Pick, sources: &[Source], me: &Me) -> Option<Package> {
+    let wanted = pick(release)?;
+    let others = sources.iter().filter(|s| **s != release.source);
+    others
+        .filter_map(|s| match look(s, me) {
+            Ok(Found::Newer(r)) => pick(&r).cloned(),
+            _ => None,
+        })
+        .find(|file| file.sha256 == wanted.sha256)
+}
+
+// ───────────────────────────── fetching ─────────────────────────────
 
 #[derive(Debug, PartialEq)]
 enum FetchError {
@@ -266,26 +370,27 @@ enum FetchError {
     Disk,
 }
 
-/// Fetch the installer into `dir`. `progress` gets the bytes so far; `false` stops.
+/// Fetch `package` to `path`. `progress` gets the bytes so far; `false` stops.
 fn fetch(
-    release: &Release,
-    dir: &Path,
+    package: &Package,
+    path: &Path,
     progress: &mut dyn FnMut(u64) -> bool,
-) -> Result<PathBuf, FetchError> {
+) -> Result<(), FetchError> {
     let disk = |e: std::io::Error| {
-        tracing::warn!(target: "yehan::update", "cannot store the installer: {e}");
+        tracing::warn!(target: "yehan::update", "cannot store the download: {e}");
         FetchError::Disk
     };
-    std::fs::create_dir_all(dir).map_err(disk)?;
-    let path = dir.join(format!("yehan_{}{INSTALLER}", release.info.version));
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(disk)?;
+    }
     let part = path.with_extension("part");
     let mut file = std::fs::File::create(&part).map_err(disk)?;
     let (mut hash, mut done, mut stop) = (Sha256::new(), 0u64, None);
-    let request = request(&release.url).timeout_ms(30_000);
+    let request = request(&package.url).timeout_ms(30_000);
     let answer = WinHttp.stream(&request, &mut |head, data| {
         done += data.len() as u64;
         hash.update(data);
-        stop = if !head.ok() || done > release.info.size_bytes {
+        stop = if !head.ok() || done > package.size {
             Some(FetchError::Different)
         } else if let Err(e) = file.write_all(data) {
             Some(disk(e))
@@ -303,19 +408,31 @@ fn fetch(
             Err(FetchError::Network)
         }
         (None, Ok(head)) if !head.ok() => Err(FetchError::Different),
-        (None, Ok(_)) if done < release.info.size_bytes => Err(FetchError::Network),
-        (None, Ok(_)) if format!("{:x}", hash.finalize()) != release.sha256 => {
+        (None, Ok(_)) if done < package.size => Err(FetchError::Network),
+        (None, Ok(_)) if format!("{:x}", hash.finalize()) != package.sha256 => {
             Err(FetchError::Different)
         }
         (None, Ok(_)) => file.sync_all().map_err(disk),
     };
     drop(file);
-    let end = end.and_then(|()| std::fs::rename(&part, &path).map_err(disk));
-    if let Err(e) = end {
+    let end = end.and_then(|()| std::fs::rename(&part, path).map_err(disk));
+    if end.is_err() {
         let _ = std::fs::remove_file(&part);
-        return Err(e);
     }
-    Ok(path)
+    end
+}
+
+/// Make the new files out of the installed ones and put them beside these. Returns their
+/// names. Fails wherever a patch is of no use, e.g. in a folder that may not be written.
+fn unpack(patch: &Patch, file: &Path) -> Result<Vec<String>, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let dir = exe.parent().ok_or("no folder")?;
+    let data = std::fs::read(file).map_err(|e| e.to_string())?;
+    let files = patch
+        .apply(&data, |name| std::fs::read(dir.join(name)))
+        .map_err(|e| e.to_string())?;
+    swap::stage(dir, &files).map_err(|e| format!("not staged: {e}"))?;
+    Ok(files.into_iter().map(|(name, _)| name).collect())
 }
 
 // ───────────────────────────── state ─────────────────────────────
@@ -323,6 +440,16 @@ fn fetch(
 struct Inner {
     status: UpdateStatus,
     release: Option<Release>,
+}
+
+/// What is here now, checked and ready to be used.
+pub enum Fetched {
+    Installer(PathBuf),
+    /// New files beside the installed ones, see `finish::hand_over`.
+    Staged {
+        version: String,
+        files: Vec<String>,
+    },
 }
 
 pub struct Updates {
@@ -380,14 +507,19 @@ pub fn check(app: &AppHandle, asked: bool) {
         std::mem::replace(&mut inner.status, UpdateStatus::Checking)
     };
     show(app, UpdateStatus::Checking);
-    let status = match look_everywhere(&sources, CURRENT) {
+    let status = match look_everywhere(&sources, me()) {
         Ok(Some(release)) => {
-            tracing::info!(target: "yehan::update", "version {} is out: {}", release.info.version, release.source.page);
+            // What happened to the attempt this run began with is still worth knowing.
+            let undone = match started() {
+                Started::Undone(u) if u.version == release.info.version => Some(u),
+                _ => None,
+            };
             let info = release.info.clone();
+            tracing::info!(target: "yehan::update", "version {} is out: {}, {:?} of {} bytes", info.version, release.source.page, info.package, info.size_bytes);
             shared(app).updates.inner().release = Some(release);
             UpdateStatus::Available {
                 release: info,
-                problem: None,
+                problem: undone.map(|u| u.explained()),
             }
         }
         Ok(None) => UpdateStatus::UpToDate {
@@ -403,23 +535,10 @@ pub fn check(app: &AppHandle, asked: bool) {
     show(app, status);
 }
 
-/// Fetch the installer of the version on offer. Blocking. `None`: cancelled or not
-/// possible; the status says why.
-pub fn download(app: &AppHandle) -> Option<PathBuf> {
+/// Fetch what `pick` means, from another page if need be, and show the progress.
+fn get(app: &AppHandle, release: &Release, pick: Pick, path: &Path) -> Result<(), FetchError> {
     let state = shared(app);
-    let release = {
-        let mut inner = state.updates.inner();
-        if !matches!(inner.status, UpdateStatus::Available { .. }) {
-            return None;
-        }
-        let release = inner.release.clone().filter(|r| r.info.installable)?;
-        inner.status = UpdateStatus::Downloading {
-            release: release.info.clone(),
-            done_bytes: 0,
-        };
-        state.updates.cancel.store(false, Ordering::SeqCst);
-        release
-    };
+    let package = pick(release).ok_or(FetchError::Different)?;
     let downloading = |done_bytes| UpdateStatus::Downloading {
         release: release.info.clone(),
         done_bytes,
@@ -433,23 +552,71 @@ pub fn download(app: &AppHandle) -> Option<PathBuf> {
         }
         !state.updates.cancel.load(Ordering::SeqCst) && !state.exiting()
     };
-    let mut fetched = fetch(&release, &state.updates.dir, &mut progress);
+    let mut fetched = fetch(package, path, &mut progress);
     if matches!(fetched, Err(FetchError::Network | FetchError::Different)) {
-        if let Some(other) = elsewhere(&release, &sources(), CURRENT) {
-            tracing::info!(target: "yehan::update", "trying {} instead", other.source.page);
-            fetched = fetch(&other, &state.updates.dir, &mut progress);
+        if let Some(other) = elsewhere(release, pick, &sources(), me()) {
+            tracing::info!(target: "yehan::update", "trying {} instead", other.url);
+            fetched = fetch(&other, path, &mut progress);
         }
     }
-    let problem = match &fetched {
-        Ok(_) => return fetched.ok(), // still shown as downloading: the installer follows
-        Err(FetchError::Cancelled) => None,
-        Err(FetchError::Network) => Some("下载没有完成。可以重试，或打开发布页自己下载。"),
-        Err(FetchError::Different) => {
+    if fetched.is_ok() {
+        // So small a download may never have shown any progress.
+        show(app, downloading(package.size));
+    }
+    fetched
+}
+
+/// Fetch the version on offer. Blocking. `None`: cancelled or not possible; the status says
+/// why. After success it still says downloading: the installation follows.
+pub fn download(app: &AppHandle) -> Option<Fetched> {
+    let state = shared(app);
+    let mut release = {
+        let mut inner = state.updates.inner();
+        if !matches!(inner.status, UpdateStatus::Available { .. }) {
+            return None;
+        }
+        let release = inner.release.clone().filter(|r| r.info.installable)?;
+        inner.status = UpdateStatus::Downloading {
+            release: release.info.clone(),
+            done_bytes: 0,
+        };
+        state.updates.cancel.store(false, Ordering::SeqCst);
+        release
+    };
+    let version = release.info.version.clone();
+    let at = |end: &str| state.updates.dir.join(format!("yehan_{version}{end}"));
+
+    if let Some((_, patch)) = &release.patch {
+        let path = at(".patch");
+        let useless = match get(app, &release, the_patch, &path) {
+            Ok(()) => match unpack(patch, &path) {
+                Ok(files) => return Some(Fetched::Staged { version, files }),
+                Err(e) => e,
+            },
+            Err(e @ (FetchError::Cancelled | FetchError::Network)) => return not_fetched(app, e),
+            Err(e) => format!("{e:?}"),
+        };
+        tracing::warn!(target: "yehan::update", "patch not usable, taking the installer: {useless}");
+        release = release.without_patch();
+        state.updates.inner().release = Some(release.clone());
+    }
+    let path = at(INSTALLER);
+    match get(app, &release, the_installer, &path) {
+        Ok(()) => Some(Fetched::Installer(path)),
+        Err(e) => not_fetched(app, e),
+    }
+}
+
+fn not_fetched(app: &AppHandle, e: FetchError) -> Option<Fetched> {
+    tracing::info!(target: "yehan::update", "download: {e:?}");
+    let problem = match e {
+        FetchError::Cancelled => None,
+        FetchError::Network => Some("下载没有完成。可以重试，或打开发布页自己下载。"),
+        FetchError::Different => {
             Some("下载到的文件和发布页说的不一样，没有安装。可以重试，或打开发布页看看。")
         }
-        Err(FetchError::Disk) => Some("安装包没有保存成功，请检查磁盘空间后重试。"),
+        FetchError::Disk => Some("安装包没有保存成功，请检查磁盘空间后重试。"),
     };
-    tracing::info!(target: "yehan::update", "download: {:?}", fetched.err());
     offer(app, problem.map(str::to_owned));
     None
 }
@@ -486,7 +653,8 @@ pub fn start(app: AppHandle) {
     let spawned = std::thread::Builder::new()
         .name("yehan-update".into())
         .spawn(move || {
-            // Installers of earlier updates have done their work.
+            crate::finish::tidy();
+            // Downloads of earlier updates have done their work.
             let _ = std::fs::remove_dir_all(&shared(&app).updates.dir);
             std::thread::sleep(FIRST_LOOK);
             while !shared(&app).exiting() {
@@ -571,6 +739,13 @@ mod tests {
 
     const OK: &str = "200 OK";
 
+    fn at(version: &str) -> Me {
+        Me {
+            version: version.to_owned(),
+            program: Some(yehan_patch::sha256(b"MZ old")),
+        }
+    }
+
     fn manifest(content: &[u8]) -> Vec<u8> {
         let file = json!({"name": "yehan_x64-setup.exe", "size": content.len(), "sha256": format!("{:x}", Sha256::digest(content))});
         json!({"version": "1.0.0", "files": [{"name": "LICENSE", "size": 1}, file]})
@@ -610,7 +785,7 @@ mod tests {
 
     #[test]
     fn only_a_newer_version_is_offered() {
-        let of = |tag| look_everywhere(&[release(tag, b"12345", b"12345")], "0.2.0");
+        let of = |tag| look_everywhere(&[release(tag, b"12345", b"12345")], &at("0.2.0"));
         assert_eq!(of("v0.2.0"), Ok(None));
         assert_eq!(of("v0.1.9"), Ok(None));
         assert_eq!(of("nightly"), Err(ODD_ANSWER));
@@ -618,7 +793,9 @@ mod tests {
         let info = &found.info;
         assert_eq!((info.version.as_str(), info.size_bytes), ("0.10.0", 5));
         assert_eq!(info.notes, "第一行\n第二行");
-        assert!(info.installable && found.url.ends_with("/files/yehan_x64-setup.exe"));
+        assert!(info.installable && info.package == UpdatePackage::Full);
+        let installer = found.installer.as_ref().unwrap();
+        assert!(installer.url.ends_with("/files/yehan_x64-setup.exe"));
     }
 
     #[test]
@@ -630,7 +807,7 @@ mod tests {
         let old = || release("v0.1.0", b"12345", b"12345");
         let look = |a: Source, b: Source| {
             let second = b.clone();
-            look_everywhere(&[a, b], "0.2.0").map(|r| r.map(|r| r.source == second))
+            look_everywhere(&[a, b], &at("0.2.0")).map(|r| r.map(|r| r.source == second))
         };
         for first in [silent(), empty(), missing(), broken(), old()] {
             assert_eq!(look(first, new()), Ok(Some(true)));
@@ -658,14 +835,15 @@ mod tests {
                 ]
             })
         };
-        let look = |manifest, current| look_everywhere(&[limited(manifest)], current);
+        let look = |manifest, current| look_everywhere(&[limited(manifest)], &at(current));
         let found = look(manifest(b"12345"), "0.2.0").unwrap().unwrap();
         assert_eq!(
             (found.info.version.as_str(), found.info.size_bytes),
             ("1.0.0", 5)
         );
         assert!(found.info.installable && found.info.notes.is_empty());
-        assert!(found.url.ends_with("/files/v1.0.0/yehan_x64-setup.exe"));
+        let installer = found.installer.as_ref().unwrap();
+        assert!(installer.url.ends_with("/files/v1.0.0/yehan_x64-setup.exe"));
         assert_eq!(look(manifest(b"12345"), "1.0.0"), Ok(None));
         for odd in ["{}", "nothing", r#"{"version":"1.0.0","files":[]}"#] {
             assert_eq!(look(odd.into(), "0.2.0"), Err(NO_ANSWER), "{odd}");
@@ -675,7 +853,7 @@ mod tests {
     #[test]
     fn an_unusual_release_is_left_to_the_browser() {
         let installable = |pages: &dyn Fn(&str) -> Pages| {
-            let found = look_everywhere(&[site(|base| pages(base))], "0.1.0");
+            let found = look_everywhere(&[site(|base| pages(base))], &at("0.1.0"));
             found.unwrap().unwrap().info.installable
         };
         let no_manifest = |base: &str| vec![("/latest", OK, latest(base, "v1.0.0"))];
@@ -702,13 +880,13 @@ mod tests {
     fn a_file_is_kept_only_when_it_is_the_described_one() {
         let dir = std::env::temp_dir().join(format!("yehan 更新 {}", std::process::id()));
         let run = |source: Source, go_on: bool| {
-            let found = look_everywhere(&[source], "0.1.0").unwrap().unwrap();
-            fetch(&found, &dir, &mut |_| go_on)
+            let found = look_everywhere(&[source], &at("0.1.0")).unwrap().unwrap();
+            let path = dir.join("yehan_9.0.0_x64-setup.exe");
+            fetch(&found.installer.unwrap(), &path, &mut |_| go_on).map(|()| path)
         };
         let files = || std::fs::read_dir(&dir).map_or(0, |d| d.count());
         let path = run(release("v9.0.0", b"12345", b"12345"), true).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"12345");
-        assert!(path.ends_with("yehan_9.0.0_x64-setup.exe"));
         std::fs::remove_file(path).unwrap();
 
         let answering = |status: &'static str, content: &'static [u8]| {
@@ -743,14 +921,137 @@ mod tests {
     #[test]
     fn another_page_replaces_only_the_same_file() {
         let first = release("v1.0.0", b"12345", b"12345");
-        let found = look_everywhere(std::slice::from_ref(&first), "0.1.0")
+        let found = look_everywhere(std::slice::from_ref(&first), &at("0.1.0"))
             .unwrap()
             .unwrap();
         let same = release("v1.0.0", b"12345", b"12345");
         let changed = release("v1.0.0", b"54321", b"54321");
-        let other = |list: &[Source]| elsewhere(&found, list, "0.1.0").map(|r| r.source);
+        let other = |list: &[Source]| {
+            elsewhere(&found, the_installer, list, &at("0.1.0")).map(|file| file.url)
+        };
         assert_eq!(other(&[first.clone(), changed.clone()]), None);
-        assert_eq!(other(&[first, silent(), changed, same.clone()]), Some(same));
+        let there = format!("{}yehan_x64-setup.exe", same.downloads);
+        assert_eq!(
+            other(&[first.clone(), silent(), changed, same.clone()]),
+            Some(there)
+        );
+        let patch = elsewhere(&found, the_patch, &[first, same], &at("0.1.0"));
+        assert_eq!(patch, None, "there is none");
+    }
+
+    /// A release with a patch from 0.9.0, and the patch file.
+    fn with_patch(change: impl FnOnce(&mut serde_json::Value)) -> (Vec<u8>, Vec<u8>) {
+        let files = |program: &[u8]| vec![(yehan_patch::PROGRAM.to_owned(), program.to_vec())];
+        let (old, new) = (files(b"MZ old"), files(b"MZ new"));
+        let (patch, data) =
+            yehan_patch::make("yehan_0.9.0-1.0.0.patch", "0.9.0", &old, &new).unwrap();
+        let mut list: serde_json::Value = serde_json::from_slice(&manifest(b"12345")).unwrap();
+        list["patches"] = json!([{"from": "of a later kind"}, patch]);
+        change(&mut list["patches"][1]);
+        (list.to_string().into_bytes(), data)
+    }
+
+    fn latest_with_patch(base: &str) -> Vec<u8> {
+        let mut answer: serde_json::Value =
+            serde_json::from_slice(&latest(base, "v1.0.0")).unwrap();
+        let name = "yehan_0.9.0-1.0.0.patch";
+        let asset = json!({"name": name, "browser_download_url": format!("{base}/files/{name}")});
+        answer["assets"].as_array_mut().unwrap().push(asset);
+        answer.to_string().into_bytes()
+    }
+
+    #[test]
+    fn a_patch_is_preferred_when_it_is_for_this_program() {
+        let (list, data) = with_patch(|_| {});
+        let whole = |list: Vec<u8>, data: Vec<u8>| {
+            site(|base| {
+                vec![
+                    ("/latest", OK, latest_with_patch(base)),
+                    ("/files/build-info.json", OK, list),
+                    ("/files/yehan_0.9.0-1.0.0.patch", OK, data),
+                ]
+            })
+        };
+        let look = |source: Source, me: &Me| look_everywhere(&[source], me).unwrap().unwrap();
+        let found = look(whole(list.clone(), data.clone()), &at("0.9.0"));
+        let size = data.len() as u64;
+        assert_eq!(
+            (found.info.package, found.info.size_bytes),
+            (UpdatePackage::Patch, size)
+        );
+        let (file, patch) = found.patch.clone().unwrap();
+        let path = std::env::temp_dir().join(format!("yehan 补丁 {}", std::process::id()));
+        fetch(&file, &path, &mut |_| true).unwrap();
+        let made = patch.apply(&std::fs::read(&path).unwrap(), |_| Ok(b"MZ old".to_vec()));
+        assert_eq!(made.unwrap()[0].1, b"MZ new");
+        std::fs::remove_file(path).unwrap();
+        let other = [silent(), whole(list.clone(), data.clone())];
+        assert!(elsewhere(&found, the_patch, &other, &at("0.9.0")).is_some());
+
+        // Without it the installer is left.
+        let instead = found.without_patch().info;
+        assert_eq!(
+            (instead.package, instead.size_bytes),
+            (UpdatePackage::FullInstead, 5)
+        );
+
+        // Another version, a changed or unknown program, an odd description, no such file.
+        let changed = Me {
+            program: Some(yehan_patch::sha256(b"MZ changed")),
+            ..at("0.9.0")
+        };
+        let unknown = Me {
+            program: None,
+            ..at("0.9.0")
+        };
+        let odd = with_patch(|p| p["files"][0]["name"] = json!("other.exe")).0;
+        let missing = site(|base| {
+            vec![
+                ("/latest", OK, latest(base, "v1.0.0")),
+                ("/files/build-info.json", OK, list.clone()),
+            ]
+        });
+        let cases = [
+            (whole(list.clone(), data.clone()), at("0.8.0")),
+            (whole(list.clone(), data.clone()), changed),
+            (whole(list.clone(), data.clone()), unknown),
+            (whole(odd, data.clone()), at("0.9.0")),
+            (missing, at("0.9.0")),
+        ];
+        for (i, (source, me)) in cases.into_iter().enumerate() {
+            let info = look(source, &me).info;
+            assert_eq!(
+                (info.package, info.size_bytes),
+                (UpdatePackage::Full, 5),
+                "case {i}"
+            );
+        }
+
+        // From the manifest alone.
+        let limited = site(|_| {
+            vec![
+                ("/latest", "403 rate limit exceeded", b"{}".to_vec()),
+                ("/newest/build-info.json", OK, list),
+            ]
+        });
+        let (file, _) = look(limited, &at("0.9.0")).patch.unwrap();
+        assert!(file.url.ends_with("/files/v1.0.0/yehan_0.9.0-1.0.0.patch"));
+    }
+
+    /// `yehan_patch::INSTALLED` has to follow what the installer puts down.
+    #[test]
+    fn patches_know_every_installed_file() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let resources = config["bundle"]["resources"].as_object().unwrap();
+        let mut installed: Vec<&str> = resources.values().filter_map(|v| v.as_str()).collect();
+        installed.push(yehan_patch::PROGRAM);
+        installed.sort();
+        let mut known = yehan_patch::INSTALLED.to_vec();
+        known.sort();
+        assert_eq!(installed, known);
+        assert_eq!(config["productName"], "夜函");
+        assert_eq!(config["mainBinaryName"], "yehan");
     }
 
     #[test]

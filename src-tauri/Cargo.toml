@@ -27,6 +27,7 @@ yehan-diag.workspace = true
 yehan-platform.workspace = true
 yehan-mpay.workspace = true
 yehan-channels.workspace = true
+yehan-patch.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

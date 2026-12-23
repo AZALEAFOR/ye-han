@@ -10,6 +10,9 @@
 .PARAMETER SkipChecks
   跳过 fmt、clippy、测试和类型检查。版本核对与产物核验始终执行。
 
+.PARAMETER NoPatches
+  不生成补丁。新版的安装包除了换文件还要做别的事时使用，例如多装了文件或改了注册表。
+
 .PARAMETER Force
   允许替换已存在的 release\<版本>\。旧目录在新产物全部就绪后才被替换。
 
@@ -19,6 +22,7 @@
 [CmdletBinding()]
 param(
     [switch]$SkipChecks,
+    [switch]$NoPatches,
     [switch]$Force
 )
 
@@ -27,6 +31,10 @@ $ErrorActionPreference = 'Stop'
 
 $RustToolchain = '1.100.1-x86_64-pc-windows-msvc'
 $Root = Split-Path -Parent $PSScriptRoot
+# Versions before it cannot use patches.
+$FirstPatchable = [version]'0.1.5'
+# Each patch takes about half a minute and one more file to upload.
+$PatchedVersions = 3
 $Utf8 = New-Object System.Text.UTF8Encoding($false)
 
 function Write-Step([string]$Text) {
@@ -52,6 +60,19 @@ function Get-Native([string]$Exe, [string[]]$Arguments) {
 
 function Read-Json([string]$Path) {
     return [System.IO.File]::ReadAllText($Path, $Utf8) | ConvertFrom-Json
+}
+
+# The newest release folders the new version can be patched from.
+function Get-OlderReleases([string]$Dir, [string]$Version) {
+    $older = @(Get-ChildItem -LiteralPath $Dir -Directory |
+            Where-Object { $_.Name -match '^\d+\.\d+\.\d+$' } |
+            Where-Object { [version]$_.Name -ge $FirstPatchable -and [version]$_.Name -lt [version]$Version } |
+            Sort-Object { [version]$_.Name } -Descending | Select-Object -First $PatchedVersions)
+    foreach ($o in $older) {
+        $info = Read-Json (Join-Path $o.FullName 'build-info.json')
+        if ($info.dirty -or $info.checksSkipped) { throw "release\$($o.Name) 不是正式构建，不能用来做补丁。" }
+        $o.FullName
+    }
 }
 
 # The updater inside the app only accepts installers whose product name is 夜函.
@@ -159,6 +180,19 @@ function Invoke-Release {
         Copy-Item -LiteralPath (Join-Path $Root 'LICENSE') -Destination $staging
         Copy-Item -LiteralPath (Join-Path $Root 'docs\THIRD-PARTY-NOTICES.md') -Destination $staging
 
+        $patches = @()
+        $older = @(if (-not $NoPatches) { Get-OlderReleases $releaseDir $version })
+        if ($older.Count) {
+            Write-Step "生成补丁（$(($older | Split-Path -Leaf) -join '、')，约半分钟）"
+            Invoke-Native 'cargo.exe' @('build', '--release', '--locked', '-p', 'yehan-patch', '--bin', 'make-patch')
+            $made = Get-Native (Join-Path $targetDir 'release\make-patch.exe') (@($staging, $version) + $older)
+            # Two steps: Windows PowerShell passes a JSON list on as one object.
+            $patches = ConvertFrom-Json $made
+            $patches = @($patches | ForEach-Object { $_ })
+            if ($patches.Count -ne $older.Count) { throw '补丁数量不符。' }
+        }
+        else { Write-Host '没有可以做补丁的旧版本，或指定了 -NoPatches。' }
+
         $files = @(Get-ChildItem -LiteralPath $staging -File | Sort-Object Name | ForEach-Object {
                 [ordered]@{
                     name   = $_.Name
@@ -181,9 +215,10 @@ function Invoke-Release {
                 tauri = Get-Native 'npm.cmd' @('run', '--silent', 'tauri', '--', '--version')
             }
             files         = $files
+            patches       = $patches
         }
         $infoPath = Join-Path $staging 'build-info.json'
-        [System.IO.File]::WriteAllText($infoPath, (($info | ConvertTo-Json -Depth 5) + "`n"), $Utf8)
+        [System.IO.File]::WriteAllText($infoPath, (($info | ConvertTo-Json -Depth 8) + "`n"), $Utf8)
 
         $sums = @($files | ForEach-Object { "$($_.sha256) *$($_.name)" })
         $sums += "$((Get-FileHash -LiteralPath $infoPath -Algorithm SHA256).Hash.ToLowerInvariant()) *build-info.json"

@@ -1,0 +1,24 @@
+[package]
+name = "yehan-patch"
+description = "夜函 small updates: makes and applies the patches between two versions."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+publish = false
+
+# Developers only: scripts/release.ps1 makes the patches of a release with it.
+[[bin]]
+name = "make-patch"
+path = "src/bin/make-patch.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+sha2 = "0.10"
+
+[target.'cfg(windows)'.dependencies.windows-sys]
+version = "0.61"
+features = ["Win32_Foundation", "Win32_System_LibraryLoader"]

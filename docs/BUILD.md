@@ -56,11 +56,12 @@ npm.cmd run tauri -- dev
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\release.ps1
 ```
 
-脚本依次执行：核对版本号 → 第 3 节的全部检查 → 重新生成 `docs\THIRD-PARTY-NOTICES.md` → Tauri 构建 → 核验产物（产品名与版本信息、EXE 为 GUI 子系统）→ 收集到 `release\<版本>\`。PATH 中没有 cargo 时自动使用第 1 节的便携工具链，无需先设置 PATH。任何一步失败都会以非零退出码结束，不留下不完整的版本目录。Windows PowerShell 5.1 与 PowerShell 7（`pwsh`）均可运行。
+脚本依次执行：核对版本号 → 第 3 节的全部检查 → 重新生成 `docs\THIRD-PARTY-NOTICES.md` → Tauri 构建 → 核验产物（产品名与版本信息、EXE 为 GUI 子系统）→ 生成补丁 → 收集到 `release\<版本>\`。PATH 中没有 cargo 时自动使用第 1 节的便携工具链，无需先设置 PATH。任何一步失败都会以非零退出码结束，不留下不完整的版本目录。Windows PowerShell 5.1 与 PowerShell 7（`pwsh`）均可运行。
 
 | 参数 | 作用 |
 |---|---|
 | `-SkipChecks` | 跳过格式、静态检查与测试，仅用于试构建；`build-info.json` 会记录 `checksSkipped` |
+| `-NoPatches` | 不生成补丁。新版安装包除了换文件还要做别的事时使用，见 [RELEASE.md](RELEASE.md) 第 2 节 |
 | `-Force` | 替换已存在的 `release\<版本>\`；默认拒绝覆盖 |
 
 首次构建时 Tauri 会联网下载 NSIS 与 WebView2 引导程序。

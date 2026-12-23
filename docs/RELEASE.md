@@ -30,14 +30,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\release.ps1
 
 3. 若 `docs\THIRD-PARTY-NOTICES.md` 因依赖变化而更新，提交后用 `-Force` 重新运行，使提交号与内容一致。
 4. 手工编写 `release\<版本>\NOTES.md`：新增、修复、已知问题、数据库版本。
-5. 在 Gitee 和 GitHub 各建一个发布，标签都是 `v<版本>`，说明用 `NOTES.md` 的内容（夜函里按纯文本显示，前 2000 字）。GitHub 发布后要过一会儿，“最新版”地址才指向新版本。两边都上传同一批文件：`yehan_<版本>_x64-setup.exe`、`build-info.json`、`SHA256SUMS.txt`、`LICENSE`、`THIRD-PARTY-NOTICES.md`。
+5. 在 Gitee 和 GitHub 各建一个发布，标签都是 `v<版本>`，说明用 `NOTES.md` 的内容（夜函里按纯文本显示，前 2000 字）。GitHub 发布后要过一会儿，“最新版”地址才指向新版本。两边都上传同一批文件：`yehan_<版本>_x64-setup.exe`、`build-info.json`、`SHA256SUMS.txt`、`LICENSE`、`THIRD-PARTY-NOTICES.md`，以及全部 `*.patch`。
 
 夜函的自动更新依赖第 5 步，注意：
 
 - 两个地址写在根 `Cargo.toml` 的 `homepage`（Gitee，优先）和 `repository`（GitHub，备用）。改地址要出新版本，旧版本仍会去旧地址。
 - GitHub 的查询接口对同一网络每小时只答 60 次。被拒绝时，夜函改读 `releases/latest/download/build-info.json`，这时标签必须正好是 `v<版本>`，更新说明显示不出来。
 - 少了 `build-info.json`，夜函无法核对文件，只会让玩家自己打开发布页。
-- 两边的安装包必须是同一个文件。一边下载失败时，夜函只在校验值相同时才改用另一边。
+- 少传了补丁不会出错，玩家会改为下载完整安装包。
+- 两边的安装包必须是同一个文件，补丁也一样。一边下载失败时，夜函只在校验值相同时才改用另一边。
 - 测试版用 `0.2.0-beta` 这类标签不会被提供，但也不要让它成为“最新发布”，否则夜函会报看不懂。
 
 `release\<版本>\` 的内容：
@@ -47,9 +48,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\release.ps1
 | `yehan_<版本>_x64-setup.exe` | NSIS 安装包（当前用户安装，内嵌 WebView2 官方引导程序） |
 | `yehan.exe` | 免安装 EXE，可直接双击（需本机已有 WebView2） |
 | `LICENSE`、`THIRD-PARTY-NOTICES.md` | GPL-3.0 全文与第三方声明，分发时须一并提供 |
-| `build-info.json` | 版本、Git 提交、是否含未提交改动、工具链版本、构建时间、每个文件的大小和 SHA-256。自动更新用它核对安装包 |
+| `yehan_<旧版本>-<版本>.patch` | 从旧版本更新用的补丁，每个一两 MB |
+| `build-info.json` | 版本、Git 提交、是否含未提交改动、工具链版本、构建时间、每个文件的大小和 SHA-256、每个补丁适用的版本和文件。自动更新用它核对下载的文件 |
 | `SHA256SUMS.txt` | 上述文件的 SHA-256 |
 | `NOTES.md` | 版本说明（手工编写，不在校验文件内） |
+
+**补丁。** 脚本为最近 3 个版本（0.1.5 及以后）各生成一个补丁，用的是 `release\` 里那几个版本的文件，所以这些目录要留着，内容不能改；脚本会先按各自的 `build-info.json` 核对。补丁只替换 `yehan.exe`、`LICENSE.txt`、`THIRD-PARTY-NOTICES.md`，并改正系统里登记的版本号，不会执行安装包里的其他步骤。所以：
+
+- 安装包要多装文件时，先改 `crates/yehan-patch/src/lib.rs` 的 `INSTALLED`（有测试对照 `tauri.conf.json`）。旧版夜函不认识新文件名，会自动改用完整安装包。
+- `src-tauri/installer/hooks.nsh` 新增了安装时必须做的事，这一版就用 `-NoPatches` 发布。
+- `src-tauri/src/finish.rs` 里的 `--updated` 参数和信号名不能改：旧版靠它们确认新版已经打开。改了的话，旧版会以为新版打不开而换回去。
 
 对外分发 EXE 或安装包时，GPL-3.0 要求同时提供对应版本的完整源代码。
 
@@ -68,13 +76,22 @@ Get-Content -Encoding UTF8 SHA256SUMS.txt | ForEach-Object {
 
 **自动检查。** 夜函启动几秒后查看发布页，之后每天一次：先 Gitee，查不到新版本或连不上再看 GitHub。有新版本时窗口右上角出现「新版本 x.y.z」，点开是「设置 → 更新」。查不到不会打扰玩家。只读取发布页，不上传任何内容。可以在设置里关掉，也可以点「检查更新」手动查。
 
-**下载并安装。** 玩家点了才下载。下载后核对大小和 SHA-256，不一致就删掉不装。Gitee 下载失败时自动改用 GitHub 上的同一个文件。
+**下载并安装。** 玩家点了才下载。有适合本机程序的补丁就下载补丁，否则下载完整安装包。下载后核对大小和 SHA-256，不一致就删掉不装。Gitee 下载失败时自动改用 GitHub 上的同一个文件。
+
+**用补丁更新**（0.1.5 起）：
+
+1. 只有本机 `yehan.exe` 的 SHA-256 与补丁要求的完全一致才使用。免安装的 `yehan.exe` 与安装后的文件差 3 个字节，也用不了补丁。
+2. 用 Windows 自带的差分功能（`msdelta.dll`）在内存里还原出新文件，核对 SHA-256 后写成旁边的 `*.new`。
+3. 检查有没有账号正在登录、备份数据、结束辅助进程，与下面的第 1、3、4 步相同。
+4. 启动收尾进程（`--finish-update`），夜函退出。收尾进程把旧文件改名为 `*.old`，换上新文件，启动新版。
+5. 新版界面正常显示后通知收尾进程，更新完成，`*.old` 随即删除。新版在 60 秒内退出或没有反应，就结束它、换回旧文件、重新打开旧版并说明情况。
+6. 第 1、2 步有任何一项不成，自动改为下载完整安装包。
 
 这里的校验只能发现下载损坏，不能证明发布者身份：安装包没有代码签名，发布账号被盗时挡不住。请给两个平台的账号都开启两步验证。
 
 **自己选安装包。** 先按第 2 节核对 `SHA256SUMS.txt`，再在「设置 → 更新」点「选择安装包」。
 
-两种方式之后都一样，夜函会依次：
+用完整安装包更新时，夜函会依次：
 
 1. 检查有没有账号正在登录。有就拒绝，等它进入游戏后再更新。
 2. 检查文件是不是夜函的安装包。免安装的 `yehan.exe` 和其他程序会被拒绝。这里只看文件类型和产品名，不能代替核对校验值。

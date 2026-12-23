@@ -736,9 +736,23 @@ pub struct ReleaseInfo {
     pub version: String,
     /// Plain text written by the publisher; empty when there is none.
     pub notes: String,
+    /// Of what will be downloaded.
     pub size_bytes: u64,
+    pub package: UpdatePackage,
     /// `false`: nothing to install from here, only the page can be opened.
     pub installable: bool,
+}
+
+/// How a newer version gets here.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdatePackage {
+    /// Only what has changed since this version.
+    Patch,
+    /// The whole installer.
+    Full,
+    /// The whole installer, because the patch did not fit.
+    FullInstead,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]

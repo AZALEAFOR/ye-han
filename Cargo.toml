@@ -7,13 +7,14 @@ members = [
   "crates/yehan-platform",
   "crates/yehan-mpay",
   "crates/yehan-channels",
+  "crates/yehan-patch",
   "src-tauri",
 ]
 # Stand-alone QA tools have their own workspaces.
 exclude = ["tools"]
 
 [workspace.package]
-version = "0.1.4"
+version = "0.1.5"
 edition = "2021"
 license = "GPL-3.0-or-later"
 # 夜函 looks for new versions on both, `homepage` first (src-tauri/src/update.rs).
@@ -31,6 +32,7 @@ yehan-diag = { path = "crates/yehan-diag" }
 yehan-platform = { path = "crates/yehan-platform" }
 yehan-mpay = { path = "crates/yehan-mpay" }
 yehan-channels = { path = "crates/yehan-channels" }
+yehan-patch = { path = "crates/yehan-patch" }
 
 [profile.release]
 codegen-units = 1
