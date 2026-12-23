@@ -16,5 +16,7 @@ fn main() {
     // HEAD only names the branch; the reflog changes with every commit on it.
     println!("cargo:rerun-if-changed=../.git/HEAD");
     println!("cargo:rerun-if-changed=../.git/logs/HEAD");
+    // Embedded in the program; tauri-build does not watch them.
+    println!("cargo:rerun-if-changed=icons");
     tauri_build::build()
 }

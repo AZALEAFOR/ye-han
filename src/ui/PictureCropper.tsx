@@ -184,6 +184,7 @@ export function PictureCropper({
           }}
         />
         {over}
+        {shape === "card" && <div className="cropper__band" aria-hidden="true" />}
       </div>
       <div className="cropper__zoom">
         <label htmlFor={zoomId}>缩放</label>
@@ -201,7 +202,7 @@ export function PictureCropper({
           }}
         />
       </div>
-      <p className="cropper__hint">拖动图片调整位置。图片只保存在本机。</p>
+      <p className="cropper__hint">拖动图片调整位置。{shape === "card" && "主页只显示两条虚线之间的部分。"}图片只保存在本机。</p>
       <div className="form__foot">
         {tools && <div className="cropper__tools">{tools}</div>}
         <button type="button" className="quiet quiet--lg" onClick={onClose}>

@@ -3,8 +3,9 @@
 //! - single instance (plugin registered FIRST in `lib.rs` via
 //!   [`register_single_instance`]): a second launch only restores + focuses the
 //!   existing main window.
-//! - tray icon with menu 「打开夜函」「退出」; left click / double click restores the
-//!   window. If tray creation fails, the window stays visible and close always exits.
+//! - tray icon with menu 「打开夜函」, the first accounts (choosing one signs it in) and
+//!   「退出」; left click / double click restores the window. If tray creation fails, the
+//!   window stays visible and close always exits.
 //! - close request: `close_to_tray && tray_ok` → hide to tray; otherwise quit.
 //! - the main window starts hidden (`visible:false`) and is shown when the UI
 //!   calls `ui_ready`, or after a 2.5 s safety timeout, whichever comes first.
@@ -19,14 +20,17 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use tauri::image::Image;
-use tauri::menu::{Menu, MenuItem};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::window::Color;
 use tauri::{
     App, AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, Runtime, Url,
-    WebviewWindow, WebviewWindowBuilder, WindowEvent,
+    WebviewWindow, WebviewWindowBuilder, WindowEvent, Wry,
 };
+use yehan_core::contract::{ProfileId, ThemePref};
 use yehan_platform::WebViewFailure;
+
+use crate::{commands, runtime};
 
 /// Label of the main window in `tauri.conf.json`.
 pub const MAIN_WINDOW: &str = "main";
@@ -48,6 +52,10 @@ const CRASH_SPAN: Duration = Duration::from_secs(120);
 
 const MENU_OPEN: &str = "yehan-open";
 const MENU_QUIT: &str = "yehan-quit";
+/// Followed by the id of the account.
+const MENU_LOGIN: &str = "yehan-login:";
+/// As many accounts as the tray menu offers.
+pub const TRAY_ACCOUNTS: usize = 5;
 
 /// Managed desktop state.
 #[derive(Default)]
@@ -56,8 +64,12 @@ pub struct DesktopPrefs {
     pub close_to_tray: AtomicBool,
     /// A tray icon was created successfully.
     pub tray_ok: AtomicBool,
-    /// User setting `ThemePref::Light`.
+    /// The window is to be light, see `is_light`.
     light: AtomicBool,
+    /// The accounts in the tray menu, with the text of their items.
+    tray_accounts: Mutex<Vec<(ProfileId, String)>>,
+    /// The present menu and the one before it, which may still be open.
+    tray_menus: Mutex<[Option<Menu<Wry>>; 2]>,
     /// The main window has been shown at least once.
     shown: AtomicBool,
     /// Last state reported to the WebView (`true` = not visible).
@@ -252,6 +264,8 @@ fn create_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         }
         // Minimise and restore arrive as size changes.
         WindowEvent::Resized(_) => sync_visibility(&h),
+        // The page hears of it by itself.
+        WindowEvent::ThemeChanged(_) => runtime::apply_theme(&h),
         _ => {}
     });
     Ok(())
@@ -346,10 +360,63 @@ fn sync_visibility<R: Runtime>(app: &AppHandle<R>) {
     });
 }
 
-fn build_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
-    let open = MenuItem::with_id(app, MENU_OPEN, "打开夜函", true, None::<&str>)?;
-    let quit_item = MenuItem::with_id(app, MENU_QUIT, "退出", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &quit_item])?;
+fn tray_menu(app: &AppHandle, accounts: &[(ProfileId, String)]) -> tauri::Result<Menu<Wry>> {
+    let item = |id: &str, text: &str| MenuItem::with_id(app, id, text, true, None::<&str>);
+    let menu = Menu::with_items(app, &[&item(MENU_OPEN, "打开夜函")?])?;
+    if !accounts.is_empty() {
+        menu.append(&PredefinedMenuItem::separator(app)?)?;
+        for (id, text) in accounts {
+            // A single & would underline the next letter.
+            menu.append(&item(
+                &format!("{MENU_LOGIN}{id}"),
+                &text.replace('&', "&&"),
+            )?)?;
+        }
+        menu.append(&PredefinedMenuItem::separator(app)?)?;
+    }
+    menu.append(&item(MENU_QUIT, "退出")?)?;
+    Ok(menu)
+}
+
+/// Offer these accounts in the tray menu, each with the text of its item.
+pub fn set_tray_accounts(app: &AppHandle, accounts: Vec<(ProfileId, String)>) {
+    let Some(p) = prefs(app) else { return };
+    {
+        let mut shown = p
+            .tray_accounts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if *shown == accounts {
+            return;
+        }
+        *shown = accounts;
+    }
+    let h = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let (Some(p), Some(tray)) = (prefs(&h), h.tray_by_id(TRAY_ID)) else {
+            return;
+        };
+        let accounts = p
+            .tray_accounts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let changed = tray_menu(&h, &accounts).and_then(|menu| {
+            tray.set_menu(Some(menu.clone()))?;
+            Ok(menu)
+        });
+        match changed {
+            Ok(menu) => {
+                let mut menus = p.tray_menus.lock().unwrap_or_else(PoisonError::into_inner);
+                *menus = [Some(menu), menus[0].take()];
+            }
+            Err(e) => tracing::warn!("托盘菜单没有更新：{e}"),
+        }
+    });
+}
+
+fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+    let menu = tray_menu(app, &[])?;
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
         .tooltip("夜函")
         .menu(&menu)
@@ -357,7 +424,11 @@ fn build_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id().as_ref() {
             MENU_OPEN => reveal_main(app),
             MENU_QUIT => quit(app),
-            _ => {}
+            other => {
+                if let Some(id) = other.strip_prefix(MENU_LOGIN) {
+                    commands::login_from_tray(app, id.to_owned());
+                }
+            }
         })
         .on_tray_icon_event(|tray, event| match event {
             TrayIconEvent::Click {
@@ -452,6 +523,12 @@ pub fn tray_available<R: Runtime>(app: &AppHandle<R>) -> bool {
         && app.tray_by_id(TRAY_ID).is_some()
 }
 
+/// Is the main window on the screen, not in the tray or minimised?
+pub fn on_screen<R: Runtime>(app: &AppHandle<R>) -> bool {
+    main_window(app)
+        .is_some_and(|w| w.is_visible().unwrap_or(true) && !w.is_minimized().unwrap_or(false))
+}
+
 /// Mark the UI as painted: shows the window the first time (idempotent).
 pub fn ui_ready<R: Runtime>(app: &AppHandle<R>) {
     show_first_time(app);
@@ -473,7 +550,16 @@ fn ground<R: Runtime>(app: &AppHandle<R>, dark: Option<Color>) -> Option<Color> 
     }
 }
 
-/// Apply the user's `ThemePref` to the window; the page colours itself.
+/// Are 夜函's own windows light with this setting?
+pub fn is_light(theme: ThemePref) -> bool {
+    match theme {
+        ThemePref::Dark => false,
+        ThemePref::Light => true,
+        ThemePref::System => yehan_platform::system_light(),
+    }
+}
+
+/// Apply the outcome of `is_light` to the window; the page colours itself.
 pub fn set_light<R: Runtime>(app: &AppHandle<R>, on: bool) {
     let changed = prefs(app).is_some_and(|p| p.light.swap(on, Ordering::SeqCst) != on);
     let (true, Some(win)) = (changed, main_window(app)) else {

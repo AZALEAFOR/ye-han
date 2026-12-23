@@ -7,9 +7,9 @@ import dayMap from "../assets/art/day-cathedral-map.png";
 import dayPlate from "../assets/art/day-cathedral.webp";
 import nightMap from "../assets/art/night-manor-map.png";
 import nightPlate from "../assets/art/night-manor.webp";
-import type { ThemePref } from "../bridge/types";
 import { createScene, type Scene } from "./art/scene";
 import { rootUnit } from "./scale";
+import type { Theme } from "./theme";
 
 const COMPACT = "(max-width: 699px), (max-height: 439px)";
 
@@ -22,7 +22,7 @@ function geometry() {
 }
 
 /** `theme` is null until it is known: nothing is painted before. */
-export function Art({ theme }: { theme: ThemePref | null }) {
+export function Art({ theme }: { theme: Theme | null }) {
   const day = theme === "light";
   const plate = day ? dayPlate : nightPlate;
   const host = useRef<HTMLDivElement>(null);

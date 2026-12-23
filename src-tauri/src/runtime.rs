@@ -94,6 +94,8 @@ pub struct Core {
     pub saved_clients: Vec<RunningClient>,
     /// Entries that needed the user when the state was last published.
     known_stuck: Vec<RequestId>,
+    /// An entry begun in the tray menu that has not got to the game yet.
+    pub from_tray: Option<RequestId>,
 }
 
 impl Core {
@@ -226,20 +228,43 @@ fn newly_stuck(core: &mut Core) -> bool {
     core.known_stuck.iter().any(|id| !known.contains(id))
 }
 
+/// Has the entry begun in the tray menu failed? Asked once; whoever began it there does not
+/// see the window that says why.
+pub fn tray_entry_failed(core: &mut Core) -> bool {
+    let Some(id) = core.from_tray else {
+        return false;
+    };
+    let phase = core.flow.phase_of(id);
+    if !matches!(
+        phase,
+        Some(LoginPhase::Preparing | LoginPhase::SigningIn | LoginPhase::StartingGame)
+    ) {
+        core.from_tray = None;
+    }
+    phase == Some(LoginPhase::Failed)
+}
+
 /// Emit the snapshot if it changed and apply the side effects of changes.
 pub fn publish(app: &AppHandle) -> AppSnapshot {
     let state = shared(app);
-    let (snap, changed, hide, unsaved, stuck) = {
+    let (snap, changed, hide, unsaved, stuck, explain) = {
         let mut core = state.core();
         let snap = refresh_snapshot(&mut core);
         let (changed, arrived) = mark_published(&mut core, &snap);
         let unsaved = entry::to_remember(&snap.games) != core.saved_clients;
         let hide = arrived && core.settings.tray_after_launch;
         let stuck = newly_stuck(&mut core);
-        (snap, changed, hide, unsaved, stuck)
+        let explain = tray_entry_failed(&mut core);
+        (snap, changed, hide, unsaved, stuck, explain)
     };
     if unsaved {
-        on_worker(app, entry::remember);
+        on_worker(app, |app| {
+            entry::remember(app);
+            refresh_tray(app);
+        });
+    }
+    if explain && !desktop::on_screen(app) {
+        desktop::reveal_main(app);
     }
     if stuck {
         desktop::call_attention(app);
@@ -262,7 +287,35 @@ pub fn emit_profiles(app: &AppHandle) {
     match list {
         Ok(list) => {
             let _ = app.emit(EV_PROFILES, &list);
+            desktop::set_tray_accounts(app, tray_accounts(app, list));
         }
+        Err(e) => tracing::warn!(target: "yehan::runtime", "list profiles failed: {e}"),
+    }
+}
+
+/// The first accounts of the list as the tray menu words them.
+fn tray_accounts(app: &AppHandle, list: Vec<Profile>) -> Vec<(ProfileId, String)> {
+    let state = shared(app);
+    let core = state.core();
+    list.into_iter()
+        .take(desktop::TRAY_ACCOUNTS)
+        .map(|p| {
+            let text = if core.flow.plays(&p.id) {
+                format!("切到 {}（游戏中）", p.remark)
+            } else {
+                let server = p.provider().and_then(providers::find);
+                let server = server.map_or_else(String::new, |s| s.display_name);
+                format!("登录 {}（{server}）", p.remark)
+            };
+            (p.id, text)
+        })
+        .collect()
+}
+
+fn refresh_tray(app: &AppHandle) {
+    let list = shared(app).store().list_profiles();
+    match list {
+        Ok(list) => desktop::set_tray_accounts(app, tray_accounts(app, list)),
         Err(e) => tracing::warn!(target: "yehan::runtime", "list profiles failed: {e}"),
     }
 }
@@ -535,21 +588,26 @@ fn retarget_monitor(app: &AppHandle, exe: Option<PathBuf>, observe: bool) -> Opt
     Some(waiter)
 }
 
+/// Colour the window as the settings, and with `ThemePref::System` Windows, say.
+pub fn apply_theme(app: &AppHandle) {
+    let theme = shared(app).core().settings.theme;
+    desktop::set_light(app, desktop::is_light(theme));
+}
+
 /// Re-apply settings that affect running services.
 pub fn settings_changed(app: &AppHandle) {
-    let (close_to_tray, light, exe, observe, detected) = {
+    let (close_to_tray, exe, observe, detected) = {
         let state = shared(app);
         let core = state.core();
         (
             core.settings.close_behavior == CloseBehavior::Tray,
-            core.settings.theme == ThemePref::Light,
             monitor_target(&core.install),
             core.settings.observe_client_log,
             core.install_detected,
         )
     };
     desktop::set_close_to_tray(app, close_to_tray);
-    desktop::set_light(app, light);
+    apply_theme(app);
     feed_bg(app, FlowInput::LogObserved(observe));
     if detected {
         retarget_monitor(app, exe, observe);
@@ -679,6 +737,7 @@ fn init(app: &mut tauri::App) -> Result<(), String> {
         published_login: (None, LoginPhase::Idle),
         saved_clients,
         known_stuck: Vec::new(),
+        from_tray: None,
     };
     let updates = crate::update::Updates::new(&paths.data_dir);
     app.manage(Shared {
@@ -694,7 +753,7 @@ fn init(app: &mut tauri::App) -> Result<(), String> {
         updates,
     });
     desktop::set_close_to_tray(app.handle(), settings.close_behavior == CloseBehavior::Tray);
-    desktop::set_light(app.handle(), settings.theme == ThemePref::Light);
+    apply_theme(app.handle());
     Ok(())
 }
 
@@ -760,6 +819,7 @@ fn setup(app: &mut tauri::App) -> Result<(), String> {
     })?;
     let handle = app.handle().clone();
     redetect(handle.clone());
+    refresh_tray(&handle);
     start_ticker(handle.clone());
     crate::update::start(handle);
     Ok(())
@@ -827,6 +887,7 @@ pub fn run_app() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use yehan_core::flow::EntryEvent;
 
     fn report(status: InstallStatus) -> InstallationReport {
         InstallationReport {
@@ -852,6 +913,7 @@ mod tests {
             published_login: (None, LoginPhase::Idle),
             saved_clients: Vec::new(),
             known_stuck: Vec::new(),
+            from_tray: None,
         }
     }
 
@@ -875,6 +937,45 @@ mod tests {
             (InstallStatus::Running, "游戏运行中")
         );
         assert_eq!(tell(ClientEvent::Gone { pid: 5 }).0, InstallStatus::Ready);
+    }
+
+    #[test]
+    fn a_failure_is_shown_to_whoever_began_in_the_tray() {
+        let begin = |status, network_check| {
+            let mut c = core();
+            c.set_selection(Selection::default());
+            let install = FlowInput::InstallChanged(report(status));
+            c.flow.handle(install, now_ms());
+            c.flow.handle(FlowInput::Begin { network_check }, now_ms());
+            c.from_tray = c.flow.login().request_id;
+            assert!(c.from_tray.is_some());
+            c
+        };
+        let mut c = begin(InstallStatus::Missing, true);
+        assert!(tray_entry_failed(&mut c));
+        assert!(!tray_entry_failed(&mut c), "once");
+
+        let mut c = begin(InstallStatus::Ready, true);
+        assert!(!tray_entry_failed(&mut c));
+        let request_id = c.from_tray.unwrap();
+        let state = NetworkState::Offline;
+        c.flow
+            .handle(FlowInput::NetworkProbed { request_id, state }, now_ms());
+        assert!(tray_entry_failed(&mut c));
+
+        // Once in the game, nothing opens the window over it.
+        let mut c = begin(InstallStatus::Ready, false);
+        let request_id = c.from_tray.unwrap();
+        let mut tell = |event| {
+            c.flow
+                .handle(FlowInput::Entry { request_id, event }, now_ms());
+            assert!(!tray_entry_failed(&mut c));
+            c.from_tray
+        };
+        assert!(tell(EntryEvent::SignInShown).is_some());
+        assert!(tell(EntryEvent::SignedIn).is_some());
+        assert!(tell(EntryEvent::GameStarted { pid: 5 }).is_some());
+        assert_eq!(tell(EntryEvent::HandedOver { pid: 5 }), None);
     }
 
     #[test]

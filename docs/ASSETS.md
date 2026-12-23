@@ -10,7 +10,7 @@
 | 信纸纹理 | `src/assets/art/parchment.webp` | 同一脚本从设计稿主按钮提取纸面，去掉文字、箭头与线框后补纹 |
 | 徽章、罗盘、羽毛、火漆信封、渠道印记 | `src/ui/icons/Brass.tsx`、`src/ui/icons/engraving/` | 原创矢量，参照 `02-components.png` 的雕版风格。渠道只用文字印记，不使用任何第三方商标图形 |
 | 线性图标 | `src/ui/icons/Icon.tsx` | 原创矢量 |
-| 应用图标（0.1.2 起） | `scripts/assets/app-icon.png` → `src-tauri/icons/` | 项目作者用图像生成工具制作。`npm run icon`（`scripts/build-icon.py`，需要 pillow、numpy）裁边、居中，逐个尺寸缩小和锐化 |
+| 应用图标（0.1.3 起） | `scripts/assets/app-icon.png`、`scripts/assets/app-icon/` → `src-tauri/icons/` | 项目作者用图像生成工具制作，并从原图直接等比缩小成各个尺寸，没有重绘。`npm run icon`（`scripts/build-icon.py`，需要 pillow、numpy）只把这些尺寸放到位、合成 `icon.ico`，不改像素 |
 | 旧应用图标（0.1.1 及以前） | `scripts/assets/app-icon.svg` | 原创矢量，已不使用。`scripts/build-icon.mjs` 可渲染成 PNG |
 | 安装向导画面 | `src-tauri/installer/*.bmp` | `scripts/build-installer-art.py` 从夜景插画裁切 |
 | 宋体 | `src/assets/fonts/yehan-serif-*.woff2` | Noto Serif SC（思源宋体），SIL OFL 1.1，`npm run fonts` 子集化。许可全文在同目录 |

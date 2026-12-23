@@ -129,7 +129,7 @@ export interface ProfileCard {
   image: string;
 }
 
-export type ThemePref = "dark" | "light";
+export type ThemePref = "dark" | "light" | "system";
 export type MotionPref = "system" | "reduced" | "full";
 
 export interface Settings {
@@ -289,6 +289,18 @@ export interface BackupInfo {
   created_at: Millis;
   schema_version: number;
   size_bytes: number;
+}
+
+export interface ExportResult {
+  path: string;
+  accounts: number;
+}
+
+/** `skipped`: already here. `unreadable`: damaged or only known to a newer 夜函. */
+export interface ImportResult {
+  added: number;
+  skipped: number;
+  unreadable: number;
 }
 
 export interface AppInfo {

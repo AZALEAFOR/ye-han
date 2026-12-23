@@ -126,6 +126,11 @@ export const INSTALL_ISSUE: Record<InstallIssue, string> = {
   not_game_folder: "这不是第五人格的安装目录",
 };
 
+/** 20261223 */
+export function formatDay(ms: number): string {
+  return formatTime(ms).slice(0, 10).replaceAll("-", "");
+}
+
 export function formatTime(ms: number): string {
   const d = new Date(ms);
   const pad = (n: number) => String(n).padStart(2, "0");

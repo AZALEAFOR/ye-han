@@ -1,7 +1,7 @@
 // Settings center (gear): a full-height sheet with calm sections.
 import { useEffect, useId, useRef, useState } from "react";
 import { api } from "../bridge/api";
-import type { AppInfo, BackupInfo, InstallationReport, Settings, SettingsPatch, UpdateStatus } from "../bridge/types";
+import type { AppInfo, BackupInfo, ImportResult, InstallationReport, Settings, SettingsPatch, UpdateStatus } from "../bridge/types";
 import { reportError, useController } from "../state/controller";
 import { showToast } from "../state/toasts";
 import { Segmented, Switch } from "./controls";
@@ -9,10 +9,17 @@ import { Icon } from "./icons/Icon";
 import { LogoMark } from "./icons/Brass";
 import { Overlay } from "./Overlay";
 import { SERIF } from "./serif";
-import { INSTALL_ISSUE, INSTALL_SOURCE, INSTALL_STATUS, formatBytes, formatTime } from "./text";
+import { INSTALL_ISSUE, INSTALL_SOURCE, INSTALL_STATUS, formatBytes, formatDay, formatTime } from "./text";
 import { UpdateSection } from "./UpdateSection";
 
 export type SettingsSection = "game" | "data" | "update" | null;
+
+function importOutcome({ added, skipped, unreadable }: ImportResult) {
+  const parts = [added ? `已导入 ${added} 个账号` : "没有导入新账号"];
+  if (skipped) parts.push(`${skipped} 个已经有了，没有改动`);
+  if (unreadable) parts.push(`${unreadable} 个读不出来`);
+  return { text: `${parts.join("，")}。`, tone: unreadable || !added ? ("warn" as const) : ("ok" as const), ttl: 6000 };
+}
 
 /** Inside the sheet, so that it runs once the sections are there. */
 function ScrollTo({ section, settled }: { section: SettingsSection; settled: boolean }) {
@@ -201,6 +208,7 @@ export function SettingsSheet({
             options={[
               { value: "dark", label: "深色" },
               { value: "light", label: "浅色" },
+              { value: "system", label: "跟随系统" },
             ]}
           />
         </section>
@@ -314,6 +322,39 @@ export function SettingsSheet({
             <button type="button" className="quiet" onClick={() => task("folder", () => api.openFolder("data"))}>
               <Icon name="folder" size={15} />
               打开数据目录
+            </button>
+          </div>
+          <p className="sset__hint">
+            换电脑时，在旧电脑上导出账号，把文件带到新电脑上导入。文件里有备注、说明、头像、背景和顺序，没有登录：到新电脑上要重新登录一次。
+          </p>
+          <div className="btnrow">
+            <button
+              type="button"
+              className="outlinebtn outlinebtn--sm"
+              aria-busy={busy === "export" || undefined}
+              onClick={() =>
+                task("export", async () => {
+                  const done = await api.exportAccounts(`夜函账号-${formatDay(Date.now())}`);
+                  if (done) showToast({ text: `已导出 ${done.accounts} 个账号。`, tone: "ok" });
+                })
+              }
+            >
+              导出账号
+            </button>
+            <button
+              type="button"
+              className="outlinebtn outlinebtn--sm"
+              aria-busy={busy === "import" || undefined}
+              onClick={() =>
+                task("import", async () => {
+                  const done = await controller.importAccounts();
+                  if (!done) return;
+                  if (done.added) loadBackups();
+                  showToast(importOutcome(done));
+                })
+              }
+            >
+              导入账号
             </button>
           </div>
         </section>

@@ -451,6 +451,11 @@ impl LoginFlow {
             .any(|e| e.id == id && e.phase == LoginPhase::Preparing)
     }
 
+    /// Where the entry `id` is, if there still is one.
+    pub fn phase_of(&self, id: RequestId) -> Option<LoginPhase> {
+        self.entries.iter().find(|e| e.id == id).map(|e| e.phase)
+    }
+
     // ───────────────────────────── helpers ─────────────────────────────
 
     fn current(&self) -> Option<&Entry> {

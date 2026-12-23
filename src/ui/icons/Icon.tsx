@@ -23,7 +23,9 @@ export type IconName =
   | "refresh"
   | "alert"
   | "back"
-  | "picture";
+  | "picture"
+  | "sun"
+  | "moon";
 
 const PATHS: Record<IconName, JSX.Element> = {
   gear: (
@@ -83,6 +85,13 @@ const PATHS: Record<IconName, JSX.Element> = {
       <circle cx="15" cy="9.4" r="1.3" />
     </>
   ),
+  sun: (
+    <>
+      <circle cx="12" cy="12" r="3.7" />
+      <path d="M12 4.2v1.9M12 17.9v1.9M4.2 12h1.9M17.9 12h1.9M6.5 6.5l1.3 1.3M16.2 16.2l1.3 1.3M17.5 6.5l-1.3 1.3M7.8 16.2l-1.3 1.3" />
+    </>
+  ),
+  moon: <path d="M19 14.1A7.6 7.6 0 1 1 9.9 5a6.1 6.1 0 0 0 9.1 9.1z" />,
 };
 
 export function Icon({ name, size = 20, ...rest }: { name: IconName; size?: number } & SVGProps<SVGSVGElement>) {

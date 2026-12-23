@@ -172,8 +172,13 @@ fn normalize_selection(store: &Store, wanted: Selection) -> CmdResult<Selection>
 
 #[tauri::command(rename_all = "snake_case")]
 async fn select(app: AppHandle, selection: Selection) -> CmdResult<AppSnapshot> {
+    choose(&app, selection)?;
+    Ok(runtime::snapshot(&app))
+}
+
+fn choose(app: &AppHandle, selection: Selection) -> CmdResult<()> {
     {
-        let state = st(&app);
+        let state = st(app);
         let mut store = state.store();
         let normalized = normalize_selection(&store, selection)?;
         let settings = match store.record_selection(&normalized, now_ms()) {
@@ -188,10 +193,10 @@ async fn select(app: AppHandle, selection: Selection) -> CmdResult<AppSnapshot> 
         }
         core.set_selection(normalized);
     }
-    runtime::publish(&app);
-    runtime::emit_settings(&app);
-    runtime::emit_profiles(&app);
-    Ok(runtime::snapshot(&app))
+    runtime::publish(app);
+    runtime::emit_settings(app);
+    runtime::emit_profiles(app);
+    Ok(())
 }
 
 fn begin_input(app: &AppHandle) -> CmdResult<FlowInput> {
@@ -222,6 +227,45 @@ async fn begin_login(app: AppHandle) -> CmdResult<AppSnapshot> {
         let _ = tauri::Emitter::emit(&app, runtime::EV_UI, &ui);
     }
     Ok(runtime::snapshot(&app))
+}
+
+/// An account in the tray menu: choose it and sign it in, without the window. That opens only
+/// if something has to be said.
+pub fn login_from_tray(app: &AppHandle, id: ProfileId) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = begin_from_tray(&app, &id).await {
+            tracing::warn!(target: "yehan::commands", "sign-in from the tray: {}", e.code);
+            desktop::reveal_main(&app);
+            let notice = UiEffect::Notice {
+                tone: Tone::Error,
+                text: e.message,
+            };
+            let _ = tauri::Emitter::emit(&app, runtime::EV_UI, &notice);
+        }
+    });
+}
+
+async fn begin_from_tray(app: &AppHandle, id: &str) -> CmdResult<()> {
+    let profile = st(app).store().get_profile(id).map_err(store_err)?;
+    let selection = Selection {
+        mode: profile.mode,
+        profile_id: Some(profile.id),
+        channel: profile.channel,
+    };
+    choose(app, selection)?;
+    settled_install(app).await?;
+    runtime::feed_bg(app, begin_input(app)?);
+    let failed = {
+        let state = st(app);
+        let mut core = state.core();
+        core.from_tray = core.flow.login().request_id;
+        runtime::tray_entry_failed(&mut core)
+    };
+    if failed {
+        desktop::reveal_main(app);
+    }
+    Ok(())
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -681,6 +725,84 @@ async fn restore_backup(app: AppHandle, file_name: String) -> CmdResult<DataHeal
     .await
 }
 
+/// Ending of the files that take the accounts to another computer.
+const ACCOUNTS_FILE: &str = "yehan";
+/// Far above any real file: a hundred accounts with the largest pictures.
+const ACCOUNTS_FILE_MAX: u64 = 200 * 1024 * 1024;
+
+/// Write the accounts to a file of the user's choice. `None`: cancelled.
+#[tauri::command(rename_all = "snake_case")]
+async fn export_accounts(app: AppHandle, name: String) -> CmdResult<Option<ExportResult>> {
+    // A suggestion for the dialog, never a path.
+    if name.chars().count() > 80 || name.contains(['/', '\\', ':']) {
+        return Err(err("invalid_input", "文件名无效。"));
+    }
+    blocking(&app, "导出时出错，请重试。", move |app| {
+        let (text, accounts) = st(app)
+            .store()
+            .export_accounts(now_ms())
+            .map_err(store_err)?;
+        if accounts == 0 {
+            return Err(err("invalid_input", "还没有账号可以导出。"));
+        }
+        let picked = with_dialog(app, |d| {
+            d.set_title("导出账号")
+                .set_file_name(&name)
+                .add_filter("夜函账号文件", &[ACCOUNTS_FILE])
+                .blocking_save_file()
+        })?;
+        let Some(dest) = picked.and_then(|p| p.into_path().ok()) else {
+            return Ok(None);
+        };
+        std::fs::write(&dest, text).map_err(|e| {
+            tracing::warn!(target: "yehan::commands", "accounts not exported: {}", e.kind());
+            err("export_failed", "文件没有写入成功，请换一个位置重试。")
+        })?;
+        tracing::info!(target: "yehan::commands", accounts, "accounts exported");
+        Ok(Some(ExportResult {
+            path: dest.display().to_string(),
+            accounts,
+        }))
+    })
+    .await
+}
+
+/// Add the accounts of a file written by `export_accounts`. `None`: cancelled.
+#[tauri::command(rename_all = "snake_case")]
+async fn import_accounts(app: AppHandle) -> CmdResult<Option<ImportResult>> {
+    blocking(&app, "导入时出错，请重试。", |app| {
+        let picked = with_dialog(app, |d| {
+            d.set_title("选择夜函导出的账号文件")
+                .add_filter("夜函账号文件", &[ACCOUNTS_FILE])
+                .blocking_pick_file()
+        })?;
+        let Some(path) = picked.and_then(|p| p.into_path().ok()) else {
+            return Ok(None);
+        };
+        let unreadable = |e: std::io::Error| {
+            tracing::warn!(target: "yehan::commands", "accounts not read: {}", e.kind());
+            err("import_failed", "无法读取这个文件，请检查后重试。")
+        };
+        if std::fs::metadata(&path).map_err(unreadable)?.len() > ACCOUNTS_FILE_MAX {
+            return Err(err(
+                "invalid_input",
+                "这个文件太大，不是夜函导出的账号文件。",
+            ));
+        }
+        let bytes = std::fs::read(&path).map_err(unreadable)?;
+        let result = st(app)
+            .store()
+            .import_accounts(&String::from_utf8_lossy(&bytes), now_ms())
+            .map_err(store_err)?;
+        tracing::info!(target: "yehan::commands", ?result, "accounts imported");
+        if result.added > 0 {
+            runtime::emit_profiles(app);
+        }
+        Ok(Some(result))
+    })
+    .await
+}
+
 #[derive(Serialize)]
 struct UpdatePackageResult {
     status: &'static str,
@@ -892,6 +1014,8 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         list_backups,
         backup_now,
         restore_backup,
+        export_accounts,
+        import_accounts,
         install_update_package,
         check_update,
         start_update,

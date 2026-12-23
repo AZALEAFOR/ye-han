@@ -11,7 +11,9 @@ import type {
   Bootstrap,
   CommandError,
   DiagnosticsReport,
+  ExportResult,
   FolderKind,
+  ImportResult,
   InstallationReport,
   Profile,
   ProfileCard,
@@ -134,6 +136,10 @@ export const api = {
   listBackups: () => call<BackupInfo[]>("list_backups"),
   backupNow: () => call<BackupInfo>("backup_now"),
   restoreBackup: (file_name: string) => call<DataHealth>("restore_backup", { file_name }),
+  /** The accounts as a file for another computer; opens a native save dialog. `null` if cancelled. */
+  exportAccounts: (name: string) => call<ExportResult | null>("export_accounts", { name }),
+  /** Adds the accounts of such a file. Opens a native file picker. `null` if cancelled. */
+  importAccounts: () => call<ImportResult | null>("import_accounts"),
   /** Native file picker for a 夜函 setup EXE; validates, starts it, then the app exits. */
   installUpdatePackage: () => call<UpdatePackageResult>("install_update_package"),
   /** The answers of these come through `onUpdate`. */

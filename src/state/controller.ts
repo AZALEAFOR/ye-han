@@ -2,7 +2,7 @@
 // explicit notice actions do. All errors surface as CommandError.message toasts.
 import { createContext, useContext, useSyncExternalStore } from "react";
 import { api, toCommandError } from "../bridge/api";
-import type { AppSnapshot, ChannelId, DataHealth, InstallationReport, Profile, ServerMode, UserAction } from "../bridge/types";
+import type { AppSnapshot, ChannelId, DataHealth, ImportResult, InstallationReport, Profile, ServerMode, UserAction } from "../bridge/types";
 import { providerFor } from "../ui/text";
 import { showToast } from "./toasts";
 import { store, type Store } from "./store";
@@ -140,6 +140,13 @@ export class Controller {
     void this.s.loadCards();
     this.s.set({ health });
     return health;
+  }
+
+  /** `null` if cancelled. */
+  async importAccounts(): Promise<ImportResult | null> {
+    const done = await api.importAccounts();
+    if (done?.added) await this.s.loadCards();
+    return done;
   }
 
   async redetect(): Promise<InstallationReport | null> {

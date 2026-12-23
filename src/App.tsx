@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api } from "./bridge/api";
 import type { ProviderInfo, ServerMode, UiEffect, UserAction } from "./bridge/types";
-import { Controller, ControllerContext, controller as defaultController } from "./state/controller";
+import { Controller, ControllerContext, controller as defaultController, reportError } from "./state/controller";
 import { store as defaultStore, useAppState, type Store } from "./state/store";
 import { Art } from "./ui/Art";
 import { ChannelChooser } from "./ui/ChannelChooser";
@@ -13,6 +13,7 @@ import { ProfilePicker } from "./ui/ProfilePicker";
 import { RunningGames } from "./ui/RunningGames";
 import { SettingsSheet, type SettingsSection } from "./ui/SettingsSheet";
 import { StepsDialog } from "./ui/StepsDialog";
+import { useTheme } from "./ui/theme";
 import { showToast } from "./state/toasts";
 import { Toasts } from "./ui/Toasts";
 
@@ -50,9 +51,10 @@ export function App({ store = defaultStore }: { store?: Store }) {
 
   useMotionPreference(settings?.motion);
   // Before the first paint with the settings: the window is shown after it.
+  const theme = useTheme(settings?.theme);
   useLayoutEffect(() => {
-    if (settings) document.documentElement.dataset.theme = settings.theme;
-  }, [settings?.theme]);
+    if (theme) document.documentElement.dataset.theme = theme;
+  }, [theme]);
 
   useEffect(() => {
     if (store.getState().status === "loading") void store.init();
@@ -122,7 +124,7 @@ export function App({ store = defaultStore }: { store?: Store }) {
     return (
       <ControllerContext.Provider value={controller}>
         <div className="app app--loading">
-          <Art theme={state.status === "loading" ? null : (settings?.theme ?? "dark")} />
+          <Art theme={state.status === "loading" ? null : (theme ?? "dark")} />
           <TitleBar onSettings={() => {}} settingsRef={gearRef} />
           {state.status === "error" && (
             <div className="bootfail" role="alert">
@@ -163,8 +165,15 @@ export function App({ store = defaultStore }: { store?: Store }) {
   return (
     <ControllerContext.Provider value={controller}>
       <div className="app">
-        <Art theme={settings.theme} />
-        <TitleBar onSettings={() => setSettingsOpen({ section: null })} settingsRef={gearRef} update={state.update} onUpdate={() => setSettingsOpen({ section: "update" })} />
+        <Art theme={theme ?? "dark"} />
+        <TitleBar
+          onSettings={() => setSettingsOpen({ section: null })}
+          settingsRef={gearRef}
+          update={state.update}
+          onUpdate={() => setSettingsOpen({ section: "update" })}
+          theme={theme}
+          onTheme={(t) => void api.updateSettings({ theme: t }).catch(reportError)}
+        />
         <main
           className="column"
           id="home-panel"

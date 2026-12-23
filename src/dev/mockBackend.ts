@@ -119,7 +119,8 @@ export function createMockBackend(): Backend {
   const params = new URLSearchParams(window.location.search);
   const scenario = params.get("scenario") ?? "multi";
   const s = new MockState();
-  if (params.get("theme") === "light") s.settings.theme = "light";
+  const theme = params.get("theme");
+  if (theme === "light" || theme === "system") s.settings.theme = theme;
   const listeners = new Map<string, Set<Listener>>();
 
   const emit = (event: string, payload: unknown) => listeners.get(event)?.forEach((l) => l(payload));
@@ -601,6 +602,14 @@ export function createMockBackend(): Backend {
       return b;
     },
     restore_backup: () => ({ state: "healthy" }),
+    export_accounts: (a) => ({ path: `C:\\Users\\玩家\\Desktop\\${a.name as string}.yehan`, accounts: s.profiles.filter((p) => !p.deleted_at).length }),
+    import_accounts: () => {
+      const add = [mkProfile("p-import-a", "旧电脑大号", "official", null, "android", "compass", 8), mkProfile("p-import-b", "旧电脑小号", "channel", "huawei", null, "raven", 9)];
+      const fresh = add.filter((a) => !s.profiles.some((p) => p.id === a.id));
+      s.profiles.push(...fresh);
+      emit("yehan://profiles", s.profiles.filter((p) => !p.deleted_at));
+      return { added: fresh.length, skipped: 4 + add.length - fresh.length, unreadable: 0 };
+    },
     install_update_package: () => ({ status: "cancelled" }),
     check_update: () => {
       setUpdate({ state: "checking" });

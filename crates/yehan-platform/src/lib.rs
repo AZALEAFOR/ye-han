@@ -225,6 +225,11 @@ pub fn os_description() -> String {
     sysinfo::os_description()
 }
 
+/// Does Windows show its apps in light colours (设置 › 个性化 › 颜色)?
+pub fn system_light() -> bool {
+    sysinfo::system_light()
+}
+
 /// Show a native Win32 message box (used when WebView2 is missing, before any webview exists).
 pub fn native_error_box(title: &str, text: &str) {
     sysinfo::error_box(title, text)

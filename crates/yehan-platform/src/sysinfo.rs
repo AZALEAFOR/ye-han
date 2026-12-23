@@ -16,6 +16,12 @@ use crate::util::{reg_dword, reg_string, wide};
 
 const WEBVIEW2_CLIENT: &str = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
 
+/// What the browser engine goes by for `prefers-color-scheme`, light when it is not set.
+pub(crate) fn system_light() -> bool {
+    let key = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+    reg_dword(HKEY_CURRENT_USER, key, "AppsUseLightTheme") != Some(0)
+}
+
 pub(crate) fn webview2_version() -> Option<String> {
     let wow = format!(r"SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{WEBVIEW2_CLIENT}");
     let native = format!(r"SOFTWARE\Microsoft\EdgeUpdate\Clients\{WEBVIEW2_CLIENT}");

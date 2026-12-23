@@ -55,6 +55,7 @@ mod backup;
 pub mod id;
 mod kv;
 mod migrate;
+mod transfer;
 
 pub use backup::KEEP_BACKUPS;
 pub use kv::MAX_RECENT_CHANNELS;
@@ -475,6 +476,30 @@ fn fetch_live(conn: &Connection, id: &str) -> Result<Profile> {
     }
 }
 
+/// Add a validated profile at the end of the list.
+fn insert_profile(conn: &Connection, input: &ProfileInput, now: Millis) -> Result<ProfileId> {
+    let id = id::new_id(now);
+    let order = next_sort_order(conn)?;
+    conn.execute(
+        "INSERT INTO profiles (id, remark, note, mode, channel, role_platform, avatar,
+             sort_order, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)",
+        params![
+            id,
+            input.remark,
+            input.note,
+            enum_text(&input.mode),
+            input.channel.map(ChannelId::as_str),
+            input.role_platform.as_ref().map(enum_text),
+            enum_text(&input.avatar),
+            order,
+            now
+        ],
+    )?;
+    put_picture(conn, "avatar", &id, input.avatar_image.as_deref())?;
+    Ok(id)
+}
+
 fn next_sort_order(conn: &Connection) -> Result<i64> {
     let max: Option<i64> = conn.query_row(
         "SELECT max(sort_order) FROM profiles WHERE deleted_at IS NULL",
@@ -577,15 +602,19 @@ fn validate(input: ProfileInput) -> Result<ProfileInput> {
     })
 }
 
-fn check_duplicate(conn: &Connection, input: &ProfileInput, except: Option<&str>) -> Result<()> {
+/// Is there another live profile with the same server and name?
+fn is_taken(conn: &Connection, input: &ProfileInput, except: Option<&str>) -> Result<bool> {
     let live = query_profiles(conn, "WHERE deleted_at IS NULL", &[])?;
-    let dup = live.iter().any(|p| {
+    Ok(live.iter().any(|p| {
         Some(p.id.as_str()) != except
             && p.mode == input.mode
             && p.channel == input.channel
             && p.remark == input.remark
-    });
-    if dup {
+    }))
+}
+
+fn check_duplicate(conn: &Connection, input: &ProfileInput, except: Option<&str>) -> Result<()> {
+    if is_taken(conn, input, except)? {
         Err(StoreError::Invalid("同一服务器下已有相同备注".into()))
     } else {
         Ok(())
@@ -711,25 +740,7 @@ impl Store {
         let input = validate(input)?;
         let tx = self.conn_mut()?.transaction()?;
         check_duplicate(&tx, &input, None)?;
-        let id = id::new_id(now);
-        let order = next_sort_order(&tx)?;
-        tx.execute(
-            "INSERT INTO profiles (id, remark, note, mode, channel, role_platform, avatar,
-                 sort_order, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)",
-            params![
-                id,
-                input.remark,
-                input.note,
-                enum_text(&input.mode),
-                input.channel.map(ChannelId::as_str),
-                input.role_platform.as_ref().map(enum_text),
-                enum_text(&input.avatar),
-                order,
-                now
-            ],
-        )?;
-        put_picture(&tx, "avatar", &id, input.avatar_image.as_deref())?;
+        let id = insert_profile(&tx, &input, now)?;
         let p = fetch_live(&tx, &id)?;
         tx.commit()?;
         Ok(p)
@@ -859,6 +870,75 @@ impl Store {
         put_picture(&tx, "card", id, image)?;
         tx.commit()?;
         Ok(())
+    }
+    /// The accounts as a file for another computer (its text) and how many they are. Works
+    /// in read-only mode too.
+    pub fn export_accounts(&self, now: Millis) -> Result<(String, usize)> {
+        let mut cards = self.cards()?;
+        let accounts: Vec<_> = self
+            .list_profiles()?
+            .into_iter()
+            .map(|p| {
+                let card = cards.iter().position(|c| c.profile_id == p.id);
+                transfer::Account {
+                    card: card.map(|i| cards.swap_remove(i).image),
+                    input: ProfileInput {
+                        remark: p.remark,
+                        note: p.note,
+                        mode: p.mode,
+                        channel: p.channel,
+                        role_platform: p.role_platform,
+                        avatar: p.avatar,
+                        avatar_image: p.avatar_image,
+                    },
+                }
+            })
+            .collect();
+        Ok((transfer::write(&accounts, now)?, accounts.len()))
+    }
+    /// Add the accounts of such a file behind the ones that are here, in their order. An
+    /// account with the same server and name as one here is left out, and nothing here is
+    /// changed. The current data is backed up first if anything is to be added.
+    pub fn import_accounts(&mut self, text: &str, now: Millis) -> Result<ImportResult> {
+        self.ensure_writable()?;
+        let (accounts, unreadable) = transfer::read(text)?;
+        let mut result = ImportResult {
+            unreadable,
+            ..Default::default()
+        };
+        let mut wanted = Vec::new();
+        for transfer::Account { input, card } in accounts {
+            let whole = card
+                .as_deref()
+                .is_none_or(|c| is_picture(c, CARD_IMAGE_MAX));
+            match validate(input) {
+                Ok(input) if whole => {
+                    if is_taken(self.conn()?, &input, None)? {
+                        result.skipped += 1;
+                    } else {
+                        wanted.push((input, card));
+                    }
+                }
+                _ => result.unreadable += 1,
+            }
+        }
+        if wanted.is_empty() {
+            return Ok(result);
+        }
+        self.backup_now("pre-import", now)?;
+        let tx = self.conn_mut()?.transaction()?;
+        for (input, card) in wanted {
+            // Again: the file may name an account twice.
+            if is_taken(&tx, &input, None)? {
+                result.skipped += 1;
+                continue;
+            }
+            let id = insert_profile(&tx, &input, now)?;
+            put_picture(&tx, "card", &id, card.as_deref())?;
+            result.added += 1;
+        }
+        tx.commit()?;
+        Ok(result)
     }
     /// `ids` = full ordered list of live profile ids.
     pub fn reorder(&mut self, ids: &[ProfileId]) -> Result<()> {

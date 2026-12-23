@@ -271,4 +271,68 @@ describe("home window", () => {
     await user.click(within(group).getByRole("radio", { name: "深色" }));
     await waitFor(() => expect(theme()).toBe("dark"));
   });
+
+  it("changes the theme with one click in the title bar", async () => {
+    const user = userEvent.setup();
+    const m = await load();
+    const update = vi.spyOn(m.api, "updateSettings");
+    await renderApp(m);
+    await user.click(screen.getByRole("button", { name: "切换到浅色" }));
+    expect(update).toHaveBeenLastCalledWith({ theme: "light" });
+    await user.click(await screen.findByRole("button", { name: "切换到深色" }));
+    expect(update).toHaveBeenLastCalledWith({ theme: "dark" });
+    await screen.findByRole("button", { name: "切换到浅色" });
+    expect(document.documentElement.dataset.theme).toBe("dark");
+  });
+
+  it("follows the theme of Windows until the button is used", async () => {
+    let dark = false;
+    const heard = new Set<() => void>();
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      get matches() {
+        return query.includes("color-scheme") && dark;
+      },
+      addEventListener: (_: string, f: () => void) => heard.add(f),
+      removeEventListener: (_: string, f: () => void) => heard.delete(f),
+    }));
+    try {
+      await inScenario("multi&theme=system", async (user) => {
+        const theme = () => document.documentElement.dataset.theme;
+        expect(theme()).toBe("light");
+        dark = true;
+        act(() => heard.forEach((f) => f()));
+        expect(theme()).toBe("dark");
+        await user.click(screen.getByRole("button", { name: "切换到浅色" }));
+        await waitFor(() => expect(theme()).toBe("light"));
+        act(() => heard.forEach((f) => f()));
+        expect(theme()).toBe("light");
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("exports the accounts and adds those of a file", async () => {
+    const user = userEvent.setup();
+    const m = await load();
+    const cards = vi.spyOn(m.api, "profileCards");
+    const write = vi.spyOn(m.api, "exportAccounts");
+    await renderApp(m);
+    await user.click(screen.getByRole("button", { name: "设置" }));
+    const sheet = within(await screen.findByRole("dialog", { name: "设置" }));
+    await user.click(sheet.getByRole("button", { name: "导出账号" }));
+    expect(write).toHaveBeenCalledWith(expect.stringMatching(/^夜函账号-\d{8}$/));
+    await screen.findByText("已导出 4 个账号。");
+    cards.mockClear();
+    await user.click(sheet.getByRole("button", { name: "导入账号" }));
+    await screen.findByText("已导入 2 个账号，4 个已经有了，没有改动。");
+    expect(cards).toHaveBeenCalledOnce();
+    cards.mockClear();
+    await user.click(sheet.getByRole("button", { name: "导入账号" }));
+    await screen.findByText("没有导入新账号，6 个已经有了，没有改动。");
+    expect(cards).not.toHaveBeenCalled();
+    vi.spyOn(m.api, "importAccounts").mockResolvedValue(null);
+    await user.click(sheet.getByRole("button", { name: "导入账号" }));
+    expect(screen.getAllByText(/^没有导入新账号/)).toHaveLength(1);
+  });
 });

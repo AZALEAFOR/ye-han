@@ -352,6 +352,8 @@ pub enum ThemePref {
     #[default]
     Dark,
     Light,
+    /// As Windows shows its apps. Builds before 0.1.3 do not know it and stay dark.
+    System,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -678,6 +680,23 @@ pub struct BackupInfo {
     pub created_at: Millis,
     pub schema_version: i64,
     pub size_bytes: u64,
+}
+
+/// Accounts written to a file for another computer.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct ExportResult {
+    pub path: String,
+    pub accounts: usize,
+}
+
+/// What came of the accounts in such a file. Nothing that was here before is changed.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct ImportResult {
+    pub added: usize,
+    /// Already here: same server and name.
+    pub skipped: usize,
+    /// Damaged, or of a kind only a newer 夜函 knows.
+    pub unreadable: usize,
 }
 
 // ─────────────────────────────── bootstrap ───────────────────────────────

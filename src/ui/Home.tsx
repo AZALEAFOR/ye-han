@@ -9,6 +9,7 @@ import { actionHint, actionLabel, isWaitingPhase } from "./labels";
 import { MiddleEllipsis } from "./MiddleEllipsis";
 import { SERIF } from "./serif";
 import { channelName, ownershipLine } from "./text";
+import type { Theme } from "./theme";
 import { percent } from "./UpdateSection";
 
 /* ---------------------------------------------------------------- title bar */
@@ -18,12 +19,19 @@ export function TitleBar({
   settingsRef,
   update,
   onUpdate,
+  theme,
+  onTheme,
 }: {
   onSettings: () => void;
   settingsRef: React.Ref<HTMLButtonElement>;
   update?: UpdateStatus;
   onUpdate?: () => void;
+  /** The colours on screen, once they are known. */
+  theme?: Theme;
+  onTheme?: (t: Theme) => void;
 }) {
+  const other: Theme = theme === "light" ? "dark" : "light";
+  const change = `切换到${other === "light" ? "浅色" : "深色"}`;
   const win = (fn: () => Promise<void>) => () => fn().catch(reportError);
   return (
     <header className="titlebar" data-tauri-drag-region>
@@ -38,6 +46,11 @@ export function TitleBar({
         {(update?.state === "available" || update?.state === "downloading") && (
           <button type="button" className="newver" onClick={onUpdate}>
             {update.state === "available" ? `新版本 ${update.release.version}` : `正在下载 ${percent(update)}%`}
+          </button>
+        )}
+        {theme && (
+          <button type="button" className="winbtn" aria-label={change} data-tip={change} onClick={() => onTheme?.(other)}>
+            <Icon name={other === "light" ? "sun" : "moon"} size={20} />
           </button>
         )}
         <button ref={settingsRef} type="button" className="winbtn" aria-label="设置" data-tip="设置" onClick={onSettings}>

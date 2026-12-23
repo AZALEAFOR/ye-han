@@ -798,6 +798,21 @@ input.input:focus {
   border-color: transparent;
   pointer-events: none;
 }
+/* what .selector on the home page shows of it, the picture covering its inside */
+.cropper__band {
+  position: absolute;
+  /* above the darkened part, behind the name */
+  z-index: 1;
+  left: 0;
+  right: 0;
+  top: 50%;
+  aspect-ratio: 318 / 69;
+  transform: translateY(-50%);
+  border: dashed rgba(255, 255, 255, 0.78);
+  border-width: 1px 0;
+  filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.9));
+  pointer-events: none;
+}
 .cropper__tools {
   display: flex;
   margin-right: auto;

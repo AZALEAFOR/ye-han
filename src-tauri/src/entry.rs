@@ -106,7 +106,7 @@ fn try_open(app: &AppHandle, order: Order) -> Result<(), FailureReason> {
             }
             (
                 core.install.exe_path.clone(),
-                core.settings.theme == ThemePref::Light,
+                desktop::is_light(core.settings.theme),
             )
         };
         let data_dir = account_dir(app, order.profile_id.as_deref(), order.provider);

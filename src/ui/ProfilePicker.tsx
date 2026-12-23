@@ -89,7 +89,7 @@ export function ProfilePicker(props: ProfilePickerProps) {
       </label>
       <div className="panel__body">
         {profiles.length === 0 ? (
-          <p className="empty">还没有账号档案。添加后可以给每个账号写备注，选择时一眼分清。</p>
+          <p className="empty">还没有账号档案。添加后可以给每个账号写备注，选择时一眼分清。换了电脑的话，在「设置」的「数据」里导入从旧电脑导出的账号。</p>
         ) : results.length === 0 ? (
           <div className="empty">
             <p>没有找到「{query}」。</p>
