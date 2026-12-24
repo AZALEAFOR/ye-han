@@ -311,7 +311,9 @@ mod tests {
             .spawn()
     }
 
-    /// The whole exchange, with real programs that are running while it happens.
+    /// The whole exchange, with real programs that are running while it happens. The text beside
+    /// the program tells the versions apart: a program that was changed by hand and carries no
+    /// signature is taken for a virus by some scanners.
     #[test]
     fn the_new_version_stays_only_if_it_works() {
         let dir = std::env::temp_dir().join(format!("夜函 换新 {}", std::process::id()));
@@ -319,12 +321,15 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let program = dir.join(PROGRAM);
         std::fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
-        let old = std::fs::read(&program).unwrap();
-        // Programs may be longer than Windows needs them.
-        let new = [&old[..], b"new"].concat();
-        let files = vec![PROGRAM.to_owned()];
-        let stage =
-            |data: &[u8]| swap::stage(&dir, &vec![(files[0].clone(), data.to_vec())]).unwrap();
+        let working = std::fs::read(&program).unwrap();
+        let text = dir.join("LICENSE.txt");
+        std::fs::write(&text, "old").unwrap();
+        let files = vec![PROGRAM.to_owned(), "LICENSE.txt".to_owned()];
+        let stage = |data: &[u8]| {
+            let new = [data.to_vec(), b"new".to_vec()];
+            swap::stage(&dir, &files.iter().cloned().zip(new).collect()).unwrap();
+        };
+        let version = || std::fs::read_to_string(&text).unwrap();
         // Like the finisher itself: runs from the file that is replaced.
         let mut running = act(&program, "stay", "").unwrap();
         let (soon, patient) = (Duration::from_secs(2), Duration::from_secs(20));
@@ -339,11 +344,8 @@ mod tests {
                         (mode, finisher),
                         (UPDATED_ARG, &*std::process::id().to_string())
                     );
-                    assert_ne!(
-                        std::fs::read(&program).unwrap(),
-                        old,
-                        "the new one is started"
-                    );
+                    assert_eq!(version(), "new", "the new one is started");
+                    assert!(swap::is_swapped(&dir, PROGRAM));
                     act(&program, how, finisher)
                 },
             )
@@ -351,30 +353,36 @@ mod tests {
         let not_opened = Err(Failure::Undone(Why::NotOpened));
         let names = || -> Vec<PathBuf> {
             let list = std::fs::read_dir(&dir).unwrap().flatten();
-            list.map(|e| e.file_name().into()).collect()
+            let mut names: Vec<PathBuf> = list.map(|e| e.file_name().into()).collect();
+            names.sort();
+            names
         };
+        let clean = ["LICENSE.txt", PROGRAM].map(PathBuf::from);
 
-        stage(&new);
+        stage(&working);
         assert_eq!(update("end", patient), not_opened, "it ends without a word");
-        assert_eq!(std::fs::read(&program).unwrap(), old);
-        stage(&new);
+        assert_eq!(std::fs::read(&program).unwrap(), working);
+        assert_eq!(version(), "old");
+        stage(&working);
         assert_eq!(
             update("stay", soon),
             not_opened,
             "it never says that it works"
         );
-        assert_eq!(std::fs::read(&program).unwrap(), old);
+        assert_eq!(std::fs::read(&program).unwrap(), working);
+        assert_eq!(version(), "old");
         stage(b"MZ but no program");
         assert_eq!(update("work", patient), not_opened, "it cannot be started");
-        assert_eq!(std::fs::read(&program).unwrap(), old);
-        assert_eq!(names(), [PathBuf::from(PROGRAM)], "nothing is left");
+        assert_eq!(std::fs::read(&program).unwrap(), working);
+        assert_eq!(version(), "old");
+        assert_eq!(names(), clean, "nothing is left");
         assert_eq!(
             update("work", soon),
             Err(Failure::Undone(Why::Held)),
             "nothing staged"
         );
 
-        stage(&new);
+        stage(&working);
         let opened_by_the_user = std::cell::RefCell::new(None);
         let done = exchange(&dir, &files, patient, patient, |_| {
             *opened_by_the_user.borrow_mut() = Some(act(&program, "stay", "")?);
@@ -386,14 +394,17 @@ mod tests {
         opened.wait().unwrap();
         swap::restore(&dir, &files, patient).unwrap();
 
-        stage(&new);
+        stage(&working);
         assert_eq!(update("work", patient), Ok(()));
-        assert_eq!(std::fs::read(&program).unwrap(), new);
-        assert_eq!(names().len(), 2, "the old one is kept while it runs");
+        assert_eq!(version(), "new");
+        assert!(
+            swap::is_swapped(&dir, PROGRAM),
+            "the old one is kept while it runs"
+        );
         running.kill().unwrap();
         running.wait().unwrap();
         swap::tidy(&dir, Duration::from_secs(5));
-        assert_eq!(names(), [PathBuf::from(PROGRAM)]);
+        assert_eq!(names(), clean);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
