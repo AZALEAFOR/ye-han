@@ -126,6 +126,54 @@ describe("putting in order", () => {
     });
   });
 
+  it("does not play the entrance of a card again when it only changes its place", async () => {
+    // jsdom has no animations. The browser starts these anew for every element that is moved.
+    class Entrance {
+      finish = vi.fn();
+      constructor(
+        readonly target: Element,
+        readonly iterations = 1,
+      ) {}
+      get effect() {
+        return { target: this.target, getTiming: () => ({ iterations: this.iterations }) };
+      }
+    }
+    vi.stubGlobal("CSSAnimation", Entrance);
+    const cell = (name: string) => card(name).closest("li")!;
+    let running: Entrance[] = [];
+    Object.assign(Element.prototype, { getAnimations: () => running });
+    try {
+      await inScenario("multi", async (user) => {
+        const [moved, other, turning] = [new Entrance(cell("长夜")), new Entrance(card("晚枫")), new Entrance(card("雾岛"), Infinity)];
+        running = [moved, other, turning];
+        await choose(user, "长夜", "移到最前");
+        await waitFor(() => expect(names()[0]).toBe("长夜"));
+        expect(moved.finish).toHaveBeenCalled();
+        expect(other.finish).toHaveBeenCalled();
+        expect(turning.finish).not.toHaveBeenCalled();
+
+        // A card that was not there before does fade in.
+        running = [];
+        const show = (name: string) => user.click(within(screen.getByRole("radiogroup", { name: "服务器" })).getByRole("radio", { name }));
+        await show("官服");
+        await waitFor(() => expect(names()).toEqual(["晚枫", "雾岛"]));
+        const made: Entrance[] = [];
+        Object.assign(Element.prototype, {
+          getAnimations: () => {
+            if (!made.length) made.push(new Entrance(cell("长夜")), new Entrance(cell("晚枫")));
+            return made;
+          },
+        });
+        await show("全部");
+        await waitFor(() => expect(made).toHaveLength(2));
+        expect(made[0].finish).not.toHaveBeenCalled();
+        expect(made[1].finish).toHaveBeenCalled();
+      });
+    } finally {
+      delete (Element.prototype as Partial<Element>).getAnimations;
+    }
+  });
+
   it("can be dragged: a short pull is a click, a long one makes room and is saved once", async () => {
     // jsdom has no layout: three cells of 300 × 190 in a row.
     const place = (el: Element) => {

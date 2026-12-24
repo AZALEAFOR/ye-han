@@ -105,8 +105,20 @@ export function Wall({
     ghost.animate([{ opacity: 1, scale: 1 }, { opacity: 0, scale: 0.86 }], { duration: 200, easing: "cubic-bezier(.3,0,.7,1)", fill: "forwards" }).onfinish = () => ghost.remove();
   };
 
+  /** React moves an element by taking it out and putting it in again, and the browser then plays
+   *  its entrance once more: the card would vanish and fade in under the player's hand. */
+  const skipEntrances = (known: Set<Element>) => {
+    for (const a of grid.current?.getAnimations?.({ subtree: true }) ?? []) {
+      const { target } = a.effect as KeyframeEffect;
+      const cell = target?.closest("[data-id]");
+      // What turns forever has no end to go to.
+      if (a instanceof CSSAnimation && cell && known.has(cell) && a.effect?.getTiming().iterations !== Infinity) a.finish();
+    }
+  };
+
   const measure = (animate: boolean) => {
     const seen = new Set<string>();
+    const known = new Set<Element>();
     const gone: Cell[] = [];
     for (const el of Array.from(grid.current?.children ?? []) as HTMLElement[]) {
       const id = el.dataset.id;
@@ -118,6 +130,7 @@ export function Wall({
         cells.current.set(id, makeCell(el));
         continue;
       }
+      known.add(el);
       const [x, y] = [el.offsetLeft, el.offsetTop];
       c.width = el.offsetWidth;
       c.height = el.offsetHeight;
@@ -134,6 +147,7 @@ export function Wall({
         gone.push(c);
         cells.current.delete(id);
       }
+    if (animate) skipEntrances(known);
     // After the measuring: the copies take no room, but each would cost another layout.
     for (const c of gone) {
       if (animate) fade(c);
