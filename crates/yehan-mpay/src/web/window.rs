@@ -45,8 +45,8 @@ const VIEW_SIZE: (u32, u32) = (460, 520);
 /// Pages the site opens itself get ids above this.
 const POPUPS: u32 = 1000;
 /// `--ink` of the dark and the light theme.
-const INK: (u8, u8, u8) = (13, 30, 33);
-const PAPER: (u8, u8, u8) = (250, 250, 248);
+const INK: (u8, u8, u8) = (11, 11, 13);
+const PAPER: (u8, u8, u8) = (242, 242, 246);
 const WM_LATER: u32 = WM_APP + 1;
 
 pub struct WindowOptions {

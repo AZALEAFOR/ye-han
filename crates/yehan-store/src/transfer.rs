@@ -20,6 +20,9 @@ pub(crate) struct Account {
     /// Background picture.
     #[serde(default)]
     pub card: Option<String>,
+    /// Which part of a wide one is seen, in percent from the left.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card_position: Option<u8>,
 }
 
 pub(crate) fn write(accounts: &[Account], now: Millis) -> Result<String> {

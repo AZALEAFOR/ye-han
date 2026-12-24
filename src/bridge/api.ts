@@ -100,7 +100,8 @@ export const api = {
 
   // selection & login
   select: (selection: Selection) => call<AppSnapshot>("select", { selection }),
-  beginLogin: () => call<AppSnapshot>("begin_login"),
+  /** Choose an account and sign it in, in one step. One that is playing comes to the front. */
+  signIn: (selection: Selection) => call<AppSnapshot>("sign_in", { selection }),
   cancelLogin: (request_id: RequestId) => call<AppSnapshot>("cancel_login", { request_id }),
   perform: (action: UserAction, request_id: RequestId | null) =>
     call<ActionOutcome>("perform_action", { action, request_id }),
@@ -120,6 +121,8 @@ export const api = {
   profileCards: () => call<ProfileCard[]>("profile_cards"),
   /** `null` takes the picture away. */
   setProfileCard: (id: ProfileId, image: string | null) => call<void>("set_profile_card", { id, image }),
+  /** Which part of a picture wider than the card is seen, in percent from the left. */
+  setCardPosition: (id: ProfileId, position: number) => call<void>("set_card_position", { id, position }),
 
   // settings & install
   settings: () => call<Settings>("get_settings"),

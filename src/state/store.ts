@@ -5,23 +5,22 @@ import { api, onProfiles, onSettings, onVisibility, onState, onUi, onUpdate, toC
 import type {
   AppInfo,
   AppSnapshot,
-  ChannelId,
   CommandError,
   DataHealth,
   Profile,
   ProfileId,
   ProviderInfo,
-  Selection,
-  ServerMode,
   Settings,
   UiEffect,
   UpdateStatus,
 } from "../bridge/types";
 
-export interface TabMemory {
-  official: { profile_id: ProfileId | null };
-  channel: { profile_id: ProfileId | null; channel: ChannelId | null };
+/** A background picture and which part of it is seen, in percent from the left. */
+export interface Card {
+  image: string;
+  position: number;
 }
+export type Cards = Record<ProfileId, Card>;
 
 export interface AppState {
   status: "loading" | "ready" | "error";
@@ -31,10 +30,9 @@ export interface AppState {
   settings: Settings | null;
   profiles: Profile[];
   /** Background pictures of the accounts that have one. */
-  cards: Record<ProfileId, string>;
+  cards: Cards;
   providers: ProviderInfo[];
   snapshot: AppSnapshot | null;
-  memory: TabMemory;
   update: UpdateStatus;
 }
 
@@ -51,18 +49,11 @@ const initial: AppState = {
   cards: {},
   providers: [],
   snapshot: null,
-  memory: { official: { profile_id: null }, channel: { profile_id: null, channel: null } },
   update: { state: "idle" },
 };
 
 function sortProfiles(p: Profile[]): Profile[] {
   return p.filter((x) => !x.deleted_at).sort((a, b) => a.sort_order - b.sort_order);
-}
-
-function remember(memory: TabMemory, sel: Selection): TabMemory {
-  if (sel.mode === "official") return { ...memory, official: { profile_id: sel.profile_id } };
-  if (!sel.profile_id && !sel.channel) return memory;
-  return { ...memory, channel: { profile_id: sel.profile_id, channel: sel.channel } };
 }
 
 export class Store {
@@ -93,20 +84,22 @@ export class Store {
   applySnapshot = (s: AppSnapshot) => {
     const cur = this.state.snapshot;
     if (cur && s.revision < cur.revision) return;
-    this.set({ snapshot: s, memory: remember(this.state.memory, s.selection) });
+    this.set({ snapshot: s });
   };
 
   setProfiles = (p: Profile[]) => this.set({ profiles: sortProfiles(p) });
+  /** A new order, ahead of the answer to saving it. */
+  arrange = (ids: ProfileId[]) => this.set({ profiles: this.state.profiles.map((p) => ({ ...p, sort_order: ids.indexOf(p.id) + 1 })).sort((a, b) => a.sort_order - b.sort_order) });
   setSettings = (s: Settings) => this.set({ settings: s });
   setUpdate = (u: UpdateStatus) => this.set({ update: u });
-  setCard = (id: ProfileId, image: string | null) => {
+  setCard = (id: ProfileId, card: Card | null) => {
     const { [id]: _, ...rest } = this.state.cards;
-    this.set({ cards: image ? { ...rest, [id]: image } : rest });
+    this.set({ cards: card ? { ...rest, [id]: card } : rest });
   };
   /** They are large, so they do not come with every change of the profiles. */
   loadCards = () =>
     api.profileCards().then(
-      (list) => this.set({ cards: Object.fromEntries(list.map((c) => [c.profile_id, c.image])) }),
+      (list) => this.set({ cards: Object.fromEntries(list.map((c) => [c.profile_id, { image: c.image, position: c.position }])) }),
       () => {},
     );
 
@@ -139,24 +132,15 @@ export class Store {
       );
       // Together, so that the first picture of the window is already the final one.
       const [b] = await Promise.all([api.bootstrap(), this.loadCards()]);
-      const st = b.settings;
-      let memory: TabMemory = {
-        official: { profile_id: st.last_official_profile },
-        channel: { profile_id: st.last_channel_profile, channel: null },
-      };
-      const chProfile = b.profiles.find((p) => p.id === st.last_channel_profile);
-      memory.channel.channel = chProfile?.channel ?? st.last_channel_guest;
-      memory = remember(memory, b.snapshot.selection);
       const cur = this.state.snapshot;
       this.set({
         status: "ready",
         app: b.app,
         health: b.health,
-        settings: this.state.settings ?? st,
+        settings: this.state.settings ?? b.settings,
         profiles: sortProfiles(b.profiles),
         providers: b.providers,
         snapshot: cur && cur.revision > b.snapshot.revision ? cur : b.snapshot,
-        memory,
         update: told ? this.state.update : b.update,
       });
     } catch (e) {
@@ -167,13 +151,6 @@ export class Store {
   dispose() {
     this.unlisten.forEach((u) => u());
     this.unlisten = [];
-  }
-
-  /** Selection for a tab, from what that tab last showed. */
-  selectionForTab(mode: ServerMode): Selection {
-    const m = this.state.memory;
-    if (mode === "official") return { mode, profile_id: m.official.profile_id, channel: null };
-    return { mode, profile_id: m.channel.profile_id, channel: m.channel.channel };
   }
 }
 

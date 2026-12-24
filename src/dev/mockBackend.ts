@@ -95,7 +95,7 @@ function idleLogin(): LoginSnapshot {
 class MockState {
   revision = 1;
   profiles: Profile[] = [];
-  cards = new Map<string, string>();
+  cards = new Map<string, { image: string; position: number }>();
   settings = defaultSettings();
   install = readyInstall();
   network: AppSnapshot["network"] = "online";
@@ -114,6 +114,32 @@ class MockState {
     { file_name: "yehan-20261221-0915.db", created_at: now() - 86_400_000, schema_version: 1, size_bytes: 28_672 },
   ];
   providers = mockProviders();
+}
+
+/** A stand-in for a picture of the player's own: a sun over hills, `at` parts of the width from the left. */
+function drawn(width: number, height: number, hue: number, at: number): string {
+  const c = document.createElement("canvas");
+  Object.assign(c, { width, height });
+  const g = c.getContext("2d");
+  if (!g) return "";
+  const sky = g.createLinearGradient(0, 0, 0, height);
+  sky.addColorStop(0, `hsl(${hue} 45% 34%)`);
+  sky.addColorStop(1, `hsl(${hue + 50} 70% 72%)`);
+  g.fillStyle = sky;
+  g.fillRect(0, 0, width, height);
+  g.fillStyle = `hsl(${hue + 60} 90% 88%)`;
+  g.beginPath();
+  g.arc(width * at, height * 0.42, height * 0.17, 0, 7);
+  g.fill();
+  [0.62, 0.76].forEach((y, i) => {
+    g.fillStyle = `hsl(${hue} 34% ${30 - i * 12}%)`;
+    g.beginPath();
+    g.moveTo(0, height);
+    for (let x = 0; x <= width; x += 8) g.lineTo(x, height * (y + 0.06 * Math.sin(x / (height * (0.5 - i * 0.14)) + i)));
+    g.lineTo(width, height);
+    g.fill();
+  });
+  return c.toDataURL("image/webp", 0.9);
 }
 
 export function createMockBackend(): Backend {
@@ -188,6 +214,7 @@ export function createMockBackend(): Backend {
       revision: s.revision,
       selection: { ...s.selection },
       login: { ...login, actions: [...login.actions] },
+      logins: [...s.entries.values()].sort((a, b) => a.request_id! - b.request_id!).map((l) => ({ ...l, actions: [...l.actions] })),
       games: s.games.map((g) => ({ ...g })),
       install: installNow(),
       network: s.network,
@@ -274,6 +301,7 @@ export function createMockBackend(): Backend {
   }
 
   function deriveSelectionChange(sel: Selection) {
+    if (slotOf(sel) === slotOf(s.selection)) return;
     if (["failed", "cancelled"].includes(current().phase)) s.entries.delete(slotOf(s.selection));
     s.selection = { ...sel };
     if (sel.profile_id) {
@@ -289,8 +317,10 @@ export function createMockBackend(): Backend {
   }
 
   function perform(action: UserAction, rid: number | null): ActionOutcome {
-    const l = current();
-    if (rid !== null && rid !== l.request_id) return { snapshot: snapshot(), ui: null };
+    // With an id the action belongs to that entry, whichever account is selected.
+    const l = rid === null ? current() : [...s.entries.values()].find((e) => e.request_id === rid);
+    if (!l) return { snapshot: snapshot(), ui: null };
+    const slot = [...s.entries].find(([, e]) => e === l)?.[0];
     let ui: UiEffect | null = null;
     switch (action) {
       case "continue_login":
@@ -299,7 +329,7 @@ export function createMockBackend(): Backend {
       case "cancel":
         if (["preparing", "signing_in", "starting_game"].includes(l.phase) && !clientOf(l))
           Object.assign(l, cancelled);
-        else if (!clientOf(l)) s.entries.delete(slotOf(s.selection));
+        else if (!clientOf(l) && slot) s.entries.delete(slot);
         break;
       case "relogin":
         Object.assign(l, signingIn(l.provider), { actions: ["return_to_game", "show_steps"] });
@@ -329,12 +359,13 @@ export function createMockBackend(): Backend {
   }
 
   function emitProfiles() {
-    emit("yehan://profiles", s.profiles.filter((p) => !p.deleted_at).sort((a, b) => a.sort_order - b.sort_order));
+    // Copies, like everything that comes from Rust.
+    emit("yehan://profiles", s.profiles.filter((p) => !p.deleted_at).sort((a, b) => a.sort_order - b.sort_order).map((p) => ({ ...p })));
   }
 
   function validate(input: ProfileInput) {
-    if (!input.remark.trim()) throw { code: "invalid_input", message: "请填写备注名。" };
-    if (input.mode === "channel" && !input.channel) throw { code: "invalid_input", message: "渠道服档案需要选择渠道。" };
+    if (!input.remark.trim()) throw { code: "invalid_input", message: "名字不能为空。" };
+    if (input.mode === "channel" && !input.channel) throw { code: "invalid_input", message: "渠道服账号必须选择渠道。" };
   }
 
   // ---------- scenarios ----------
@@ -357,6 +388,21 @@ export function createMockBackend(): Backend {
     case "empty":
       s.settings.first_run_done = false;
       break;
+    // Own pictures in the sizes of 0.1.5 (a wide strip) and of today, with and without an avatar.
+    case "pictures":
+      multi();
+      s.cards.set("p-wudao", { image: drawn(1356, 384, 330, 0.12), position: 50 });
+      s.cards.set("p-laixin", { image: drawn(1280, 800, 200, 0.7), position: 50 });
+      P.wudao.avatar_image = drawn(256, 256, 20, 0.5);
+      P.changye.avatar_image = drawn(256, 256, 150, 0.4);
+      break;
+    case "many": {
+      multi();
+      const kinds: Profile["avatar"][] = ["key", "candle", "rose", "compass", "quill", "raven", "moon", "swallow"];
+      const names = ["旧钥匙", "烛下", "玫瑰园", "南归", "未寄出的信", "渡鸦", "巡夜人", "燕尾"];
+      s.profiles = [...s.profiles, ...names.map((n, i) => mkProfile(`p-more-${i}`, n, i % 3 ? "official" : "channel", i % 3 ? null : "huawei", i % 2 ? "ios" : "android", kinds[i], 5 + i))];
+      break;
+    }
     case "single":
       s.profiles = [P.wanfeng];
       s.selection = { mode: "official", profile_id: "p-wanfeng", channel: null };
@@ -494,7 +540,13 @@ export function createMockBackend(): Backend {
       emit("yehan://settings", { ...s.settings });
       return push();
     },
-    begin_login: () => begin(),
+    sign_in: (a) => {
+      deriveSelectionChange(a.selection as Selection);
+      emit("yehan://settings", { ...s.settings });
+      const l = current();
+      if (l.phase === "signed_out") Object.assign(l, signingIn(l.provider), { actions: ["return_to_game", "show_steps"] });
+      return clientOf(l) ? push() : begin();
+    },
     cancel_login: (a) => perform("cancel", a.request_id as number).snapshot,
     perform_action: (a) => perform(a.action as UserAction, (a.request_id as number | null) ?? null),
     focus_client: () => null,
@@ -516,16 +568,19 @@ export function createMockBackend(): Backend {
       emitProfiles();
       return p;
     },
-    profile_cards: () => s.profiles.filter((p) => !p.deleted_at && s.cards.has(p.id)).map((p) => ({ profile_id: p.id, image: s.cards.get(p.id)! })),
+    profile_cards: () => s.profiles.filter((p) => !p.deleted_at && s.cards.has(p.id)).map((p) => ({ profile_id: p.id, ...s.cards.get(p.id)! })),
     set_profile_card: (a) => {
-      if (a.image) s.cards.set(a.id as string, a.image as string);
+      if (a.image) s.cards.set(a.id as string, { image: a.image as string, position: 50 });
       else s.cards.delete(a.id as string);
+    },
+    set_card_position: (a) => {
+      s.cards.get(a.id as string)!.position = a.position as number;
     },
     update_profile: (a) => {
       const input = a.input as ProfileInput;
       validate(input);
       const p = s.profiles.find((x) => x.id === a.id);
-      if (!p) throw { code: "not_found", message: "没有找到这个档案。" };
+      if (!p) throw { code: "not_found", message: "找不到该账号，它可能已被移除。" };
       Object.assign(p, input, { remark: input.remark.trim(), updated_at: now() });
       emitProfiles();
       if (s.selection.profile_id === p.id && (p.mode !== s.selection.mode || p.channel !== s.selection.channel)) {
@@ -536,7 +591,7 @@ export function createMockBackend(): Backend {
     },
     remove_profile: (a) => {
       const p = s.profiles.find((x) => x.id === a.id);
-      if (!p) throw { code: "not_found", message: "没有找到这个档案。" };
+      if (!p) throw { code: "not_found", message: "找不到该账号，它可能已被移除。" };
       p.deleted_at = now();
       if (s.selection.profile_id === p.id) {
         deriveSelectionChange({ mode: s.selection.mode, profile_id: null, channel: s.selection.mode === "channel" ? p.channel : null });
@@ -547,7 +602,7 @@ export function createMockBackend(): Backend {
     },
     restore_profile: (a) => {
       const p = s.profiles.find((x) => x.id === a.id);
-      if (!p) throw { code: "not_found", message: "没有找到这个档案。" };
+      if (!p) throw { code: "not_found", message: "找不到该账号，它可能已被移除。" };
       p.deleted_at = null;
       emitProfiles();
       return p;
@@ -611,7 +666,7 @@ export function createMockBackend(): Backend {
       const add = [mkProfile("p-import-a", "旧电脑大号", "official", null, "android", "compass", 8), mkProfile("p-import-b", "旧电脑小号", "channel", "huawei", null, "raven", 9)];
       const fresh = add.filter((a) => !s.profiles.some((p) => p.id === a.id));
       s.profiles.push(...fresh);
-      emit("yehan://profiles", s.profiles.filter((p) => !p.deleted_at));
+      emitProfiles();
       return { added: fresh.length, skipped: 4 + add.length - fresh.length, unreadable: 0 };
     },
     install_update_package: () => ({ status: "cancelled" }),

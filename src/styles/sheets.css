@@ -1,0 +1,510 @@
+/* The windows above the wall, and what is in them: grouped rows, forms, lists, pictures. */
+.layer {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+}
+.layer.is-leaving {
+  pointer-events: none;
+}
+.dim {
+  position: absolute;
+  inset: 0;
+  background: var(--dim);
+}
+.sheet {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(var(--w), calc(100% - 3rem));
+  height: calc(100% - 3rem);
+  border-radius: 2.125rem;
+  background: var(--sheet);
+  box-shadow: var(--drop);
+  will-change: transform;
+}
+.sheet:focus-visible {
+  outline: none;
+}
+.layer--card .sheet {
+  height: auto;
+  max-height: calc(100% - 3rem);
+}
+.sheet__head {
+  position: relative;
+  flex: none;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 0.75rem;
+  height: 4rem;
+  padding: 0.25rem 1rem 0;
+  z-index: 1;
+  touch-action: none;
+}
+.sheet__title {
+  overflow: hidden;
+  font-size: 1.0625rem;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.sheet__end {
+  justify-self: end;
+}
+.sheet__body {
+  flex: 1;
+  min-height: 0;
+  padding: 0 1.375rem 1.5rem;
+  border-radius: 0 0 2.125rem 2.125rem;
+}
+
+/* ---------- grouped rows ---------- */
+.part {
+  margin-bottom: 1.375rem;
+  scroll-margin-top: 0.25rem;
+}
+.part__title {
+  padding: 0 1.125rem 0.4375rem;
+  color: var(--text-2);
+  font-size: 0.8125rem;
+  line-height: 1.125rem;
+  font-weight: 500;
+}
+.part__note {
+  padding: 0.5rem 1.125rem 0;
+}
+.group {
+  overflow: hidden;
+  border-radius: 1.5rem;
+  background: var(--cell);
+}
+.row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  width: 100%;
+  min-height: 3.25rem;
+  padding: 0.5rem 0.875rem 0.5rem 1.125rem;
+  text-align: left;
+}
+.row + .row::before,
+.row + li > .row::before,
+ul + .row::before,
+li + li > .row::before {
+  content: "";
+  position: absolute;
+  left: 1.125rem;
+  right: 1.125rem;
+  top: 0;
+  height: 1px;
+  background: var(--line);
+}
+button.row:not(:disabled):hover {
+  background: var(--fill-2);
+}
+button.row:active {
+  background: var(--fill);
+}
+button.row:focus-visible {
+  outline-offset: -3px;
+  border-radius: 1.5rem;
+}
+button.row:disabled {
+  opacity: 0.45;
+}
+.row > svg {
+  flex: none;
+  color: var(--text-2);
+}
+.row__text {
+  flex: 1;
+  min-width: 0;
+}
+.row__label {
+  display: flex;
+  align-items: center;
+  gap: 0.4375rem;
+}
+.row__hint {
+  display: block;
+  color: var(--text-2);
+  font-size: 0.8125rem;
+  line-height: 1.1875rem;
+}
+.row__value {
+  color: var(--text-2);
+}
+.row__do {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-right: -0.25rem;
+}
+.row--act {
+  color: var(--blue);
+}
+.row--act > svg {
+  color: inherit;
+}
+.path {
+  display: block;
+  font-family: var(--mono);
+  font-size: 0.8125rem;
+  line-height: 1.1875rem;
+  overflow-wrap: anywhere;
+}
+/* below a row that opens it */
+.fold {
+  padding: 0 1.125rem 0.875rem;
+}
+.fold li + li {
+  margin-top: 0.25rem;
+}
+
+/* ---------- update ---------- */
+.news {
+  display: grid;
+  gap: 0.625rem;
+  padding: 0.875rem 1.125rem;
+}
+.news__title {
+  display: flex;
+  align-items: baseline;
+  gap: 0.625rem;
+  font-size: 1.0625rem;
+  font-weight: 600;
+}
+.news__notes {
+  max-height: 11rem;
+  font-size: 0.875rem;
+  line-height: 1.375rem;
+  white-space: pre-wrap;
+  user-select: text;
+}
+.news__do {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.progress {
+  height: 0.375rem;
+  overflow: hidden;
+  border-radius: 0.1875rem;
+  background: var(--fill);
+}
+.progress__bar {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--blue);
+  transform-origin: 0 50%;
+  transition: transform 0.3s linear;
+}
+
+/* ---------- account form ---------- */
+.form {
+  display: grid;
+  grid-template-columns: minmax(0, 17.5rem) minmax(0, 1fr);
+  gap: 0 1.375rem;
+  align-items: start;
+}
+.look {
+  position: sticky;
+  top: 0;
+  display: grid;
+  gap: 0.875rem;
+}
+.look__card {
+  position: relative;
+  aspect-ratio: 1.6;
+}
+.look__card .card {
+  pointer-events: none;
+}
+/* the choice of a background: small cards, the player's own picture first */
+.backs {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.625rem;
+}
+.backs__drawn {
+  display: contents;
+}
+.back {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3125rem;
+  height: 2.5rem;
+  border-radius: 0.625rem;
+  background: var(--fill-2);
+  color: var(--blue);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  transition: transform 0.4s var(--spring);
+}
+.back--own {
+  grid-column: span 2;
+}
+.back > :is(.poster, .card__photo) {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+.back__text {
+  position: relative;
+  padding: 0.125rem 0.5rem;
+  border-radius: 1rem;
+  background: rgb(0 0 0 / 0.55);
+  color: #fff;
+}
+.back:active {
+  transform: scale(0.93);
+}
+.back:is([aria-checked="true"], .is-on) {
+  box-shadow:
+    0 0 0 2px var(--sheet),
+    0 0 0 4px var(--text);
+}
+.portrait {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.25rem;
+}
+.portrait > .face,
+.portrait__none {
+  flex: none;
+}
+.portrait__none {
+  display: grid;
+  place-items: center;
+  width: 4.5rem;
+  height: 4.5rem;
+  border-radius: 50%;
+  background: var(--fill-2);
+  color: var(--text-2);
+}
+.portrait__do {
+  display: flex;
+  align-items: center;
+  gap: 0.875rem;
+}
+.portrait .hint {
+  margin-top: 0.4375rem;
+}
+.field {
+  display: grid;
+  gap: 0.4375rem;
+  margin-bottom: 1rem;
+}
+.field__label {
+  padding-left: 0.25rem;
+  color: var(--text-2);
+  font-size: 0.8125rem;
+  line-height: 1.125rem;
+  font-weight: 500;
+}
+.field__opt {
+  margin-left: 0.375rem;
+  color: var(--text-3);
+}
+.field .problem {
+  padding-left: 0.25rem;
+}
+.field .group .row {
+  min-height: 2.75rem;
+}
+@media (max-width: 760px) {
+  .form {
+    grid-template-columns: minmax(0, 15.5rem) minmax(0, 1fr);
+    gap: 0 1.125rem;
+  }
+}
+
+/* ---------- channels ---------- */
+.chooser .search {
+  flex: none;
+  margin: 0 1.375rem 1rem;
+}
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.625rem;
+}
+.tile {
+  display: grid;
+  justify-items: center;
+  gap: 0.4375rem;
+  width: 100%;
+  padding: 0.875rem 0.25rem 0.75rem;
+  border-radius: 1.375rem;
+  background: var(--cell);
+  font-size: 0.875rem;
+  line-height: 1.125rem;
+  font-weight: 500;
+  transition: transform 0.4s var(--spring);
+}
+.tile:hover {
+  background: color-mix(in srgb, var(--cell), var(--text) 6%);
+}
+.tile:active {
+  transform: scale(0.95);
+}
+.tile[aria-current="true"] {
+  box-shadow: inset 0 0 0 2px var(--blue);
+}
+.pair {
+  position: relative;
+  display: flex;
+}
+.pair .row {
+  flex: 1;
+  padding-right: 3.5rem;
+}
+.pair .icon {
+  position: absolute;
+  right: 0.5rem;
+  top: 50%;
+  margin-top: -1rem;
+}
+
+/* ---------- steps ---------- */
+.steps__who {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 0.25rem 0 1.25rem;
+}
+.steps__who b {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 1.0625rem;
+  font-weight: 600;
+}
+.steps__n {
+  flex: none;
+  align-self: start;
+  display: grid;
+  place-items: center;
+  width: 1.625rem;
+  height: 1.625rem;
+  border-radius: 50%;
+  background: var(--fill);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+.steps .row {
+  padding-block: 0.75rem;
+}
+.level--ok {
+  color: var(--green);
+}
+.level--off {
+  color: var(--text-3);
+}
+
+/* ---------- diagnostics ---------- */
+.logbox {
+  max-height: 16rem;
+  padding: 0.875rem 1.125rem;
+  overflow: auto;
+  border-radius: 1.5rem;
+  background: var(--cell);
+  font: 0.75rem/1.125rem var(--mono);
+  white-space: pre;
+  scrollbar-width: thin;
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+.chips li {
+  display: flex;
+  gap: 0.375rem;
+  padding: 0 0.75rem;
+  border-radius: 0.875rem;
+  background: var(--cell);
+  font-size: 0.8125rem;
+  line-height: 1.75rem;
+}
+.chips span {
+  color: var(--text-2);
+}
+
+/* ---------- choosing part of a picture ---------- */
+.crop {
+  display: grid;
+  gap: 1rem;
+  justify-items: center;
+}
+.crop__stage {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  touch-action: none;
+}
+.crop__stage--card {
+  aspect-ratio: 1.6;
+  border-radius: 1.625rem;
+}
+.crop__stage--round {
+  width: 15rem;
+  border-radius: 50%;
+}
+.crop__view {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: inherit;
+  cursor: grab;
+}
+.crop__view:active {
+  cursor: grabbing;
+}
+.crop__view:focus-visible {
+  outline: none;
+}
+.crop__stage:has(.crop__view:focus-visible) {
+  outline: 2.5px solid var(--blue);
+  outline-offset: 2px;
+}
+.crop__stage .card {
+  pointer-events: none;
+  background: none;
+}
+.crop__zoom {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  width: min(20rem, 100%);
+  color: var(--text-2);
+  font-size: 0.8125rem;
+}
+.range {
+  flex: 1;
+  height: 1.75rem;
+  appearance: none;
+  background: linear-gradient(var(--fill), var(--fill)) center / 100% 0.25rem no-repeat;
+}
+.range::-webkit-slider-thumb {
+  appearance: none;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+}
+.crop__more {
+  display: flex;
+  gap: 0.5rem;
+}

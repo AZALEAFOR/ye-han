@@ -1,20 +1,20 @@
-// Settings center (gear): a full-height sheet with calm sections.
-import { useEffect, useId, useRef, useState } from "react";
+// Settings (gear): groups of rows on one sheet.
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { api } from "../bridge/api";
-import type { AppInfo, BackupInfo, ImportResult, InstallationReport, Settings, SettingsPatch, UpdateStatus } from "../bridge/types";
+import type { AppInfo, BackupInfo, ImportResult, InstallationReport, Profile, ProviderInfo, Settings, SettingsPatch, UpdateStatus } from "../bridge/types";
 import { reportError, useController } from "../state/controller";
 import { showToast } from "../state/toasts";
-import { Segmented, Switch } from "./controls";
-import { Icon } from "./icons/Icon";
-import { LogoMark } from "./icons/Brass";
-import { Overlay } from "./Overlay";
-import { SERIF } from "./serif";
-import { INSTALL_ISSUE, INSTALL_SOURCE, INSTALL_STATUS, formatBytes, formatDay, formatTime } from "./text";
+import { Face } from "./art/Face";
+import { Part, Segmented, Switch } from "./controls";
+import { Icon, type IconName } from "./icons/Icon";
+import { MiddleEllipsis } from "./MiddleEllipsis";
+import { Sheet } from "./Sheet";
+import { formatBytes, formatDay, formatTime, INSTALL_ISSUE, INSTALL_SOURCE, INSTALL_STATUS, ownershipLine } from "./text";
 import { UpdateSection } from "./UpdateSection";
 
 export type SettingsSection = "game" | "data" | "update" | null;
 
-function importOutcome({ added, skipped, unreadable }: ImportResult) {
+export function importOutcome({ added, skipped, unreadable }: ImportResult) {
   const parts = [added ? `已导入 ${added} 个账号` : "没有导入新账号"];
   if (skipped) parts.push(`${skipped} 个已经有了，没有改动`);
   if (unreadable) parts.push(`${unreadable} 个读不出来`);
@@ -31,6 +31,15 @@ function ScrollTo({ section, settled }: { section: SettingsSection; settled: boo
   return <span ref={here} hidden />;
 }
 
+function Act({ icon, children, onClick, busy, disabled, fold }: { icon: IconName; children: React.ReactNode; onClick: () => void; busy?: boolean; disabled?: boolean; fold?: boolean }) {
+  return (
+    <button type="button" className="row row--act" onClick={onClick} aria-busy={busy || undefined} disabled={disabled} aria-expanded={fold}>
+      <Icon name={icon} size={18} strokeWidth={1.7} />
+      {children}
+    </button>
+  );
+}
+
 export function SettingsSheet({
   open,
   focusSection,
@@ -39,6 +48,9 @@ export function SettingsSheet({
   install,
   app,
   update,
+  profiles,
+  providers,
+  readOnly,
   onDiagnostics,
 }: {
   open: boolean;
@@ -48,34 +60,38 @@ export function SettingsSheet({
   install: InstallationReport;
   app: AppInfo | null;
   update: UpdateStatus;
+  profiles: Profile[];
+  providers: ProviderInfo[];
+  readOnly: boolean;
   onDiagnostics: () => void;
 }) {
-  const titleId = useId();
+  const id = useId();
   const controller = useController();
   const [backups, setBackups] = useState<BackupInfo[] | null>(null);
+  const [removed, setRemoved] = useState<Profile[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [restoring, setRestoring] = useState<string | null>(null);
   const [licences, setLicences] = useState(false);
 
-  const loadBackups = () =>
-    void api
-      .listBackups()
-      .then(setBackups)
-      .catch(() => setBackups([]));
-
+  const loadBackups = useCallback(
+    () =>
+      void api
+        .listBackups()
+        .then(setBackups)
+        .catch(() => setBackups([])),
+    [],
+  );
   useEffect(() => {
     if (!open) return;
     setRestoring(null);
+    setLicences(false);
     loadBackups();
-  }, [open]);
+  }, [open, loadBackups]);
+  useEffect(() => {
+    if (open) void api.listRemovedProfiles().then(setRemoved, () => setRemoved([]));
+  }, [open, profiles]);
 
-  const patch = async (p: SettingsPatch) => {
-    try {
-      await api.updateSettings(p);
-    } catch (e) {
-      reportError(e);
-    }
-  };
+  const patch = (p: SettingsPatch) => void api.updateSettings(p).catch(reportError);
   const task = async (key: string, fn: () => Promise<unknown>) => {
     if (busy) return;
     setBusy(key);
@@ -87,105 +103,137 @@ export function SettingsSheet({
       setBusy(null);
     }
   };
+  const bringBack = (p: Profile, row: Element | null) =>
+    task(`back-${p.id}`, async () => {
+      const next = row?.nextElementSibling ?? row?.previousElementSibling;
+      const sheet = row?.closest<HTMLElement>("[role=dialog]");
+      await api.restoreProfile(p.id);
+      showToast({ text: `已恢复「${p.remark}」。`, tone: "ok" });
+      await controller.reloadCards();
+      // The row leaves with the focus: the keyboard goes on with the next one.
+      window.setTimeout(() => document.activeElement === document.body && (next?.querySelector("button") ?? sheet)?.focus());
+    });
 
   const st = INSTALL_STATUS[install.status];
+  const lost = install.status === "missing" || install.status === "invalid";
   return (
-    <Overlay open={open} onClose={onClose} variant="sheet" width={480} labelledBy={titleId} className="sheet settings">
-      <header className="sheet__head">
-        <h2 id={titleId} className="sheet__title serif">
-          {SERIF.settings}
-        </h2>
-        <button type="button" className="iconbtn" aria-label="关闭设置" data-tip="关闭" data-tip-align="end" onClick={onClose}>
-          <Icon name="close" size={18} />
-        </button>
-      </header>
-      <div className="sheet__body">
+    <Sheet open={open} onClose={onClose} title="设置" width={620}>
+      <div className="sheet__body scrolls">
         <ScrollTo section={focusSection} settled={backups !== null} />
-        <section className="sset" data-section="game" aria-labelledby={`${titleId}-game`}>
-          <h3 id={`${titleId}-game`} className="sset__title serif">
-            {SERIF.secGame}
-          </h3>
-          <div className="pathcard">
-            <span className={`pathcard__state tone-${st.tone}`}>
-              <span className="dot" aria-hidden="true" />
-              {st.label}
-              {install.source && <span className="pathcard__src"> · {INSTALL_SOURCE[install.source]}</span>}
+
+        <Part id={`${id}-look`} title="外观">
+          <div className="row">
+            <span className="row__text" id={`${id}-theme`}>
+              界面颜色
             </span>
-            <code className="pathcard__path" title={install.game_dir ?? undefined}>
-              {install.game_dir ?? "尚未找到游戏目录"}
-            </code>
-            {install.issues.length > 0 && (
-              <ul className="pathcard__issues">
-                {install.issues.map((i) => (
-                  <li key={i}>{INSTALL_ISSUE[i]}</li>
-                ))}
-              </ul>
-            )}
-            <p className="pathcard__meta">
-              夜函直接启动该目录中的游戏程序。{install.checked_at ? `检测于 ${formatTime(install.checked_at)}` : ""}
-            </p>
+            <Segmented
+              labelledBy={`${id}-theme`}
+              value={settings.theme}
+              onChange={(v) => patch({ theme: v })}
+              options={[
+                { value: "dark", label: "深色" },
+                { value: "light", label: "浅色" },
+                { value: "system", label: "跟随系统" },
+              ]}
+            />
           </div>
-          <div className="btnrow">
-            <button
-              type="button"
-              className="outlinebtn outlinebtn--sm"
-              aria-busy={busy === "choose" || undefined}
-              onClick={() => task("choose", () => controller.chooseGameDir())}
-            >
-              <Icon name="folder" size={16} />
-              选择位置
-            </button>
-            <button
-              type="button"
-              className="outlinebtn outlinebtn--sm"
-              aria-busy={busy === "redetect" || undefined}
+          <div className="row">
+            <span className="row__text" id={`${id}-motion`}>
+              界面动效
+            </span>
+            <Segmented
+              labelledBy={`${id}-motion`}
+              value={settings.motion}
+              onChange={(v) => patch({ motion: v })}
+              options={[
+                { value: "full", label: "完整" },
+                { value: "reduced", label: "减少" },
+                { value: "system", label: "跟随系统" },
+              ]}
+            />
+          </div>
+        </Part>
+
+        <Part id={`${id}-game`} title="游戏位置" section="game">
+          <div className="row">
+            <div className="row__text">
+              <span className={`row__label tone-${st.tone}`}>
+                <i className="dot" />
+                {st.label}
+                {install.source && <span className="row__value">{INSTALL_SOURCE[install.source]}</span>}
+              </span>
+              <code className="path">{install.game_dir ?? "尚未找到游戏目录"}</code>
+              {install.issues.length > 0 && <span className="problem">{install.issues.map((i) => INSTALL_ISSUE[i]).join("；")}</span>}
+              {install.checked_at > 0 && <span className="row__hint">检测于 {formatTime(install.checked_at)}</span>}
+            </div>
+          </div>
+          <Act icon="folder" busy={busy === "choose"} onClick={() => task("choose", () => controller.chooseGameDir())}>
+            选择位置
+          </Act>
+          <Act
+            icon="refresh"
+            busy={busy === "redetect"}
+            onClick={() =>
+              task("redetect", async () => {
+                const r = await controller.redetect();
+                if (!r) return;
+                const found = r.status === "ready" || r.status === "running";
+                showToast({ text: found ? "已重新检测，游戏可用。" : "已重新检测，仍未找到游戏。", tone: found ? "ok" : "neutral" });
+              })
+            }
+          >
+            重新检测
+          </Act>
+          {settings.game_dir && (
+            <Act
+              icon="undo"
               onClick={() =>
-                task("redetect", async () => {
-                  const r = await controller.redetect();
-                  if (r)
-                    showToast({
-                      text: r.status === "ready" || r.status === "running" ? "已重新检测，游戏可用。" : "已重新检测，仍未找到游戏。",
-                      tone: r.status === "ready" || r.status === "running" ? "ok" : "neutral",
-                    });
+                task("clear", async () => {
+                  await api.clearGameDir();
+                  await controller.refresh();
+                  showToast({ text: "已恢复自动识别。", tone: "ok" });
                 })
               }
             >
-              <Icon name="refresh" size={16} />
-              重新检测
-            </button>
-            {(install.status === "missing" || install.status === "invalid") && (
-              <button type="button" className="quiet" onClick={() => task("site", api.openOfficialSite)}>
-                去官网下载
-              </button>
-            )}
-            {settings.game_dir && (
-              <button
-                type="button"
-                className="quiet"
-                onClick={() =>
-                  task("clear", async () => {
-                    await api.clearGameDir();
-                    await controller.refresh();
-                    showToast({ text: "已恢复自动识别。", tone: "ok" });
-                  })
-                }
-              >
-                恢复自动识别
-              </button>
-            )}
-          </div>
-        </section>
+              恢复自动识别
+            </Act>
+          )}
+          {lost && (
+            <Act icon="out" onClick={() => task("site", api.openOfficialSite)}>
+              去官网下载
+            </Act>
+          )}
+        </Part>
 
-        <section className="sset" aria-labelledby={`${titleId}-win`}>
-          <h3 id={`${titleId}-win`} className="sset__title serif">
-            {SERIF.secWindow}
-          </h3>
-          <div className="sset__row">
-            <span className="sset__label" id={`${titleId}-close`}>
+        <Part id={`${id}-login`} title="登录">
+          <Switch checked={settings.network_check} onChange={(v) => patch({ network_check: v })} label="启动前检查网络" />
+          <Switch
+            checked={settings.observe_client_log}
+            onChange={(v) => patch({ observe_client_log: v })}
+            label="读取游戏日志以判断登录结果"
+            hint="只读游戏自身的日志，用来得知是否登录成功、是否在更新资源，不提取任何账号信息。"
+          />
+          <Act
+            icon="remove"
+            disabled={!!busy}
+            onClick={() =>
+              task("forget", async () => {
+                await api.forgetAccount(null);
+                showToast({ text: "已清除，下次直接登录时会重新询问。", tone: "ok" });
+              })
+            }
+          >
+            清除「直接登录」保存的登录
+          </Act>
+        </Part>
+
+        <Part id={`${id}-win`} title="窗口">
+          <div className="row">
+            <span className="row__text" id={`${id}-close`}>
               关闭按钮
             </span>
             <Segmented
-              labelledBy={`${titleId}-close`}
+              labelledBy={`${id}-close`}
               value={settings.close_behavior}
               onChange={(v) => patch({ close_behavior: v })}
               options={[
@@ -195,89 +243,86 @@ export function SettingsSheet({
             />
           </div>
           <Switch checked={settings.tray_after_launch} onChange={(v) => patch({ tray_after_launch: v })} label="进入游戏后隐藏到托盘" />
-        </section>
+        </Part>
 
-        <section className="sset" aria-labelledby={`${titleId}-theme`}>
-          <h3 id={`${titleId}-theme`} className="sset__title serif">
-            {SERIF.secTheme}
-          </h3>
-          <Segmented
-            labelledBy={`${titleId}-theme`}
-            value={settings.theme}
-            onChange={(v) => patch({ theme: v })}
-            options={[
-              { value: "dark", label: "深色" },
-              { value: "light", label: "浅色" },
-              { value: "system", label: "跟随系统" },
-            ]}
-          />
-        </section>
+        {removed.length > 0 && (
+          <Part id={`${id}-removed`} title="最近移除" note="30 天内可以恢复，之后连同保存的登录一起删除，真实账号不受影响。">
+            <ul aria-label="最近移除">
+              {removed.map((p) => (
+                <li key={p.id} className="row">
+                  <Face kind={p.avatar} image={p.avatar_image} size={34} />
+                  <span className="row__text">
+                    <MiddleEllipsis text={p.remark} />
+                    <span className="row__hint">{ownershipLine(p, providers)}</span>
+                  </span>
+                  <button type="button" className="link" aria-label={`恢复「${p.remark}」`} disabled={readOnly || !!busy} onClick={(e) => bringBack(p, e.currentTarget.closest("li"))}>
+                    恢复
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </Part>
+        )}
 
-        <section className="sset" aria-labelledby={`${titleId}-motion`}>
-          <h3 id={`${titleId}-motion`} className="sset__title serif">
-            {SERIF.secMotion}
-          </h3>
-          <Segmented
-            labelledBy={`${titleId}-motion`}
-            value={settings.motion}
-            onChange={(v) => patch({ motion: v })}
-            options={[
-              { value: "system", label: "跟随系统" },
-              { value: "reduced", label: "减少" },
-              { value: "full", label: "完整" },
-            ]}
-          />
-        </section>
+        <Part
+          id={`${id}-move`}
+          title="换电脑"
+          section="data"
+          note="在旧电脑上导出，把文件带到新电脑上导入。文件里有名字、说明、头像、背景和顺序，没有登录：到新电脑上要重新登录一次。"
+        >
+          <Act
+            icon="out"
+            busy={busy === "export"}
+            onClick={() =>
+              task("export", async () => {
+                const done = await api.exportAccounts(`夜函账号-${formatDay(Date.now())}`);
+                if (done) showToast({ text: `已导出 ${done.accounts} 个账号。`, tone: "ok" });
+              })
+            }
+          >
+            导出账号
+          </Act>
+          <Act
+            icon="in"
+            busy={busy === "import"}
+            onClick={() =>
+              task("import", async () => {
+                const done = await controller.importAccounts();
+                if (!done) return;
+                if (done.added) loadBackups();
+                showToast(importOutcome(done));
+              })
+            }
+          >
+            导入账号
+          </Act>
+        </Part>
 
-        <section className="sset" aria-labelledby={`${titleId}-client`}>
-          <h3 id={`${titleId}-client`} className="sset__title serif">
-            {SERIF.secClient}
-          </h3>
-          <Switch
-            checked={settings.observe_client_log}
-            onChange={(v) => patch({ observe_client_log: v })}
-            label="读取游戏日志以判断登录结果"
-            hint="只读游戏自身的日志，用来得知是否登录成功、是否在更新资源，不提取任何账号信息。"
-          />
-          <Switch checked={settings.network_check} onChange={(v) => patch({ network_check: v })} label="启动前检查网络" />
-          <div className="btnrow">
-            <button
-              type="button"
-              className="quiet"
-              disabled={!!busy}
-              onClick={() =>
-                task("forget", async () => {
-                  await api.forgetAccount(null);
-                  showToast({ text: "已清除，下次不选账号登录时会重新询问。", tone: "ok" });
-                })
-              }
-            >
-              清除未关联账号的登录
-            </button>
-          </div>
-        </section>
-
-        <section className="sset" data-section="data" aria-labelledby={`${titleId}-data`}>
-          <h3 id={`${titleId}-data`} className="sset__title serif">
-            {SERIF.secData}
-          </h3>
+        <Part id={`${id}-data`} title="备份">
           {backups === null ? (
-            <p className="sset__hint">正在读取备份…</p>
+            <p className="row row__value">正在读取备份…</p>
           ) : backups.length === 0 ? (
-            <p className="sset__hint">还没有备份。</p>
+            <p className="row row__value">还没有备份。</p>
           ) : (
-            <ul className="backups">
+            <ul aria-label="备份">
               {backups.map((b) => (
-                <li key={b.file_name}>
-                  <span className="backups__name">{formatTime(b.created_at)}</span>
-                  <span className="backups__meta">
-                    {restoring === b.file_name ? "会换掉现在的账号档案和设置；现在的数据会先自动备份。" : `${formatBytes(b.size_bytes)} · 数据版本 ${b.schema_version}`}
+                <li key={b.file_name} className="row">
+                  <span className="row__text">
+                    {formatTime(b.created_at)}
+                    <span className="row__hint">
+                      {restoring === b.file_name ? "会换掉现在的账号档案和设置；现在的数据会先自动备份。" : `${formatBytes(b.size_bytes)} · 数据版本 ${b.schema_version}`}
+                    </span>
                   </span>
                   {/* Works on read-only data too: this is how an older 夜函 gets back to its own data. */}
-                  <span className="backups__tools">
+                  <span className="row__do">
+                    {restoring === b.file_name && (
+                      <button type="button" className="link" disabled={!!busy} onClick={() => setRestoring(null)}>
+                        取消
+                      </button>
+                    )}
                     <button
                       type="button"
-                      className="quiet"
+                      className={restoring === b.file_name ? "btn btn--main btn--sm" : "link"}
                       disabled={!!busy}
                       onClick={() => {
                         if (restoring !== b.file_name) {
@@ -294,118 +339,60 @@ export function SettingsSheet({
                     >
                       {restoring === b.file_name ? "确认恢复" : "恢复"}
                     </button>
-                    {restoring === b.file_name && (
-                      <button type="button" className="quiet" disabled={!!busy} onClick={() => setRestoring(null)}>
-                        取消
-                      </button>
-                    )}
                   </span>
                 </li>
               ))}
             </ul>
           )}
-          <div className="btnrow">
-            <button
-              type="button"
-              className="outlinebtn outlinebtn--sm"
-              aria-busy={busy === "backup" || undefined}
-              onClick={() =>
-                task("backup", async () => {
-                  const b = await api.backupNow();
-                  setBackups((x) => [b, ...(x ?? [])]);
-                  showToast({ text: "已备份。", tone: "ok" });
-                })
-              }
-            >
-              立即备份
-            </button>
-            <button type="button" className="quiet" onClick={() => task("folder", () => api.openFolder("data"))}>
-              <Icon name="folder" size={15} />
-              打开数据目录
-            </button>
-          </div>
-          <p className="sset__hint">
-            换电脑时，在旧电脑上导出账号，把文件带到新电脑上导入。文件里有备注、说明、头像、背景和顺序，没有登录：到新电脑上要重新登录一次。
-          </p>
-          <div className="btnrow">
-            <button
-              type="button"
-              className="outlinebtn outlinebtn--sm"
-              aria-busy={busy === "export" || undefined}
-              onClick={() =>
-                task("export", async () => {
-                  const done = await api.exportAccounts(`夜函账号-${formatDay(Date.now())}`);
-                  if (done) showToast({ text: `已导出 ${done.accounts} 个账号。`, tone: "ok" });
-                })
-              }
-            >
-              导出账号
-            </button>
-            <button
-              type="button"
-              className="outlinebtn outlinebtn--sm"
-              aria-busy={busy === "import" || undefined}
-              onClick={() =>
-                task("import", async () => {
-                  const done = await controller.importAccounts();
-                  if (!done) return;
-                  if (done.added) loadBackups();
-                  showToast(importOutcome(done));
-                })
-              }
-            >
-              导入账号
-            </button>
-          </div>
-        </section>
+          <Act
+            icon="plus"
+            busy={busy === "backup"}
+            onClick={() =>
+              task("backup", async () => {
+                const b = await api.backupNow();
+                setBackups((x) => [b, ...(x ?? [])]);
+                showToast({ text: "已备份。", tone: "ok" });
+              })
+            }
+          >
+            立即备份
+          </Act>
+          <Act icon="folder" onClick={() => task("folder", () => api.openFolder("data"))}>
+            打开数据目录
+          </Act>
+        </Part>
 
-        <UpdateSection
-          id={`${titleId}-upd`}
-          app={app}
-          update={update}
-          automatic={settings.update_check}
-          onAutomatic={(v) => patch({ update_check: v })}
-        />
+        <UpdateSection id={`${id}-upd`} app={app} update={update} automatic={settings.update_check} onAutomatic={(v) => patch({ update_check: v })} />
 
-        <section className="sset" aria-labelledby={`${titleId}-diag`}>
-          <h3 id={`${titleId}-diag`} className="sset__title serif">
-            {SERIF.diagnostics}
-          </h3>
-          <p className="sset__hint">遇到问题时在这里查看系统、游戏和网络状态，也可以导出诊断包发给别人看；其中不含账号信息。</p>
-          <div className="btnrow">
-            <button type="button" className="outlinebtn outlinebtn--sm" onClick={onDiagnostics}>
-              打开诊断
-            </button>
-          </div>
-        </section>
+        <Part id={`${id}-diag`} title="诊断" note="遇到问题时在这里查看系统、游戏和网络状态，也可以导出诊断包发给别人看；其中不含账号信息。">
+          <Act icon="info" onClick={onDiagnostics}>
+            打开诊断
+          </Act>
+        </Part>
 
-        <section className="sset about" aria-labelledby={`${titleId}-about`}>
-          <h3 id={`${titleId}-about`} className="sset__title serif">
-            {SERIF.about}
-          </h3>
-          <div className="about__brand">
-            <LogoMark size={22} />
-            <span>
-              {app?.name ?? "夜函"} {app?.version ?? ""}
-            </span>
+        <Part
+          id={`${id}-about`}
+          title="关于"
+          note="独立的第五人格 Windows 登录器。官服在网易自己的登录窗口里登录，夜函不接触密码；渠道服在各渠道的登录页里登录，密码不保存，登录凭据加密存在本机。与网易及各渠道无隶属关系。"
+        >
+          <div className="row">
+            <span className="row__text">{app?.name ?? "夜函"}</span>
+            <span className="row__value">{app?.version ?? ""}</span>
           </div>
-          <p className="sset__hint">独立的第五人格 Windows 登录器。官服在网易自己的登录窗口里登录，夜函不接触密码；渠道服在各渠道的登录页里登录，密码不保存，登录凭据加密存在本机。与网易及各渠道无隶属关系。</p>
-          <button type="button" className="quiet" aria-expanded={licences} onClick={() => setLicences((v) => !v)}>
+          <Act icon={licences ? "chevron-up" : "chevron-down"} fold={licences} onClick={() => setLicences((v) => !v)}>
             开源许可
-            <Icon name={licences ? "chevron-up" : "chevron-down"} size={14} />
-          </button>
+          </Act>
           {licences && (
-            <ul className="licences">
-              <li>夜函 — GPL-3.0-or-later</li>
-              <li>标题字体：Noto Serif SC（思源宋体）子集 — SIL Open Font License 1.1，© Adobe，保留字体名称 “Source”</li>
-              <li>正文字体：系统自带微软雅黑，未随应用分发</li>
-              <li>界面插画：为本项目用图像生成工具制作</li>
-              <li>图标、头像与渠道印章：夜函原创线稿，不含第三方标志</li>
-              <li>Tauri、React — MIT / Apache-2.0</li>
+            <ul className="fold hint">
+              <li>夜函：GPL-3.0-or-later</li>
+              <li>中文字体：Noto Sans SC（思源黑体）子集，SIL Open Font License 1.1，© Adobe，保留字体名称 “Source”</li>
+              <li>英文与数字字体：Inter 子集，SIL Open Font License 1.1，© The Inter Project Authors</li>
+              <li>卡片图案、图标与渠道标记：夜函自己画的，不含第三方标志</li>
+              <li>Tauri、React：MIT / Apache-2.0</li>
             </ul>
           )}
-        </section>
+        </Part>
       </div>
-    </Overlay>
+    </Sheet>
   );
 }

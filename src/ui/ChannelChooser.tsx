@@ -1,44 +1,43 @@
-// 「选择渠道」: anchored chooser (03-channel.png). Six tiles: the channels used last, topped up
-// from the catalog's order; 「全部渠道」 turns to the full list.
-// Choosing only updates the selection; it never opens a browser or starts a login.
-import { useId, useMemo, useRef, useState, type RefObject } from "react";
+// 「选择渠道」: the channels used last as tiles, topped up from the catalog's order, then all of them.
+import { useMemo, useRef, useState } from "react";
 import type { ChannelId, ProviderInfo } from "../bridge/types";
+import { Mono } from "./art/Face";
 import { Icon } from "./icons/Icon";
-import { MonogramSeal } from "./icons/Brass";
-import { Overlay, arrowNav } from "./Overlay";
 import { searchChannels } from "./search";
-import { SERIF } from "./serif";
+import { arrowNav, Sheet } from "./Sheet";
 import { providerTags } from "./text";
 
-export interface ChannelChooserProps {
-  open: boolean;
-  onClose: () => void;
-  anchor?: RefObject<HTMLElement | null>;
-  providers: ProviderInfo[];
-  recent: ChannelId[];
-  current: ChannelId | null;
-  onChoose: (c: ChannelId) => void;
-  onDetails: (p: ProviderInfo) => void;
-  /** "popover" next to the selector, or a centred dialog (e.g. from the profile form). */
-  variant?: "popover" | "dialog";
-}
+const TILES = 6;
 
 function channelOf(p: ProviderInfo): ChannelId | null {
   return p.provider.kind === "channel" ? p.provider.channel : null;
 }
 
-export function ChannelChooser(props: ChannelChooserProps) {
-  const { open, onClose, anchor, providers, recent, current, onChoose, onDetails, variant = "popover" } = props;
-  const titleId = useId();
+export function ChannelChooser({
+  open,
+  onClose,
+  providers,
+  recent,
+  current,
+  onChoose,
+  onDetails,
+}: {
+  open: boolean;
+  onClose: () => void;
+  providers: ProviderInfo[];
+  recent: ChannelId[];
+  current: ChannelId | null;
+  onChoose: (c: ChannelId) => void;
+  onDetails: (p: ProviderInfo) => void;
+}) {
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
-  const [listAll, setListAll] = useState(false);
 
   const channels = useMemo(() => providers.filter((p) => p.provider.kind === "channel"), [providers]);
   const tiles = useMemo(() => {
     const used = recent.map((c) => channels.find((p) => channelOf(p) === c)).filter((p): p is ProviderInfo => !!p);
-    return [...new Set([...used, ...channels])].slice(0, 6);
+    return [...new Set([...used, ...channels])].slice(0, TILES);
   }, [recent, channels]);
   const results = useMemo(() => searchChannels(providers, query), [providers, query]);
   const searching = query.trim().length > 0;
@@ -46,81 +45,54 @@ export function ChannelChooser(props: ChannelChooserProps) {
   const close = () => {
     onClose();
     setQuery("");
-    setListAll(false);
   };
   const choose = (p: ProviderInfo) => {
     const c = channelOf(p);
     if (!c) return;
-    onChoose(c);
     close();
-  };
-  const show = (all: boolean) => {
-    setQuery("");
-    setListAll(all);
-    requestAnimationFrame(() => {
-      bodyRef.current?.scrollTo?.({ top: 0 });
-      bodyRef.current?.querySelector<HTMLElement>("[data-nav]")?.focus({ preventScroll: true });
-    });
+    onChoose(c);
   };
 
-  const row = (p: ProviderInfo) => {
-    const c = channelOf(p);
-    const tags = providerTags(p);
-    return (
-      <li key={p.id} className="crow">
-        <button
-          type="button"
-          data-nav
-          data-cols="1"
-          className={`citem citem--row${c === current ? " is-current" : ""}`}
-          aria-current={c === current || undefined}
-          onClick={() => choose(p)}
-        >
-          <MonogramSeal text={p.monogram} size={28} />
-          <span className="citem__name">{p.display_name}</span>
-          {c === current && <Icon name="check" size={18} className="citem__check" />}
-        </button>
-        <button
-          type="button"
-          className="crow__info"
-          aria-label={`${p.display_name}的登录步骤与验证范围${tags.length ? `（${tags.join("、")}）` : ""}`}
-          data-tip="步骤与验证范围"
-          data-tip-align="end"
-          onClick={() => onDetails(p)}
-        >
-          <Icon name="info" size={16} />
-        </button>
-      </li>
-    );
-  };
+  const list = (items: ProviderInfo[], label: string) => (
+    <ul className="group" aria-label={label}>
+      {items.map((p) => {
+        const c = channelOf(p);
+        const tags = providerTags(p);
+        return (
+          <li key={p.id} className="pair">
+            <button type="button" data-nav className="row" aria-current={c === current || undefined} onClick={() => choose(p)}>
+              <Mono text={p.monogram} size={30} />
+              <span className="row__text">{p.display_name}</span>
+              {c === current && <Icon name="check" size={18} />}
+            </button>
+            <button type="button" className="icon icon--sm" aria-label={`${p.display_name}的登录步骤与验证范围${tags.length ? `（${tags.join("、")}）` : ""}`} title="登录步骤" onClick={() => onDetails(p)}>
+              <Icon name="info" size={18} />
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
 
   return (
-    <Overlay
+    <Sheet
       open={open}
       onClose={close}
-      variant={variant}
-      anchor={anchor}
-      returnFocus={anchor}
+      title="选择渠道"
+      width={480}
+      className="chooser"
       initialFocus={searchRef}
-      width={360}
-      height={376}
-      labelledBy={titleId}
-      className="panel chooser"
-    >
-      <header className="panel__head panel__head--center">
-        <h2 id={titleId} className="panel__title serif">
-          {SERIF.chooseChannel}
-        </h2>
-        <button type="button" className="iconbtn panel__close" aria-label="关闭" data-tip="关闭" data-tip-align="end" onClick={close}>
-          <Icon name="close" size={18} />
+      end={
+        <button type="button" className="btn btn--sm" onClick={close}>
+          取消
         </button>
-      </header>
+      }
+    >
       <label className="search">
-        <Icon name="search" size={18} className="search__icon" />
+        <Icon name="search" size={16} strokeWidth={1.8} />
         <input
           ref={searchRef}
           type="search"
-          className="search__input"
           placeholder="搜索渠道"
           aria-label="搜索渠道"
           value={query}
@@ -136,68 +108,46 @@ export function ChannelChooser(props: ChannelChooserProps) {
           }}
         />
       </label>
-      <div className="panel__body chooser__body" ref={bodyRef} onKeyDown={(e) => arrowNav(e, bodyRef.current, () => searchRef.current?.focus())}>
-        {searching ? (
-          results.length === 0 ? (
-            <div className="empty" role="status">
-              <p>没有找到「{query.trim()}」相关的渠道。</p>
-              <p className="empty__hint">可以试试拼音首字母或英文名，例如 blbl、xiaomi。</p>
-              <div className="empty__actions">
-                <button
-                  type="button"
-                  className="quiet"
-                  onClick={() => {
-                    setQuery("");
-                    searchRef.current?.focus();
-                  }}
-                >
-                  清除搜索
-                </button>
-                <button type="button" className="quiet" onClick={() => show(true)}>
-                  返回全部
-                </button>
-              </div>
-            </div>
-          ) : (
-            <ul className="clist" aria-label="搜索结果">
-              {results.map(row)}
-            </ul>
-          )
-        ) : listAll ? (
-          <ul className="clist" aria-label={SERIF.allChannels}>
-            {channels.map(row)}
-          </ul>
+      <div className="sheet__body scrolls" ref={bodyRef} onKeyDown={(e) => arrowNav(e, bodyRef.current, () => searchRef.current?.focus())}>
+        {!searching ? (
+          <>
+            <section className="part">
+              <h3 className="part__title">常用渠道</h3>
+              <ul className="tiles" aria-label="常用渠道">
+                {tiles.map((p) => (
+                  <li key={p.id}>
+                    <button type="button" data-nav data-cols="3" className="tile" aria-current={channelOf(p) === current || undefined} onClick={() => choose(p)}>
+                      <Mono text={p.monogram} size={36} />
+                      {p.display_name}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+            <section className="part">
+              <h3 className="part__title">全部渠道</h3>
+              {list(channels, "全部渠道")}
+            </section>
+          </>
+        ) : results.length > 0 ? (
+          list(results, "搜索结果")
         ) : (
-          <ul className="cgrid" aria-label={SERIF.commonChannels}>
-            {tiles.map((p) => {
-              const c = channelOf(p);
-              return (
-                <li key={p.id}>
-                  <button
-                    type="button"
-                    data-nav
-                    data-cols="2"
-                    className={`citem citem--tile${c === current ? " is-current" : ""}`}
-                    aria-current={c === current || undefined}
-                    onClick={() => choose(p)}
-                  >
-                    <MonogramSeal text={p.monogram} size={30} />
-                    <span className="citem__name">{p.display_name}</span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
+          <div className="nobody" role="status">
+            <b>没有找到「{query.trim()}」</b>
+            <p>可以试试拼音首字母或英文名，例如 blbl、xiaomi。</p>
+            <button
+              type="button"
+              className="link"
+              onClick={() => {
+                setQuery("");
+                searchRef.current?.focus();
+              }}
+            >
+              清除搜索
+            </button>
+          </div>
         )}
       </div>
-      {!searching && (
-        <footer className="panel__foot panel__foot--rule">
-          <button type="button" className="quiet quiet--center serif-ish" onClick={() => show(!listAll)}>
-            {listAll ? SERIF.commonChannels : SERIF.allChannels}
-            <Icon name="arrow" size={20} strokeWidth={1.3} className={listAll ? "is-back" : undefined} />
-          </button>
-        </footer>
-      )}
-    </Overlay>
+    </Sheet>
   );
 }

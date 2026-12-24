@@ -1,21 +1,28 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "./bridge/api";
-import type { ProviderInfo, ServerMode, UiEffect, UserAction } from "./bridge/types";
-import { Controller, ControllerContext, controller as defaultController, reportError } from "./state/controller";
-import { store as defaultStore, useAppState, type Store } from "./state/store";
-import { Art } from "./ui/Art";
+import type { AppSnapshot, Profile, ProviderInfo, Settings, UiEffect } from "./bridge/types";
+import { Controller, ControllerContext, controller as defaultController, reportError, selectionOf, useController, usePending } from "./state/controller";
+import { store as defaultStore, useAppState, type AppState, type Store } from "./state/store";
+import { showToast } from "./state/toasts";
 import { ChannelChooser } from "./ui/ChannelChooser";
 import { Diagnostics } from "./ui/Diagnostics";
-import { HealthBanner, Hero, LoginNotice, PrimaryButton, ProfileSelector, SecondaryActions, ServerTabs, SignedOutCard, StatusLine, TitleBar } from "./ui/Home";
-import { ManageProfiles } from "./ui/ManageProfiles";
+import { AccountCard, AddCard, barView, CardLook, FilterTabs, HealthBanner, LoginBar, SearchBox, TopBar, usePassing, Welcome, type Filter } from "./ui/Home";
+import { cardState } from "./ui/labels";
+import { Menu, type MenuAt, type MenuItem } from "./ui/Menu";
+import { BackgroundEditor, type BackgroundAsk } from "./ui/PictureCropper";
 import { ProfileDialog, type ProfileDialogState } from "./ui/ProfileDialog";
-import { ProfilePicker } from "./ui/ProfilePicker";
 import { RunningGames } from "./ui/RunningGames";
-import { SettingsSheet, type SettingsSection } from "./ui/SettingsSheet";
+import { searchProfiles } from "./ui/search";
+import { rehearse } from "./ui/rehearse";
+import { importOutcome, SettingsSheet, type SettingsSection } from "./ui/SettingsSheet";
 import { StepsDialog } from "./ui/StepsDialog";
-import { useTheme } from "./ui/theme";
-import { showToast } from "./state/toasts";
+import { ownershipLine, providerFor } from "./ui/text";
+import { changeTheme, useTheme, type Theme } from "./ui/theme";
 import { Toasts } from "./ui/Toasts";
+import { Wall } from "./ui/Wall";
+
+/** From this many accounts on there is a search field. */
+const MANY = 9;
 
 function useMotionPreference(pref: "system" | "reduced" | "full" | undefined) {
   useEffect(() => {
@@ -33,27 +40,13 @@ function useMotionPreference(pref: "system" | "reduced" | "full" | undefined) {
 export function App({ store = defaultStore }: { store?: Store }) {
   const state = useAppState((s) => s, store);
   const controller = useMemo(() => (store === defaultStore ? defaultController : new Controller(store)), [store]);
-  const { snapshot, settings, profiles, providers } = state;
-
-  const [picker, setPicker] = useState<"profiles" | "channels" | null>(null);
-  const [dialog, setDialog] = useState<ProfileDialogState | null>(null);
-  const [manage, setManage] = useState(false);
-  const [steps, setSteps] = useState<ProviderInfo | null>(null);
-  const [settingsOpen, setSettingsOpen] = useState<{ section: SettingsSection } | null>(null);
-  const [diag, setDiag] = useState(false);
-  const [games, setGames] = useState(false);
-  const gamesRef = useRef<HTMLButtonElement>(null);
-  const selectorRef = useRef<HTMLButtonElement>(null);
-  const gearRef = useRef<HTMLButtonElement>(null);
   const readyNotified = useRef(false);
 
-  const closeGames = useCallback(() => setGames(false), []);
-
-  useMotionPreference(settings?.motion);
+  useMotionPreference(state.settings?.motion);
   // Before the first paint with the settings: the window is shown after it.
-  const theme = useTheme(settings?.theme);
+  const theme = useTheme(state.settings?.theme);
   useLayoutEffect(() => {
-    if (theme) document.documentElement.dataset.theme = theme;
+    if (theme && document.documentElement.dataset.theme !== theme) changeTheme(() => void (document.documentElement.dataset.theme = theme));
   }, [theme]);
 
   useEffect(() => {
@@ -76,226 +69,297 @@ export function App({ store = defaultStore }: { store?: Store }) {
     window.setTimeout(notify, 120);
   }, [state.status]);
 
+  let content: ReactNode;
+  if (state.status === "ready" && state.snapshot && state.settings) {
+    content = <Main store={store} state={state} snapshot={state.snapshot} settings={state.settings} theme={theme} />;
+  } else {
+    content = (
+      <>
+        <TopBar />
+        {state.status === "error" && (
+          <div className="bootfail" role="alert">
+            <p>{state.error?.message ?? "夜函没有正常启动。"}</p>
+            <button type="button" className="btn btn--main" onClick={() => void store.init()}>
+              重试
+            </button>
+          </div>
+        )}
+      </>
+    );
+  }
+  return (
+    <ControllerContext.Provider value={controller}>
+      <div className="app">{content}</div>
+    </ControllerContext.Provider>
+  );
+}
+
+/** The menu of an account, or (`null`) the one for signing in without one. */
+type Asked = { of: string | null; at: MenuAt };
+
+function Main({ store, state, snapshot, settings, theme }: { store: Store; state: AppState; snapshot: AppSnapshot; settings: Settings; theme?: Theme }) {
+  const controller = useController();
+  const pending = usePending();
+  const { profiles, providers, cards } = state;
+  const { login, selection } = snapshot;
+  const readOnly = state.health.state === "newer_version";
+
+  const [filter, setFilter] = useState<Filter>("all");
+  const [query, setQuery] = useState("");
+  const [menu, setMenu] = useState<Asked | null>(null);
+  const [dialog, setDialog] = useState<ProfileDialogState | null>(null);
+  const [background, setBackground] = useState<BackgroundAsk | null>(null);
+  const [chooser, setChooser] = useState(false);
+  const [steps, setSteps] = useState<ProviderInfo | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState<{ section: SettingsSection } | null>(null);
+  const [diag, setDiag] = useState(false);
+  const [games, setGames] = useState(false);
+  const [announce, setAnnounce] = useState("");
+  const page = useRef<HTMLElement>(null);
+  /** A new account: shown once it is on the wall. */
+  const arrived = useRef<string | null>(null);
+
+  // The cards keep the same functions, so that only those that change are drawn again.
+  const latest = useRef({ profiles, snapshot });
+  latest.current = { profiles, snapshot };
+  const signIn = useCallback(
+    (id: string) => {
+      const p = latest.current.profiles.find((x) => x.id === id);
+      if (p) void controller.signIn(selectionOf(p));
+    },
+    [controller],
+  );
+  const stop = useCallback(
+    (id: string) => {
+      const entry = latest.current.snapshot.logins.find((l) => l.profile_id === id);
+      if (entry?.request_id != null) void controller.cancel(entry.request_id);
+    },
+    [controller],
+  );
+  const openMenu = useCallback((of: string, at: MenuAt) => setMenu({ of, at }), []);
+  const closeMenu = useCallback(() => setMenu(null), []);
+  const openDirect = (at: MenuAt) => setMenu({ of: null, at });
+  const closeGames = useCallback(() => setGames(false), []);
+  const focusWall = () => page.current?.querySelector<HTMLElement>("[data-nav]")?.focus();
+
   const onUi = useCallback(
     (e: UiEffect) => {
       switch (e.kind) {
         case "open_profile_picker":
-          setPicker("profiles");
-          break;
+          return focusWall();
         case "open_channel_picker":
-          setPicker("channels");
-          break;
+          return setChooser(true);
         case "open_install_picker":
-          void controller.chooseGameDir();
-          break;
+          return void controller.chooseGameDir();
         case "open_diagnostics":
-          setDiag(true);
-          break;
+          return setDiag(true);
         case "show_steps":
-          setSteps(store.getState().providers.find((p) => p.id === e.provider_id) ?? null);
-          break;
+          return setSteps(store.getState().providers.find((p) => p.id === e.provider_id) ?? null);
         case "notice":
           showToast({ text: e.text, tone: e.tone === "error" || e.tone === "warn" || e.tone === "ok" ? e.tone : "neutral", ttl: 6000 });
-          break;
       }
     },
     [store, controller],
   );
   useEffect(() => {
     const off = store.onUi(onUi);
-    return () => {
-      off();
-    };
+    return () => void off();
   }, [store, onUi]);
 
-  // Dev preview only: `&open=profiles|channels|settings|manage|add|steps|diag|games` (stripped from production builds).
+  // Once is enough: the graphics driver keeps what it has prepared.
+  useEffect(rehearse, []);
+
+  // Nobody has to answer 「已取消登录。」.
+  usePassing(login.phase === "cancelled", () => void controller.run("cancel"));
+
+  const seen = useMemo(() => searchProfiles(filter === "all" ? profiles : profiles.filter((p) => p.mode === filter), providers, query), [filter, profiles, providers, query]);
+  const ids = seen.map((p) => p.id);
+  useEffect(() => {
+    const id = arrived.current;
+    if (!id || !ids.includes(id)) return;
+    arrived.current = null;
+    page.current?.querySelector(`[data-id="${id}"]`)?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+  }, [ids]);
+
+  const addProfile = () => setDialog({ editing: null, defaultMode: filter === "all" ? "official" : filter, defaultChannel: null });
+  /** The accounts on screen change places among themselves; those filtered out keep theirs. */
+  const reorder = (order: string[], moved: string) => {
+    const put = [...order];
+    void controller.reorder(profiles.map((p) => (order.includes(p.id) ? put.shift()! : p.id)));
+    setAnnounce(`「${profiles.find((p) => p.id === moved)?.remark}」移到第 ${order.indexOf(moved) + 1} 位`);
+  };
+  const setCard = (p: Profile) =>
+    setBackground({
+      card: cards[p.id] ?? null,
+      over: (
+        <div className="card card--photo">
+          <CardLook kind={p.avatar} card={null} avatar={p.avatar_image} name={p.remark} sub={ownershipLine(p, providers)} bare />
+        </div>
+      ),
+      done: (card) => void controller.saveCard(p.id, card, cards[p.id] ?? null),
+    });
+
+  const chosen = menu?.of ? profiles.find((p) => p.id === menu.of) : undefined;
+  const items: MenuItem[] = chosen
+    ? [
+        { label: "编辑账号", icon: "edit", disabled: readOnly, run: () => setDialog({ editing: chosen, defaultMode: chosen.mode, defaultChannel: chosen.channel }) },
+        { label: "更换背景", icon: "picture", disabled: readOnly, run: () => setCard(chosen) },
+        { label: "移到最前", icon: "to-top", disabled: readOnly || seen[0]?.id === chosen.id, run: () => reorder([chosen.id, ...ids.filter((id) => id !== chosen.id)], chosen.id) },
+        { label: "登录步骤", icon: "info", run: () => setSteps(providerFor(providers, chosen.mode, chosen.channel)) },
+        { label: "清除保存的登录", icon: "undo", run: () => void controller.forget(chosen) },
+        { label: "移除账号", icon: "remove", red: true, disabled: readOnly, run: () => void controller.remove(chosen) },
+      ]
+    : [
+        { label: "登录官服", icon: "arrow", run: () => void controller.signIn({ mode: "official", profile_id: null, channel: null }) },
+        { label: "登录渠道服…", icon: "arrow", run: () => setChooser(true) },
+      ];
+
+  const bar =
+    snapshot.install.status === "checking"
+      ? null
+      : barView(
+          { snapshot, profiles, cards, providers },
+          { action: (a) => void controller.run(a), focus: (pid) => void api.focusClient(pid).catch(reportError), games: () => setGames(true) },
+        );
+
+  // Dev preview only: `&open=settings|data|update|add|edit|menu|background|channels|steps|diag|games` (stripped from production builds).
   // eslint-disable-next-line react-hooks/rules-of-hooks
   if (import.meta.env.DEV)
-    useDevOpen(state.status === "ready", {
-      setPicker,
-      setSettingsOpen,
-      setManage,
-      setDiag,
-      setGames,
-      addProfile: () => setDialog({ editing: null, defaultMode: "official", defaultChannel: null }),
-      steps: () => setSteps(store.getState().providers.find((p) => p.id === "channel:bilibili") ?? null),
+    useDevOpen({
+      settings: () => setSettingsOpen({ section: null }),
+      data: () => setSettingsOpen({ section: "data" }),
+      update: () => setSettingsOpen({ section: "update" }),
+      add: addProfile,
+      edit: () => setDialog({ editing: profiles[1], defaultMode: "official", defaultChannel: null }),
+      menu: () => openMenu(profiles[0].id, { x: 316, y: 128, end: true }),
+      background: () => setCard(profiles[1]),
+      channels: () => setChooser(true),
+      steps: () => setSteps(providers.find((p) => p.id === "channel:bilibili") ?? null),
+      diag: () => setDiag(true),
+      games: () => setGames(true),
     });
-
-  if (state.status !== "ready" || !snapshot || !settings) {
-    return (
-      <ControllerContext.Provider value={controller}>
-        <div className="app app--loading">
-          <Art theme={state.status === "loading" ? null : (theme ?? "dark")} />
-          <TitleBar onSettings={() => {}} settingsRef={gearRef} />
-          {state.status === "error" && (
-            <div className="bootfail" role="alert">
-              <p className="bootfail__msg">{state.error?.message ?? "夜函没有正常启动。"}</p>
-              <button type="button" className="outlinebtn outlinebtn--sm" onClick={() => void store.init()}>
-                重试
-              </button>
-            </div>
-          )}
-        </div>
-      </ControllerContext.Provider>
-    );
-  }
-
-  const mode = snapshot.selection.mode;
-  const currentProfile = snapshot.selection.profile_id ? profiles.find((p) => p.id === snapshot.selection.profile_id) : undefined;
-  const hasProfile = !!currentProfile;
-  const readOnly = state.health.state === "newer_version";
-  const login = snapshot.login;
-  const signedOut = login.phase === "signed_out";
-  const showNotice = !signedOut && login.message.trim().length > 0 && snapshot.install.status !== "checking";
-
-  const onAction = (a: UserAction) => void controller.run(a);
-  const onTab = (m: ServerMode) => {
-    void controller.selectTab(m).then((needsChannel) => {
-      if (needsChannel) setPicker("channels");
-    });
-  };
-  const openSelector = () => {
-    if (mode === "channel" && !profiles.some((p) => p.mode === "channel")) setPicker("channels");
-    else setPicker("profiles");
-  };
-  const addProfile = () => {
-    setPicker(null);
-    setDialog({ editing: null, defaultMode: mode, defaultChannel: mode === "channel" ? snapshot.selection.channel : null });
-  };
 
   return (
-    <ControllerContext.Provider value={controller}>
-      <div className="app">
-        <Art theme={theme ?? "dark"} />
-        <TitleBar
-          onSettings={() => setSettingsOpen({ section: null })}
-          settingsRef={gearRef}
-          update={state.update}
-          onUpdate={() => setSettingsOpen({ section: "update" })}
-          theme={theme}
-          onTheme={(t) => void api.updateSettings({ theme: t }).catch(reportError)}
-        />
-        <main
-          className="column"
-          id="home-panel"
-          role="tabpanel"
-          aria-labelledby={`tab-${mode}`}
-        >
-          <HealthBanner health={state.health} onOpenData={() => setSettingsOpen({ section: "data" })} />
-          <Hero />
-          <ServerTabs mode={mode} onChange={onTab} />
-          <ProfileSelector ref={selectorRef} snapshot={snapshot} profiles={profiles} cards={state.cards} providers={providers} expanded={picker !== null} onOpen={openSelector} />
-          <div className="action">
-            {signedOut ? (
-              <SignedOutCard snapshot={snapshot} onAction={onAction} />
-            ) : (
-              <PrimaryButton snapshot={snapshot} hasProfile={hasProfile} chooserOpen={picker === "channels"} onAction={onAction} />
+    <>
+      <TopBar
+        theme={theme}
+        onTheme={(t) => void api.updateSettings({ theme: t }).catch(reportError)}
+        onSettings={() => setSettingsOpen({ section: null })}
+        update={state.update}
+        onUpdate={() => setSettingsOpen({ section: "update" })}
+      >
+        {profiles.length > 0 && <FilterTabs value={filter} onChange={setFilter} />}
+        {(profiles.length >= MANY || query) && <SearchBox value={query} onChange={setQuery} onEnter={focusWall} />}
+      </TopBar>
+      <main ref={page} className={`home scrolls${bar ? " home--bar" : ""}`}>
+        <HealthBanner health={state.health} onOpenData={() => setSettingsOpen({ section: "data" })} />
+        {profiles.length === 0 ? (
+          <Welcome
+            readOnly={readOnly}
+            onAdd={addProfile}
+            onDirect={openDirect}
+            onImport={() =>
+              void controller.importAccounts().then((done) => {
+                if (done) showToast(importOutcome(done));
+              }, reportError)
+            }
+          />
+        ) : (
+          <>
+            <Wall label="账号" ids={ids} fixed={readOnly || !!query} onOrder={reorder} last={!query && <AddCard onAdd={addProfile} onDirect={openDirect} readOnly={readOnly} />}>
+              {(id) => {
+                const p = profiles.find((x) => x.id === id);
+                if (!p) return null;
+                const entry = snapshot.logins.find((l) => l.profile_id === id);
+                const playing = entry?.phase === "in_game" || snapshot.games.some((g) => g.profile_id === id);
+                return (
+                  <AccountCard
+                    {...cardState(entry, playing, pending.has(id))}
+                    profile={p}
+                    card={cards[id] ?? null}
+                    owner={ownershipLine(p, providers)}
+                    last={selection.profile_id === id}
+                    menuOpen={menu?.of === id}
+                    onSignIn={signIn}
+                    onStop={stop}
+                    onMenu={openMenu}
+                  />
+                );
+              }}
+            </Wall>
+            {query && ids.length === 0 && (
+              <div className="nobody" role="status">
+                <b>没有找到「{query}」</b>
+                <button type="button" className="link" onClick={() => setQuery("")}>
+                  清除搜索
+                </button>
+              </div>
             )}
-          </div>
-          <div className="below">
-            {showNotice && <LoginNotice snapshot={snapshot} hasProfile={hasProfile} onAction={onAction} />}
-            {!signedOut && (!showNotice || login.phase === "cancelled") && (
-              <SecondaryActions onAdd={addProfile} onManage={() => setManage(true)} readOnly={readOnly} />
-            )}
-          </div>
-        </main>
-        <StatusLine snapshot={snapshot} onDetails={() => setSettingsOpen({ section: "game" })} onGames={() => setGames(true)} gamesRef={gamesRef} />
+          </>
+        )}
+      </main>
+      <LoginBar view={bar} />
+      <p className="sr-only" aria-live="polite">
+        {announce}
+      </p>
 
-        <ProfilePicker
-          open={picker === "profiles"}
-          onClose={() => setPicker((p) => (p === "profiles" ? null : p))}
-          anchor={selectorRef}
-          profiles={profiles}
-          providers={providers}
-          games={snapshot.games}
-          currentId={snapshot.selection.profile_id}
-          channelMode={mode === "channel"}
-          readOnly={readOnly}
-          onSelect={(p) => void controller.selectProfile(p)}
-          onAdd={addProfile}
-          onManage={() => setManage(true)}
-          onPickChannel={() => setPicker("channels")}
-        />
-        <ChannelChooser
-          open={picker === "channels"}
-          onClose={() => setPicker((p) => (p === "channels" ? null : p))}
-          anchor={selectorRef}
-          providers={providers}
-          recent={settings.recent_channels}
-          current={mode === "channel" && !snapshot.selection.profile_id ? snapshot.selection.channel : null}
-          onChoose={(c) => void controller.selectGuestChannel(c)}
-          onDetails={setSteps}
-        />
-        <ProfileDialog
-          state={dialog}
-          onClose={() => setDialog(null)}
-          providers={providers}
-          recent={settings.recent_channels}
-          onShowDetails={setSteps}
-          onSaved={(p, created) => {
-            if (created && !manage) void controller.selectProfile(p);
-          }}
-        />
-        <ManageProfiles
-          open={manage}
-          onClose={() => setManage(false)}
-          profiles={profiles}
-          cards={state.cards}
-          onCard={store.setCard}
-          reloadCards={store.loadCards}
-          providers={providers}
-          currentId={snapshot.selection.profile_id}
-          readOnly={readOnly}
-          onEdit={(p) => setDialog({ editing: p, defaultMode: p.mode, defaultChannel: p.channel })}
-          onAdd={addProfile}
-          onSelect={(p) => void controller.selectProfile(p)}
-        />
-        <RunningGames open={games} onClose={closeGames} anchor={selectorRef} returnFocus={gamesRef} games={snapshot.games} profiles={profiles} providers={providers} />
-        <StepsDialog provider={steps} onClose={() => setSteps(null)} />
-        <SettingsSheet
-          open={!!settingsOpen}
-          focusSection={settingsOpen?.section ?? null}
-          onClose={() => setSettingsOpen(null)}
-          settings={settings}
-          install={snapshot.install}
-          app={state.app}
-          update={state.update}
-          onDiagnostics={() => setDiag(true)}
-        />
-        <Diagnostics open={diag} onClose={() => setDiag(false)} />
-        <Toasts />
-      </div>
-    </ControllerContext.Provider>
+      <Menu at={menu?.at ?? null} label={chosen ? `「${chosen.remark}」` : "直接登录"} items={items} onClose={closeMenu} />
+      <BackgroundEditor ask={background} onClose={() => setBackground(null)} />
+      <ProfileDialog
+        state={dialog}
+        card={(dialog?.editing && cards[dialog.editing.id]) ?? null}
+        onClose={() => setDialog(null)}
+        providers={providers}
+        recent={settings.recent_channels}
+        onShowDetails={setSteps}
+        onSaved={(p, created) => {
+          if (!created) return;
+          arrived.current = p.id;
+          setQuery("");
+          if (filter !== "all" && filter !== p.mode) setFilter("all");
+          void controller.select(p);
+        }}
+      />
+      <ChannelChooser
+        open={chooser}
+        onClose={() => setChooser(false)}
+        providers={providers}
+        recent={settings.recent_channels}
+        current={null}
+        onChoose={(channel) => void controller.signIn({ mode: "channel", profile_id: null, channel })}
+        onDetails={setSteps}
+      />
+      <RunningGames open={games} onClose={closeGames} games={snapshot.games} profiles={profiles} cards={cards} providers={providers} />
+      <StepsDialog provider={steps} onClose={() => setSteps(null)} />
+      <SettingsSheet
+        open={!!settingsOpen}
+        focusSection={settingsOpen?.section ?? null}
+        onClose={() => setSettingsOpen(null)}
+        settings={settings}
+        install={snapshot.install}
+        app={state.app}
+        update={state.update}
+        profiles={profiles}
+        providers={providers}
+        readOnly={readOnly}
+        onDiagnostics={() => setDiag(true)}
+      />
+      <Diagnostics open={diag} onClose={() => setDiag(false)} />
+      <Toasts />
+    </>
   );
 }
 
-function useDevOpen(
-  ready: boolean,
-  h: {
-    setPicker: (v: "profiles" | "channels") => void;
-    setSettingsOpen: (v: { section: SettingsSection }) => void;
-    setManage: (v: boolean) => void;
-    setDiag: (v: boolean) => void;
-    setGames: (v: boolean) => void;
-    addProfile: () => void;
-    steps: () => void;
-  },
-) {
+function useDevOpen(windows: Record<string, () => void>) {
   const done = useRef(false);
   useEffect(() => {
-    if (!ready || done.current) return;
+    if (done.current) return;
     done.current = true;
-    const o = new URLSearchParams(location.search).get("open");
-    const t = window.setTimeout(() => {
-      if (o === "profiles" || o === "channels") h.setPicker(o);
-      else if (o === "settings") h.setSettingsOpen({ section: null });
-      else if (o === "manage") h.setManage(true);
-      else if (o === "diag") h.setDiag(true);
-      else if (o === "games") h.setGames(true);
-      else if (o === "add") h.addProfile();
-      else if (o === "steps") h.steps();
-    }, 300);
-    return () => window.clearTimeout(t);
+    const t = window.setTimeout(() => windows[new URLSearchParams(location.search).get("open") ?? ""]?.(), 300);
+    return () => {
+      window.clearTimeout(t);
+      done.current = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready]);
+  }, []);
 }

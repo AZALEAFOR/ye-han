@@ -124,10 +124,12 @@ export interface Selection {
 }
 
 export type CloseBehavior = "exit" | "tray";
-/** Background picture of an account, on the home page and in 「管理账号」 (WebP as a data: address). */
+/** The player's own picture on an account's card (WebP as a data: address). */
 export interface ProfileCard {
   profile_id: ProfileId;
   image: string;
+  /** Which part of a picture wider than the card is seen, in percent from the left. */
+  position: number;
 }
 
 export type ThemePref = "dark" | "light" | "system";
@@ -271,6 +273,8 @@ export interface AppSnapshot {
   revision: number;
   selection: Selection;
   login: LoginSnapshot;
+  /** The entries of all accounts, oldest first: every card shows its own. */
+  logins: LoginSnapshot[];
   /** All running clients, oldest first. */
   games: GameClient[];
   install: InstallationReport;

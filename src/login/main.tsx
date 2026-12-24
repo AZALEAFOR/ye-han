@@ -4,10 +4,8 @@ import { hostPort, type Port } from "./protocol";
 import "../styles/fonts.css";
 import "../styles/tokens.css";
 import "../styles/base.css";
-import "../styles/home.css";
-import "../styles/overlays.css";
+import "../styles/sheets.css";
 import "./login.css";
-import "../styles/light.css";
 
 // From the address, so that the first picture of the window is already in the right colours.
 if (new URLSearchParams(location.search).get("theme") === "light") document.documentElement.dataset.theme = "light";
@@ -23,7 +21,6 @@ async function port(): Promise<Port | null> {
 void port().then(async (p) => {
   if (!p) return;
   // The window appears once the page says it is ready: with its fonts, but never without end.
-  const fonts = [500, 600].map((w) => document.fonts.load(`${w} 16px "Yehan Serif"`, "登录"));
-  await Promise.race([Promise.allSettled(fonts), new Promise((r) => setTimeout(r, 1200))]);
+  await Promise.race([document.fonts.load('16px "Yehan Sans"', "登录 V").catch(() => {}), new Promise((r) => setTimeout(r, 1200))]);
   createRoot(document.getElementById("root")!).render(<Login port={p} />);
 });

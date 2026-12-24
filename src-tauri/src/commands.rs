@@ -35,7 +35,7 @@ fn store_err(e: StoreError) -> CommandError {
         StoreError::ReadOnly => {
             "数据来自更新版本的夜函，当前为只读模式，未做任何修改。".to_string()
         }
-        StoreError::NotFound => "找不到该档案，它可能已被移除。".to_string(),
+        StoreError::NotFound => "找不到该账号，它可能已被移除。".to_string(),
         StoreError::Invalid(m) => m.clone(),
         StoreError::Db(_) | StoreError::Io(_) => {
             tracing::error!(target: "yehan::commands", "store error: {e}");
@@ -156,10 +156,10 @@ fn normalize_selection(store: &Store, wanted: Selection) -> CmdResult<Selection>
         Some(id) => {
             let p = store.get_profile(id).map_err(store_err)?;
             if p.deleted_at.is_some() {
-                return Err(err("profile_not_found", "找不到该档案，它可能已被移除。"));
+                return Err(err("profile_not_found", "找不到该账号，它可能已被移除。"));
             }
             if p.mode != wanted.mode {
-                return Err(err("invalid_input", "档案与所选服务器类型不一致。"));
+                return Err(err("invalid_input", "账号与所选服务器类型不一致。"));
             }
             Ok(Selection {
                 mode: p.mode,
@@ -231,9 +231,13 @@ async fn settled_install(app: &AppHandle) -> CmdResult<()> {
     }
 }
 
+/// A card on the wall: choose the account and sign it in, in one step. One that is already
+/// playing or signing in comes to the front.
 #[tauri::command(rename_all = "snake_case")]
-async fn begin_login(app: AppHandle) -> CmdResult<AppSnapshot> {
+async fn sign_in(app: AppHandle, selection: Selection) -> CmdResult<AppSnapshot> {
     settled_install(&app).await?;
+    // No waiting from here on, or another card clicked meanwhile would take its place.
+    choose(&app, selection)?;
     let input = begin_input(&app)?;
     if let Some(ui) = runtime::feed(&app, input) {
         let _ = tauri::Emitter::emit(&app, runtime::EV_UI, &ui);
@@ -396,6 +400,15 @@ async fn set_profile_card(app: AppHandle, id: ProfileId, image: Option<String>) 
     let state = st(&app);
     let mut store = state.store();
     store.set_card(&id, image.as_deref()).map_err(store_err)
+}
+
+/// Which part of a background wider than its card is seen, in percent from the left.
+#[tauri::command(rename_all = "snake_case")]
+async fn set_card_position(app: AppHandle, id: ProfileId, position: u8) -> CmdResult<()> {
+    st(&app)
+        .store()
+        .set_card_position(&id, position)
+        .map_err(store_err)
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -1038,7 +1051,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         get_snapshot,
         ui_ready,
         select,
-        begin_login,
+        sign_in,
         cancel_login,
         perform_action,
         focus_client,
@@ -1049,6 +1062,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         update_profile,
         profile_cards,
         set_profile_card,
+        set_card_position,
         remove_profile,
         restore_profile,
         reorder_profiles,

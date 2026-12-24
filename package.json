@@ -1,7 +1,7 @@
 {
   "name": "yehan",
   "private": true,
-  "version": "0.1.5",
+  "version": "0.1.6",
   "type": "module",
   "license": "GPL-3.0-or-later",
   "scripts": {
@@ -12,7 +12,7 @@
     "test:ui": "vitest run",
     "tauri": "tauri",
     "fonts": "node scripts/subset-fonts.mjs",
-    "icon": "python scripts/build-icon.py"
+    "icon": "node scripts/build-icon.mjs && python scripts/build-icon.py"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",

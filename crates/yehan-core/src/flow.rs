@@ -378,6 +378,15 @@ impl LoginFlow {
         }
     }
 
+    /// The entries of all accounts, oldest first.
+    pub fn logins(&self) -> Vec<LoginSnapshot> {
+        self.entries
+            .iter()
+            .filter(|e| e.phase != LoginPhase::Idle)
+            .map(|e| self.entry_snapshot(e))
+            .collect()
+    }
+
     /// All running clients, oldest first.
     pub fn games(&self) -> Vec<GameClient> {
         let mut games: Vec<GameClient> = self
@@ -797,9 +806,14 @@ impl LoginFlow {
         e.set_phase(LoginPhase::InGame, now);
     }
 
+    /// With an id the action belongs to that entry, whichever account is selected.
     fn user(&mut self, id: Option<RequestId>, action: UserAction, now: Millis) -> Vec<Effect> {
-        let current = self.current().filter(|e| e.phase != LoginPhase::Idle);
-        if id.is_some() && current.map(|e| e.id) != id {
+        let current = match id {
+            Some(id) => self.entries.iter().find(|e| e.id == id),
+            None => self.current(),
+        }
+        .filter(|e| e.phase != LoginPhase::Idle);
+        if id.is_some() && current.is_none() {
             return Vec::new(); // button of an outdated view
         }
         match action {
@@ -830,7 +844,10 @@ impl LoginFlow {
                 .collect(),
             // The runtime turns these into `Begin` with the current settings.
             UserAction::ContinueLogin | UserAction::Retry => Vec::new(),
-            UserAction::ShowSteps => match provider_of(&self.selection) {
+            UserAction::ShowSteps => match current
+                .map(|e| e.provider)
+                .or_else(|| provider_of(&self.selection))
+            {
                 Some(provider) => vec![Effect::ShowSteps { provider }],
                 None => vec![Effect::OpenChannelPicker],
             },

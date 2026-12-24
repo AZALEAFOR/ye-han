@@ -1,8 +1,9 @@
 // The player's own avatar: arithmetic of the cut-out, and the way from the file to the profile.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { AVATAR_CUT, CARD_CUT, clampView, panView, sourceRect, ZOOM_MAX, zoomView, type CropView, type Size } from "../../src/ui/crop";
+import { AVATAR_CUT, CARD_CUT, clampView, isWide, panView, placeOf, sourceRect, viewAt, ZOOM_MAX, zoomView, type CropView, type Size } from "../../src/ui/crop";
+import { card, choose as fromMenu, load, pointer } from "./window";
 
 const IMAGE = "data:image/webp;base64,UklGRiQAAABXRUJQAAAA";
 
@@ -38,22 +39,33 @@ describe("cut-out", () => {
     expect(at(2)).toBeCloseTo(-25);
   });
 
-  it("cuts wide backgrounds in the proportions of a card", () => {
-    // A wide player card fits as it is.
-    expect(sourceRect({ width: 452, height: 128 }, middle, CARD_CUT)).toEqual({ x: 0, y: 0, width: 452, height: 128 });
-    const tall = { width: 904, height: 1000 };
-    expect(sourceRect(tall, middle, CARD_CUT)).toEqual({ x: 0, y: 372, width: 904, height: 256 });
+  it("cuts backgrounds in the proportions of a card", () => {
+    expect(sourceRect({ width: 1600, height: 1000 }, middle, CARD_CUT)).toEqual({ x: 0, y: 0, width: 1600, height: 1000 });
+    const tall = { width: 800, height: 1000 };
+    expect(sourceRect(tall, middle, CARD_CUT)).toEqual({ x: 0, y: 250, width: 800, height: 500 });
     // Up by half of the preview's width; there is nothing to move to at the sides.
     const moved = clampView(panView(middle, tall, CARD_CUT, 0.3, -0.5), tall, CARD_CUT);
     expect(moved.x).toBe(0.5);
-    expect(sourceRect(tall, moved, CARD_CUT).y).toBe(744);
+    expect(sourceRect(tall, moved, CARD_CUT).y).toBe(500);
+  });
+
+  it("knows the part of an old wide background by its place in percent", () => {
+    const strip = { width: 1356, height: 384 };
+    expect(isWide(strip, CARD_CUT)).toBe(true);
+    expect(isWide({ width: 1280, height: 800 }, CARD_CUT)).toBe(false);
+    expect(viewAt(strip, CARD_CUT, 50)).toEqual(middle);
+    expect(sourceRect(strip, viewAt(strip, CARD_CUT, 0), CARD_CUT).x).toBeCloseTo(0);
+    const right = sourceRect(strip, viewAt(strip, CARD_CUT, 100), CARD_CUT);
+    expect(right.x + right.width).toBeCloseTo(1356);
+    for (const p of [0, 17, 50, 83, 100]) expect(placeOf(strip, viewAt(strip, CARD_CUT, p), CARD_CUT)).toBe(p);
+    // Nothing to choose where the picture is no wider than the card.
+    expect(placeOf({ width: 1280, height: 800 }, middle, CARD_CUT)).toBe(50);
   });
 });
 
 describe("own avatar", () => {
   const draw = vi.fn();
   beforeEach(() => {
-    vi.resetModules();
     draw.mockClear();
     vi.stubGlobal("createImageBitmap", async (f: File) => {
       if (f.name.startsWith("broken")) throw new Error("not a picture");
@@ -69,30 +81,26 @@ describe("own avatar", () => {
   });
 
   async function open() {
-    const { api } = await import("../../src/bridge/api");
-    const { App } = await import("../../src/App");
-    const { Store } = await import("../../src/state/store");
-    const user = userEvent.setup();
-    render(<App store={new Store()} />);
-    return { api, user, home: await screen.findByRole("button", { name: /当前：晚枫/ }) };
+    const { api, show } = await load();
+    await show();
+    return { api, user: userEvent.setup() };
   }
   const choose = (dialog: HTMLElement, name: string) => fireEvent.change(within(dialog).getByTestId("avatar-file"), { target: { files: [new File(["x"], name, { type: "image/png" })] } });
-  /** jsdom has no PointerEvent. */
-  const point = (el: Element, type: string, clientX: number) => fireEvent(el, Object.assign(new MouseEvent(type, { bubbles: true, button: 0, clientX, clientY: 50 }), { pointerId: 1 }));
-  const shown = (el: Element) => el.querySelector("image")?.getAttribute("href") ?? null;
+  const point = (el: Element, type: string, clientX: number) => fireEvent(el, pointer(type, clientX, 50));
+  const shown = (name: string) => card(name).querySelector(".card__face")?.getAttribute("src") ?? null;
 
-  it("is cut out, saved with a new account and shown at home", async () => {
+  it("is cut out, saved with a new account and shown on its card", async () => {
     const { api, user } = await open();
     const create = vi.spyOn(api, "createProfile");
     await user.click(screen.getByRole("button", { name: "添加账号" }));
     const dialog = await screen.findByRole("dialog", { name: "添加账号" });
-    expect(within(dialog).queryByRole("radio", { name: "自己的图片" })).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: "移除头像" })).toBeNull();
 
     choose(dialog, "me.png");
     const cropper = await screen.findByRole("dialog", { name: "调整头像" });
     // The preview is there before anything is touched.
     await waitFor(() => expect(draw).toHaveBeenCalledTimes(1));
-    expect(draw.mock.lastCall?.slice(1)).toEqual([100, 0, 200, 200, 0, 0, 512, 512]);
+    expect(draw.mock.lastCall?.slice(1)).toEqual([100, 0, 200, 200, 0, 0, 480, 480]);
     fireEvent.keyDown(within(cropper).getByRole("img"), { key: "ArrowRight" });
     await user.click(within(cropper).getByRole("button", { name: "使用" }));
     // The last drawing is the finished one: 256 px, moved to the right by the arrow key.
@@ -100,23 +108,24 @@ describe("own avatar", () => {
     expect([side, w, h]).toEqual([200, 256, 256]);
     expect(x).toBeCloseTo(108);
 
-    const own = await within(dialog).findByRole("radio", { name: "自己的图片" });
-    expect(own.getAttribute("aria-checked")).toBe("true");
-    expect(document.activeElement).toBe(own);
-    await user.type(within(dialog).getByLabelText("备注名"), "新号");
+    const change = await within(dialog).findByRole("button", { name: "更换头像" });
+    expect(document.activeElement).toBe(change);
+    // In the preview of the card at once.
+    expect(dialog.querySelector(".look .card__face")?.getAttribute("src")).toBe(IMAGE);
+    await user.type(within(dialog).getByLabelText("名字"), "新号");
     await user.click(within(dialog).getByRole("radio", { name: "安卓" }));
     await user.click(within(dialog).getByRole("button", { name: "保存" }));
     await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({ remark: "新号", avatar_image: IMAGE })));
-    expect(shown(await screen.findByRole("button", { name: /当前：新号/ }))).toBe(IMAGE);
+    await waitFor(() => expect(shown("新号")).toBe(IMAGE));
+    // Without a picture of its own a card stays plain.
+    expect(shown("晚枫")).toBeNull();
   });
 
-  it("can be changed later for a built-in one and back before saving", async () => {
+  it("can be added to an account later and taken away again", async () => {
     const { api, user } = await open();
     const update = vi.spyOn(api, "updateProfile");
-    await user.click(screen.getByRole("button", { name: "管理账号" }));
-    const manage = await screen.findByRole("dialog", { name: "管理账号" });
     const edit = async () => {
-      await user.click(within(manage).getByRole("button", { name: "编辑「雾岛」" }));
+      await fromMenu(user, "雾岛", "编辑账号");
       return screen.findByRole("dialog", { name: "编辑账号" });
     };
     const save = async (dialog: HTMLElement, image: string | null) => {
@@ -124,22 +133,22 @@ describe("own avatar", () => {
       await waitFor(() => expect(update).toHaveBeenLastCalledWith("p-wudao", expect.objectContaining({ avatar_image: image })));
       await waitFor(() => expect(screen.queryByRole("dialog", { name: "编辑账号" })).toBeNull());
     };
-    const row = () => within(manage).getByRole("button", { name: "编辑「雾岛」" }).closest("li")!;
 
     let dialog = await edit();
     choose(dialog, "me.png");
     await user.click(within(await screen.findByRole("dialog", { name: "调整头像" })).getByRole("button", { name: "使用" }));
+    // The drawing behind it is a matter of its own.
+    await user.click(within(dialog).getByRole("radio", { name: "背景图片" }));
     await user.click(within(dialog).getByRole("radio", { name: "玫瑰" }));
-    expect(within(dialog).getByRole("radio", { name: "自己的图片" }).getAttribute("aria-checked")).toBe("false");
-    await user.click(within(dialog).getByRole("radio", { name: "自己的图片" }));
     await save(dialog, IMAGE);
-    expect(shown(row())).toBe(IMAGE);
+    await waitFor(() => expect(shown("雾岛")).toBe(IMAGE));
+    expect(card("雾岛").querySelector(".poster")?.classList.contains("k-rose")).toBe(true);
 
     dialog = await edit();
-    expect(within(dialog).getByRole("radio", { name: "自己的图片" }).getAttribute("aria-checked")).toBe("true");
-    await user.click(within(dialog).getByRole("radio", { name: "玫瑰" }));
+    await user.click(within(dialog).getByRole("button", { name: "移除头像" }));
+    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "选择头像" }));
     await save(dialog, null);
-    expect(shown(row())).toBeNull();
+    await waitFor(() => expect(shown("雾岛")).toBeNull());
   });
 
   it("keeps the form as it was when the picture is refused or the cut-out is cancelled", async () => {
@@ -155,7 +164,7 @@ describe("own avatar", () => {
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "调整头像" })).toBeNull());
     expect(screen.getByRole("dialog", { name: "添加账号" })).toBe(dialog);
-    expect(within(dialog).queryByRole("radio", { name: "自己的图片" })).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: "移除头像" })).toBeNull();
   });
 
   it("moves with the pointer only while it is held down, also after an interrupted drag", async () => {

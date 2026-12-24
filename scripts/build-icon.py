@@ -1,8 +1,8 @@
 """Dev-time asset tool (never shipped): puts the finished sizes of the app icon in
-`scripts/assets/app-icon/` where the program and the installer look for them. They were
-scaled down from `scripts/assets/app-icon.png` and are not changed here.
+`scripts/assets/app-icon/` where the program and the installer look for them. They are
+drawn by `scripts/build-icon.mjs` and are not changed here.
 
-    python scripts/build-icon.py      (needs pillow and numpy)
+    npm run icon      (needs pillow and numpy)
 """
 
 import io

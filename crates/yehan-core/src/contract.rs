@@ -343,13 +343,20 @@ pub enum MotionPref {
     Full,
 }
 
-/// The background picture of an account, on the home page and in 「管理账号」: a WebP as a
-/// `data:` address.
+/// The background picture of an account, on its card: a WebP as a `data:` address.
 /// Not part of [`Profile`], which goes to the page at every change.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct ProfileCard {
     pub profile_id: ProfileId,
     pub image: String,
+    /// Which part of a picture wider than the card is seen: 0 the left end, 100 the right one.
+    /// Only the strips saved up to 0.1.5 are wider.
+    #[serde(default = "middle")]
+    pub position: u8,
+}
+
+fn middle() -> u8 {
+    50
 }
 
 /// Colours of 夜函's own windows.
@@ -649,6 +656,8 @@ pub struct AppSnapshot {
     pub selection: Selection,
     /// The entry that belongs to the current selection.
     pub login: LoginSnapshot,
+    /// The entries of all accounts, oldest first: every card shows its own.
+    pub logins: Vec<LoginSnapshot>,
     /// All running clients, oldest first (多开).
     pub games: Vec<GameClient>,
     pub install: InstallationReport,

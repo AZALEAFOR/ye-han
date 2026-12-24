@@ -161,6 +161,7 @@ pub fn checking_install() -> InstallationReport {
 
 fn build_snapshot(core: &Core) -> AppSnapshot {
     let login = core.flow.login();
+    let logins = core.flow.logins();
     let games = core.flow.games();
     let mut install = core.install.clone();
     if install.status == InstallStatus::Ready && !games.is_empty() {
@@ -171,6 +172,7 @@ fn build_snapshot(core: &Core) -> AppSnapshot {
         revision: core.revision,
         selection: core.selection.clone(),
         login,
+        logins,
         games,
         install,
         network: core.network,

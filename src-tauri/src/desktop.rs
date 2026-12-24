@@ -42,9 +42,9 @@ const SHOW_FALLBACK: Duration = Duration::from_millis(2500);
 /// Payload `{ "visible": bool }`: hidden to tray / minimised, or back on screen.
 pub const EV_VISIBILITY: &str = "yehan://visibility";
 
-/// Behind the page while the window grows: `--ink` of the light theme (the dark one is in
+/// Behind the page while the window grows: `--ground` of the light theme (the dark one is in
 /// `tauri.conf.json`).
-const PAPER: Color = Color(250, 250, 248, 255);
+const PAPER: Color = Color(242, 242, 246, 255);
 
 /// A WebView that crashes more often than this within `CRASH_SPAN` will not recover.
 const CRASHES: usize = 3;
@@ -610,7 +610,7 @@ pub fn preflight() -> bool {
 mod tests {
     use super::*;
 
-    const WANT: (f64, f64) = (1120.0, 700.0);
+    const WANT: (f64, f64) = (960.0, 560.0);
     const MIN: (f64, f64) = (720.0, 450.0);
 
     #[test]
@@ -622,7 +622,7 @@ mod tests {
             let ((w, h), min) = fit_size(WANT, MIN, area);
             assert!(w <= area.0 && h <= area.1, "{w}×{h} in {area:?}");
             assert!(w >= MIN.0 && h >= MIN.1);
-            assert!((w / h - 1.6).abs() < 0.01, "{w}×{h}");
+            assert!((w / h - WANT.0 / WANT.1).abs() < 0.01, "{w}×{h}");
             assert_eq!(min, MIN);
         }
         // Smaller than the minimum (1024×768 at 200 %): the screen wins.

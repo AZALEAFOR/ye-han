@@ -20,7 +20,7 @@ pub const CAPS_CHANNEL: [CapRow; 6] = [
     (
         CapabilityKind::SelectChannel,
         CapabilityLevel::Direct,
-        "每个档案记录自己的渠道，登录窗口直接打开该渠道的登录",
+        "每个账号记录自己的渠道，登录窗口直接打开该渠道的登录",
     ),
     (
         CapabilityKind::OpenAuth,
@@ -35,7 +35,7 @@ pub const CAPS_CHANNEL: [CapRow; 6] = [
     (
         CapabilityKind::PickAccount,
         CapabilityLevel::UserAction,
-        "每个档案单独保存账号；首次在登录窗口登录目标账号",
+        "每张卡片单独保存登录；首次在登录窗口登录目标账号",
     ),
     (
         CapabilityKind::Reauth,
@@ -55,7 +55,7 @@ pub const CAPS_SCAN: [CapRow; 6] = [
     (
         CapabilityKind::SelectChannel,
         CapabilityLevel::Direct,
-        "每个档案记录自己的渠道，登录窗口直接显示二维码",
+        "每个账号记录自己的渠道，登录窗口直接显示二维码",
     ),
     (
         CapabilityKind::OpenAuth,
@@ -65,12 +65,12 @@ pub const CAPS_SCAN: [CapRow; 6] = [
     (
         CapabilityKind::ReuseSession,
         CapabilityLevel::Direct,
-        "登录窗口记住账号，保存在本机、按档案分开，大约三天（实号验证）",
+        "登录窗口记住账号，保存在本机、每张卡片分开，大约三天（实号验证）",
     ),
     (
         CapabilityKind::PickAccount,
         CapabilityLevel::UserAction,
-        "每个档案单独保存账号；扫码时手机上登录的是哪个账号，就登录哪个",
+        "每张卡片单独保存登录；扫码时手机上登录的是哪个账号，就登录哪个",
     ),
     (
         CapabilityKind::Reauth,
@@ -99,12 +99,12 @@ pub const CAPS_OFFICIAL: [CapRow; 6] = [
     (
         CapabilityKind::ReuseSession,
         CapabilityLevel::Direct,
-        "登录窗口记住账号，保存在本机、按档案分开；下次免密登录（实号验证）",
+        "登录窗口记住账号，保存在本机、每张卡片分开；下次免密登录（实号验证）",
     ),
     (
         CapabilityKind::PickAccount,
         CapabilityLevel::Unverified,
-        "每个档案对应自己的账号，切换档案即切换账号；待用两个账号验证",
+        "每张卡片对应自己的账号，点哪张就登录哪个；待用两个账号验证",
     ),
     (
         CapabilityKind::Reauth,
@@ -411,7 +411,7 @@ fn official_guide() -> Vec<GuideStep> {
     vec![
         step(
             "打开登录窗口",
-            "点击「继续登录」，夜函会打开网易的登录窗口。若 Windows 询问是否允许更改，请选择「是」：第五人格需要管理员权限才能启动。",
+            "点一下账号的卡片，夜函会打开网易的登录窗口。若 Windows 询问是否允许更改，请选择「是」：第五人格需要管理员权限才能启动。",
         ),
         step(
             "登录网易账号",
@@ -423,11 +423,11 @@ fn official_guide() -> Vec<GuideStep> {
         ),
         step(
             "切换账号与多开",
-            "每个档案各自保存一个账号。游戏运行时换一个档案再点「继续登录」，就会多开一个客户端。",
+            "每个账号一张卡片，各自保存登录。游戏运行时再点另一张卡片，就会多开一个客户端。",
         ),
         step(
             "登录失效时",
-            "登录窗口会要求重新登录，照做即可。想让档案换用另一个账号，请在「管理账号」里清除已保存的登录。",
+            "登录窗口会要求重新登录，照做即可。想让卡片换用另一个账号，在卡片的「…」菜单里选「清除保存的登录」。",
         ),
     ]
 }
@@ -445,7 +445,7 @@ fn channel_guide(row: &ChannelRow) -> Vec<GuideStep> {
     let mut guide = vec![
         step(
             "打开登录窗口",
-            format!("点击「继续登录」，夜函会打开{sign_in}。若 Windows 询问是否允许更改，请选择「是」：第五人格需要管理员权限才能启动。"),
+            format!("点一下账号的卡片，夜函会打开{sign_in}。若 Windows 询问是否允许更改，请选择「是」：第五人格需要管理员权限才能启动。"),
         ),
         step(
             "登录渠道账号",
@@ -457,7 +457,7 @@ fn channel_guide(row: &ChannelRow) -> Vec<GuideStep> {
         ),
         step(
             "切换账号与多开",
-            "每个档案各自保存一个账号。游戏运行时换一个档案再点「继续登录」，就会多开一个客户端。",
+            "每个账号一张卡片，各自保存登录。游戏运行时再点另一张卡片，就会多开一个客户端。",
         ),
         step(
             "登录不成功时",
@@ -477,7 +477,7 @@ fn scan_guide(row: &ChannelRow) -> Vec<GuideStep> {
     vec![
         step(
             "打开二维码",
-            "点击「继续登录」，夜函会打开网易的登录窗口，里面是二维码。若 Windows 询问是否允许更改，请选择「是」：第五人格需要管理员权限才能启动。",
+            "点一下账号的卡片，夜函会打开网易的登录窗口，里面是二维码。若 Windows 询问是否允许更改，请选择「是」：第五人格需要管理员权限才能启动。",
         ),
         step(
             "用手机扫码",
@@ -489,11 +489,11 @@ fn scan_guide(row: &ChannelRow) -> Vec<GuideStep> {
         ),
         step(
             "切换账号与多开",
-            "每个档案各自保存一个账号。游戏运行时换一个档案再点「继续登录」，就会多开一个客户端。",
+            "每个账号一张卡片，各自保存登录。游戏运行时再点另一张卡片，就会多开一个客户端。",
         ),
         step(
             "大约三天后重新扫码",
-            "扫码登录大约保存三天。到期后再点「继续登录」，重新扫一次码即可，档案的备注、头像和背景图都不变。",
+            "扫码登录大约保存三天。到期后再点一下卡片，重新扫一次码即可，卡片的名字、头像和背景都不变。",
         ),
     ]
 }

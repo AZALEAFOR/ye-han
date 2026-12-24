@@ -7,6 +7,13 @@ export type Theme = "dark" | "light";
 const DARK = "(prefers-color-scheme: dark)";
 const systemTheme = (): Theme => (typeof window.matchMedia !== "function" || window.matchMedia(DARK).matches ? "dark" : "light");
 
+/** Fades the whole window from one set of colours to the other. */
+export function changeTheme(apply: () => void) {
+  const doc = document as Document & { startViewTransition?: (f: () => void) => unknown };
+  if (!doc.startViewTransition || document.hidden || !document.documentElement.dataset.theme || document.documentElement.dataset.motion === "reduced") apply();
+  else doc.startViewTransition(apply);
+}
+
 /** The colours to show; with 「跟随系统」 they change together with those of Windows. */
 export function useTheme(pref: ThemePref | undefined): Theme | undefined {
   const [system, setSystem] = useState(systemTheme);

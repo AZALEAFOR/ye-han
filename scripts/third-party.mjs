@@ -263,7 +263,7 @@ const table = (list) => [
   ...list.map((p) => `| ${p.name} | ${p.version} | ${p.license ?? "缺失"} | ${p.repository ? `<${p.repository}>` : "缺失"} |`),
 ].join("\n");
 const mpl = all.filter((p) => /MPL-2\.0/.test(p.license ?? ""));
-const ofl = readFileSync(join(root, "src", "assets", "fonts", "OFL-NotoSerifSC.txt"), "utf8");
+const ofl = (font) => readFileSync(join(root, "src", "assets", "fonts", `OFL-${font}.txt`), "utf8");
 const sqliteSys = rust.find((p) => p.name === "libsqlite3-sys");
 if (!sqliteSys) throw new Error("libsqlite3-sys no longer linked: update the SQLite section");
 const sqlite = /#define SQLITE_VERSION\s+"([^"]+)"/.exec(
@@ -284,10 +284,15 @@ const md = `# 夜函 · 第三方组件声明
 
 ## 2. 随附的非包管理器组件
 
-### 字体 Noto Serif SC
+### 字体 Noto Sans SC
 
-界面标题使用 Noto Serif SC（SemiBold、Bold）的子集，已裁剪字符并转换为 WOFF2。SIL Open Font License 1.1，全文见第 6 节。来源：<https://github.com/notofonts/noto-cjk>。
-© 2017-2024 Adobe (http://www.adobe.com/). Noto is a trademark of Google Inc.
+界面中文使用 Noto Sans SC（思源黑体）的子集，已裁剪字符和字重，改名为 Yehan Sans，并转换为 WOFF2。SIL Open Font License 1.1，全文见第 6 节。来源：<https://github.com/notofonts/noto-cjk>。
+© 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'. Noto is a trademark of Google Inc.
+
+### 字体 Inter
+
+界面的英文和数字使用 Inter 的子集，处理方式同上。SIL Open Font License 1.1，全文见第 6 节。来源：<https://github.com/rsms/inter>（取自 <https://github.com/google/fonts>）。
+Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter)
 
 ### Microsoft WebView2
 
@@ -335,11 +340,13 @@ ${overridden.join("\n") || "- 无"}
 
 内容相同的文本已合并。
 
-### Noto Serif SC
+### Noto Sans SC
 
-© 2017-2024 Adobe (http://www.adobe.com/).
+${fence(ofl("NotoSansSC"))}
 
-${fence(ofl)}
+### Inter
+
+${fence(ofl("Inter"))}
 
 ### Microsoft WebView2 SDK
 

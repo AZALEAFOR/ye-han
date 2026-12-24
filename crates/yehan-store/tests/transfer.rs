@@ -57,6 +57,7 @@ fn accounts_arrive_on_another_computer_as_they_were() {
     let gone = from.create_profile(account("已移除", None), T0).unwrap();
     from.remove_profile(&gone.id, T0).unwrap();
     from.set_card(&b.id, Some(&picture("BBBB"))).unwrap();
+    from.set_card_position(&b.id, 12).unwrap();
     from.reorder(&[b.id.clone(), a.id.clone()]).unwrap();
     from.mark_confirmed(&a.id, T0).unwrap();
     let (text, count) = from.export_accounts(T0).unwrap();
@@ -82,8 +83,8 @@ fn accounts_arrive_on_another_computer_as_they_were() {
     let cards = to.cards().unwrap();
     assert_eq!(cards.len(), 1);
     assert_eq!(
-        (&cards[0].profile_id, &cards[0].image),
-        (&got[1].id, &picture("BBBB"))
+        (&cards[0].profile_id, &cards[0].image, cards[0].position),
+        (&got[1].id, &picture("BBBB"), 12)
     );
     assert_eq!(to.list_backups().unwrap().len(), 1, "the state before it");
 }

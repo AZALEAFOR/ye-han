@@ -382,6 +382,7 @@ fn background_pictures() {
     let card = |id: &str, fill: &str| ProfileCard {
         profile_id: id.into(),
         image: picture(fill),
+        position: 50,
     };
     assert_eq!(s.cards().unwrap(), [card(&a, "BBBB")]);
 
@@ -400,6 +401,12 @@ fn background_pictures() {
     invalid(s.set_card(&a, Some(&picture(&"A".repeat(yehan_store::CARD_IMAGE_MAX)))));
     s.set_card(&b, Some(&picture("CCCC"))).unwrap();
     s.set_card(&b, None).unwrap();
+    // Where a wide one is looked at stays with it, and starts again with the next.
+    s.set_card_position(&a, 7).unwrap();
+    assert_eq!(s.cards().unwrap()[0].position, 7);
+    s.set_card_position(&a, 255).unwrap();
+    assert_eq!(s.cards().unwrap()[0].position, 100);
+    s.set_card(&a, Some(&picture("BBBB"))).unwrap();
     assert_eq!(s.cards().unwrap(), [card(&a, "BBBB")]);
 
     // Goes away for good with its profile.

@@ -25,7 +25,9 @@ export type IconName =
   | "back"
   | "picture"
   | "sun"
-  | "moon";
+  | "moon"
+  | "in"
+  | "out";
 
 const PATHS: Record<IconName, JSX.Element> = {
   gear: (
@@ -91,6 +93,8 @@ const PATHS: Record<IconName, JSX.Element> = {
       <path d="M12 4.2v1.9M12 17.9v1.9M4.2 12h1.9M17.9 12h1.9M6.5 6.5l1.3 1.3M16.2 16.2l1.3 1.3M17.5 6.5l-1.3 1.3M7.8 16.2l-1.3 1.3" />
     </>
   ),
+  in: <path d="M12 4v10.5M7.8 10.6l4.2 4.200 4.200-4.200M5 16.500V19h14v-2.500" />,
+  out: <path d="M12 15V4.500M7.800 8.600L12 4.400l4.200 4.200M5 16.500V19h14v-2.500" />,
   moon: <path d="M19 14.1A7.6 7.6 0 1 1 9.9 5a6.1 6.1 0 0 0 9.1 9.1z" />,
 };
 

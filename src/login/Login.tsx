@@ -66,16 +66,15 @@ export function Login({ port }: { port: Port }) {
   };
   const page = view.kind === "page";
   const links = page ? view.links : [];
+  const back = page && address.back;
 
   return (
     <div className="lw">
-      <header className="lw__head" onPointerDown={drag}>
-        {page && address.back ? (
-          <button type="button" className="iconbtn" aria-label="返回上一页" onClick={() => port.send({ t: "back" })}>
+      <header className={`lw__head${back ? " lw__head--back" : ""}`} onPointerDown={drag}>
+        {back && (
+          <button type="button" className="icon" aria-label="返回上一页" onClick={() => port.send({ t: "back" })}>
             <Icon name="back" size={20} />
           </button>
-        ) : (
-          <span className="lw__mark" aria-hidden="true" />
         )}
         <div className="lw__id">
           <h1 className="lw__title">{channel ? `${channel}登录` : "登录"}</h1>
@@ -87,16 +86,16 @@ export function Login({ port }: { port: Port }) {
             </p>
           )}
         </div>
-        <button type="button" className="winbtn" aria-label="最小化" onClick={() => port.send({ t: "minimize" })}>
+        <button type="button" className="icon" aria-label="最小化" onClick={() => port.send({ t: "minimize" })}>
           <Icon name="minimize" size={20} />
         </button>
-        <button type="button" className="winbtn winbtn--close" aria-label="关闭" onClick={() => port.send({ t: "close" })}>
+        <button type="button" className="icon" aria-label="关闭" onClick={() => port.send({ t: "close" })}>
           <Icon name="close" size={20} />
         </button>
         {loading && <span className="lw__progress" role="progressbar" aria-label="网页正在载入" />}
       </header>
 
-      <main className="lw__body" key={turn}>
+      <main className="lw__body scrolls" key={turn}>
         {!page && <Body view={view} pressed={pressed} reply={reply} cooldowns={cooldowns.current} />}
       </main>
 
@@ -104,8 +103,8 @@ export function Login({ port }: { port: Port }) {
         {links.map((l) => (
           <LinkButton key={l.action} link={l} pressed={pressed} reply={reply} />
         ))}
-        <span className="titlebar__fill" />
-        <button type="button" className="quiet quiet--dim" onClick={() => port.send({ t: "scan" })}>
+        <span className="lw__fill" />
+        <button type="button" className="link" onClick={() => port.send({ t: "scan" })}>
           用手机上的游戏扫码
         </button>
         {toast && (
@@ -120,7 +119,7 @@ export function Login({ port }: { port: Port }) {
 
 function LinkButton({ link, pressed, reply }: { link: LinkInfo; pressed: string | null; reply: Reply }) {
   return (
-    <button type="button" className="quiet" disabled={!!pressed} aria-busy={pressed === link.action || undefined} onClick={() => reply(link.action)}>
+    <button type="button" className="link" disabled={!!pressed} aria-busy={pressed === link.action || undefined} onClick={() => reply(link.action)}>
       {link.label}
     </button>
   );
@@ -149,21 +148,21 @@ function Body({ view, pressed, reply, cooldowns }: BodyProps) {
     case "choose":
       return (
         <Sheet title={view.title} note={view.note}>
-          <ul className="plist lv__options">
+          <ul className="group lv__options">
             {view.options.map((o, i) => (
               <li key={o.id}>
                 <button
                   type="button"
-                  className="pitem"
+                  className="row"
                   autoFocus={i === 0}
                   disabled={!!pressed}
                   onClick={() => reply("choose", [["id", o.id]])}
                 >
-                  <span className="pitem__text">
-                    <span className="pitem__name">{o.label}</span>
-                    {o.detail && <span className="pitem__sub">{o.detail}</span>}
+                  <span className="row__text">
+                    {o.label}
+                    {o.detail && <span className="row__hint">{o.detail}</span>}
                   </span>
-                  <Icon name="chevron-right" size={18} className="pitem__go" />
+                  <Icon name="chevron-right" size={16} />
                 </button>
               </li>
             ))}
@@ -188,10 +187,7 @@ function Sheet({ title, note, children }: { title: string; note: string; childre
   return (
     <section className="lv">
       <h2 className="lv__title">{title}</h2>
-      <div className="panel__rule" aria-hidden="true">
-        <i className="lv__gem" />
-      </div>
-      {note && <p className="lv__note sans">{note}</p>}
+      {note && <p className="lv__note hint">{note}</p>}
       {children}
     </section>
   );
@@ -232,11 +228,11 @@ function Form({ view, pressed, reply, cooldowns }: BodyProps & { view: Extract<V
             onButton={(action) => reply(action, all())}
           />
         ))}
-        <p className="field__error lv__error" role="alert">
+        <p className="problem lv__error" role="alert">
           {empty ? `请填写${empty.label}。` : view.error}
         </p>
-        <button type="submit" className="goldbtn lv__submit" aria-busy={pressed === "submit" || undefined}>
-          <span>{pressed === "submit" ? "正在登录" : view.submit}</span>
+        <button type="submit" className="btn btn--main lv__submit" aria-busy={pressed === "submit" || undefined}>
+          {pressed === "submit" ? "正在登录" : view.submit}
         </button>
       </form>
       <div className="lv__links">
@@ -271,7 +267,7 @@ function FormField({
   const digits = field.kind === "phone" || field.kind === "code";
   const { button } = field;
   return (
-    <div>
+    <div className="field">
       <label className="field__label" htmlFor={id}>
         {field.label}
       </label>
@@ -307,14 +303,14 @@ function CodeButton({ button, until, pressed, onClick }: { button: LinkInfo; unt
   }, [left > 0]);
   const waiting = left > 0;
   return (
-    <button type="button" className="outlinebtn outlinebtn--sm lv__code" disabled={waiting || !!pressed} aria-busy={pressed === button.action || undefined} onClick={onClick}>
+    <button type="button" className="btn lv__code" disabled={waiting || !!pressed} aria-busy={pressed === button.action || undefined} onClick={onClick}>
       {waiting ? `${left} 秒后可重发` : button.label}
     </button>
   );
 }
 
 function Code({ code }: { code: QrInfo }) {
-  if (code.kind === "none") return <p className="field__error">二维码没有生成，请换一种登录方式。</p>;
+  if (code.kind === "none") return <p className="problem lv__note">二维码没有生成，请换一种登录方式。</p>;
   return (
     <div className="lv__qr">
       {code.kind === "image" ? (
@@ -349,10 +345,9 @@ function Lock({ open }: { open: boolean }) {
 
 function Ring() {
   return (
-    <svg className="lv__ring" width="56" height="56" viewBox="0 0 56 56" fill="none" aria-hidden="true">
-      <circle cx="28" cy="28" r="24" stroke="#c9a46a" strokeOpacity=".2" />
-      <path d="M28 4a24 24 0 0124 24" stroke="var(--gold-bright)" strokeWidth="1.500" strokeLinecap="round" />
-      <path d="M33.500 20.500a9 9 0 100 15 7.200 7.200 0 010-15z" fill="var(--gold-bright)" className="lv__moon" />
+    <svg className="lv__ring" width="40" height="40" viewBox="0 0 40 40" fill="none" strokeWidth="3.500" strokeLinecap="round" aria-hidden="true">
+      <circle cx="20" cy="20" r="17" stroke="var(--fill)" />
+      <path d="M20 3a17 17 0 0 1 17 17" stroke="currentColor" />
     </svg>
   );
 }

@@ -259,6 +259,12 @@ fn an_entry_goes_on_while_another_account_is_on_screen() {
         "says nothing about the other account"
     );
     assert!(h.flow.any_waiting() && !h.flow.is_waiting());
+    let others = h.flow.logins();
+    assert_eq!(others.len(), 1, "but its card does");
+    assert_eq!(
+        (others[0].profile_id.as_deref(), others[0].phase),
+        (Some("a"), P::SigningIn)
+    );
     assert!(h.flow.in_use(Some("a")) && !h.flow.in_use(Some("b")) && !h.flow.in_use(None));
     let fx = h.ev(a, EntryEvent::Failed(FailureReason::LaunchFailed));
     assert!(matches!(&fx[..], [Effect::Notice { profile_id: Some(p), .. }] if p == "a"));
@@ -313,6 +319,32 @@ fn cancel_before_the_game_starts() {
     h.ev(id, EntryEvent::Dismissed);
     h.ev(id, EntryEvent::Ended);
     assert_eq!(h.phase(), P::Cancelled, "closing the window is a cancel");
+}
+
+#[test]
+fn a_card_acts_on_its_own_entry() {
+    let mut h = H::new(channel(ChannelId::Bilibili, Some("a")));
+    h.begin();
+    let a = h.id();
+    h.ev(a, EntryEvent::SignInShown);
+    h.select(official("b"));
+    h.begin();
+    let b = h.id();
+    let mut on = |request_id, action| {
+        h.send(FlowInput::User {
+            request_id: Some(request_id),
+            action,
+        })
+    };
+    let provider = ProviderRef::Channel {
+        channel: ChannelId::Bilibili,
+    };
+    assert_eq!(on(a, A::ShowSteps), [Effect::ShowSteps { provider }]);
+    assert_eq!(on(a, A::FocusClient), [show(a, provider, Some("a"), None)]);
+    assert_eq!(on(a, A::Cancel), [Effect::CancelEntry { request_id: a }]);
+    assert_eq!(h.id(), b, "the other one goes on");
+    let phases: Vec<_> = h.flow.logins().iter().map(|l| l.phase).collect();
+    assert_eq!(phases, [P::Cancelled, P::Preparing]);
 }
 
 #[test]

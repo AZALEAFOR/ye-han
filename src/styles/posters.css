@@ -1,0 +1,40 @@
+/* Colours of the posters and of the small round pictures: a = field, b c = light around the sign,
+   d e = what stands in front, hi = the sign. */
+:root[data-theme="dark"] .k-moon { --a: #131a24; --b: #18212d; --c: #1f2a38; --d: #0f151d; --e: #0a0f15; --hi: #f1ead9; --face: #33455c; --glyph: #f6efdd; }
+:root[data-theme="dark"] .k-swallow { --a: #1b1a2e; --b: #242241; --c: #312d56; --d: #14132a; --e: #0e0d1f; --hi: #f3b9a4; --face: #4b4586; --glyph: #ffd9c9; }
+:root[data-theme="dark"] .k-envelope { --a: #2a1514; --b: #d9cbb4; --c: #c9b99f; --d: #e7dbc7; --e: #e7a79c; --hi: #b3322b; --face: #8d2f2a; --glyph: #fbe9e1; }
+:root[data-theme="dark"] .k-lantern { --a: #0f2126; --b: #14292f; --c: #1a363d; --d: #234a52; --e: #0b181c; --hi: #f5c46a; --face: #23606a; --glyph: #ffe3a6; }
+:root[data-theme="dark"] .k-raven { --a: #26262b; --b: #2d2d33; --c: #d8d3c8; --d: #101013; --e: #0a0a0c; --hi: #e0483c; --face: #55555f; --glyph: #f0eee9; }
+:root[data-theme="dark"] .k-key { --a: #1d2114; --b: #252a19; --c: #323921; --d: #14170d; --e: #0e1009; --hi: #d9c878; --face: #5f6a2e; --glyph: #f6eec0; }
+:root[data-theme="dark"] .k-candle { --a: #1b1610; --b: #231c13; --c: #32271a; --d: #4b3820; --e: #d8cbb6; --hi: #f3b04c; --face: #8a5a1c; --glyph: #ffe7be; }
+:root[data-theme="dark"] .k-rose { --a: #28131d; --b: #331927; --c: #452135; --d: #1f4a36; --e: #2c6a4d; --hi: #e2667f; --face: #9b3350; --glyph: #ffdbe2; }
+:root[data-theme="dark"] .k-compass { --a: #0e2320; --b: #132d29; --c: #1a3b36; --d: #0b1a18; --e: #081311; --hi: #a9dccb; --face: #2f6d61; --glyph: #dff7ee; }
+:root[data-theme="dark"] .k-quill { --a: #14203a; --b: #1c2c4e; --c: #263a66; --d: #0f182c; --e: #0a1120; --hi: #dfe7fa; --face: #3b5796; --glyph: #eaf0ff; }
+:root[data-theme="dark"] .k-isle { --a: #1a1d20; --b: #22262a; --c: #14171a; --d: #2f353a; --e: #3d454c; --hi: #cfd5da; --face: #4d565e; --glyph: #eef1f3; }
+:root[data-theme="light"] .k-moon { --a: #d3dfec; --b: #dce6f1; --c: #e7eef6; --d: #bccddf; --e: #a9bed4; --hi: #ffffff; --face: #5b7fa6; --glyph: #ffffff; }
+:root[data-theme="light"] .k-swallow { --a: #dedcf3; --b: #e8e6f8; --c: #f3f1fc; --d: #c3bfe6; --e: #aea9da; --hi: #5a51a8; --face: #6a61b5; --glyph: #ffffff; }
+:root[data-theme="light"] .k-envelope { --a: #edd3cb; --b: #fffaf3; --c: #f6ede1; --d: #fffdf9; --e: #f0b2a8; --hi: #c4382f; --face: #c4483e; --glyph: #ffffff; }
+:root[data-theme="light"] .k-lantern { --a: #cfe5e7; --b: #dbedee; --c: #e8f5f5; --d: #f8fdfd; --e: #a9cfd2; --hi: #20727c; --face: #2a7f8a; --glyph: #ffffff; }
+:root[data-theme="light"] .k-raven { --a: #dcdad5; --b: #e6e4e0; --c: #fbfaf7; --d: #33333a; --e: #1c1c20; --hi: #e0483c; --face: #4a4a52; --glyph: #ffffff; }
+:root[data-theme="light"] .k-key { --a: #e2e6cc; --b: #ebeeda; --c: #f5f7e9; --d: #cbd1a6; --e: #b5bd86; --hi: #69742a; --face: #7a8636; --glyph: #ffffff; }
+:root[data-theme="light"] .k-candle { --a: #f3e4c8; --b: #f7ebd5; --c: #fbf2e1; --d: #fff9ed; --e: #fffdf8; --hi: #ee9a2c; --face: #cf8420; --glyph: #ffffff; }
+:root[data-theme="light"] .k-rose { --a: #f4d6de; --b: #f8e2e8; --c: #fdeff2; --d: #6fa98a; --e: #8cc3a5; --hi: #cf3f60; --face: #c84665; --glyph: #ffffff; }
+:root[data-theme="light"] .k-compass { --a: #cce6dd; --b: #d9eee7; --c: #e8f6f1; --d: #aed4c7; --e: #97c5b6; --hi: #23705f; --face: #35836f; --glyph: #ffffff; }
+:root[data-theme="light"] .k-quill { --a: #d2def5; --b: #b9cbee; --c: #e6eefb; --d: #a5bbe6; --e: #93ace0; --hi: #2f55a4; --face: #4167b8; --glyph: #ffffff; }
+:root[data-theme="light"] .k-isle { --a: #dfe3e6; --b: #f1f3f5; --c: #ffffff; --d: #b7c0c7; --e: #9aa6af; --hi: #ffffff; --face: #7b8790; --glyph: #ffffff; }
+
+.poster {
+  display: block;
+  width: 100%;
+  height: 100%;
+  --hole: var(--c);
+}
+.p-a { fill: var(--a); }
+.p-b { fill: var(--b); }
+.p-c { fill: var(--c); }
+.p-d { fill: var(--d); }
+.p-e { fill: var(--e); }
+.p-hi { fill: var(--hi); }
+/* the moon of the dark theme becomes the sun of the light one */
+.p-shade { transform: translate(300px, -230px); transition: transform 0.8s var(--spring); }
+:root[data-theme="dark"] .p-shade { transform: translate(62px, -44px); }

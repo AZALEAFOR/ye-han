@@ -15,8 +15,8 @@ export interface CropView {
 
 /** Finished sizes in pixels; their proportions are those of the part. */
 export const AVATAR_CUT: Size = { width: 256, height: 256 };
-/** Three times 452 × 128, the wide player card of Valorant: such a picture fits as it is. */
-export const CARD_CUT: Size = { width: 1356, height: 384 };
+/** The proportions of a card on the wall. */
+export const CARD_CUT: Size = { width: 1280, height: 800 };
 export const ZOOM_MAX = 6;
 
 const between = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
@@ -51,4 +51,20 @@ export function panView(v: CropView, size: Size, cut: Size, dx: number, dy: numb
 /** Zoom around the middle. */
 export function zoomView(v: CropView, zoom: number): CropView {
   return { ...v, zoom };
+}
+
+/** Is a picture so much wider than the part that it can be moved to the sides? */
+export function isWide(size: Size, cut: Size): boolean {
+  return size.width / size.height > (cut.width / cut.height) * 1.03;
+}
+
+/** The view of a wide picture seen `position` percent from its left end (like `object-position`). */
+export function viewAt(size: Size, cut: Size, position: number): CropView {
+  const w = part(size, 1, cut).width / size.width;
+  return { x: w / 2 + ((1 - w) * position) / 100, y: 0.5, zoom: 1 };
+}
+/** The way back from `viewAt`, in whole percent. */
+export function placeOf(size: Size, view: CropView, cut: Size): number {
+  const w = part(size, view.zoom, cut).width / size.width;
+  return w >= 1 ? 50 : Math.round(between((view.x - w / 2) / (1 - w), 0, 1) * 100);
 }

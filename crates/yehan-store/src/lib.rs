@@ -64,7 +64,7 @@ pub use kv::MAX_RECENT_CHANNELS;
 pub enum StoreError {
     #[error("数据为只读模式")]
     ReadOnly,
-    #[error("找不到该档案")]
+    #[error("找不到该账号")]
     NotFound,
     #[error("输入无效：{0}")]
     Invalid(String),
@@ -509,7 +509,13 @@ fn next_sort_order(conn: &Connection) -> Result<i64> {
     Ok(max.map_or(0, |m| m + 1))
 }
 
-/// Save (`Some`) or drop (`None`) a picture of a profile: `avatar` or `card`.
+/// Percent from the left; the middle unless something else was chosen.
+fn card_position(stored: Option<&str>) -> u8 {
+    stored.and_then(|s| s.parse().ok()).unwrap_or(50).min(100)
+}
+
+/// Save (`Some`) or drop (`None`) a picture of a profile (`avatar` or `card`), or which part of
+/// the latter is seen (`card_position`).
 fn put_picture(conn: &Connection, kind: &str, id: &str, image: Option<&str>) -> Result<()> {
     let key = format!("{kind}:{id}");
     match image {
@@ -546,15 +552,15 @@ fn validate(input: ProfileInput) -> Result<ProfileInput> {
     let remark = input.remark.trim().to_string();
     let n = remark.chars().count();
     if n == 0 {
-        return Err(StoreError::Invalid("备注不能为空".into()));
+        return Err(StoreError::Invalid("名字不能为空".into()));
     }
     if n > REMARK_MAX_CHARS {
         return Err(StoreError::Invalid(format!(
-            "备注最多 {REMARK_MAX_CHARS} 个字"
+            "名字最多 {REMARK_MAX_CHARS} 个字"
         )));
     }
     if remark.chars().any(char::is_control) {
-        return Err(StoreError::Invalid("备注不能包含控制字符".into()));
+        return Err(StoreError::Invalid("名字不能包含控制字符".into()));
     }
     let note = match input.note {
         None => None,
@@ -577,10 +583,10 @@ fn validate(input: ProfileInput) -> Result<ProfileInput> {
     };
     match (input.mode, input.channel) {
         (ServerMode::Channel, None) => {
-            return Err(StoreError::Invalid("渠道服档案必须选择渠道".into()))
+            return Err(StoreError::Invalid("渠道服账号必须选择渠道".into()))
         }
         (ServerMode::Official, Some(_)) => {
-            return Err(StoreError::Invalid("官服档案不能设置渠道".into()))
+            return Err(StoreError::Invalid("官服账号不能设置渠道".into()))
         }
         _ => {}
     }
@@ -615,7 +621,7 @@ fn is_taken(conn: &Connection, input: &ProfileInput, except: Option<&str>) -> Re
 
 fn check_duplicate(conn: &Connection, input: &ProfileInput, except: Option<&str>) -> Result<()> {
     if is_taken(conn, input, except)? {
-        Err(StoreError::Invalid("同一服务器下已有相同备注".into()))
+        Err(StoreError::Invalid("同一服务器下已有相同名字的账号".into()))
     } else {
         Ok(())
     }
@@ -800,7 +806,7 @@ impl Store {
         let tx = self.conn_mut()?.transaction()?;
         let p = fetch_any(&tx, id)?;
         if p.deleted_at.is_none() {
-            return Err(StoreError::Invalid("该档案未被移除".into()));
+            return Err(StoreError::Invalid("该账号未被移除".into()));
         }
         let restored = ProfileInput {
             remark: p.remark.clone(),
@@ -835,7 +841,7 @@ impl Store {
         };
         // Also those that 0.1.0, which does not know them, left behind.
         tx.execute(
-            "DELETE FROM meta WHERE (key LIKE 'avatar:%' OR key LIKE 'card:%')
+            "DELETE FROM meta WHERE (key LIKE 'avatar:%' OR key LIKE 'card:%' OR key LIKE 'card_position:%')
                  AND substr(key, instr(key, ':') + 1) NOT IN (SELECT id FROM profiles)",
             [],
         )?;
@@ -845,14 +851,16 @@ impl Store {
     /// Background pictures of the live profiles that have one.
     pub fn cards(&self) -> Result<Vec<ProfileCard>> {
         let mut stmt = self.conn()?.prepare(
-            "SELECT profiles.id, meta.value FROM profiles
+            "SELECT profiles.id, meta.value, place.value FROM profiles
              JOIN meta ON meta.key = 'card:' || profiles.id
+             LEFT JOIN meta AS place ON place.key = 'card_position:' || profiles.id
              WHERE deleted_at IS NULL",
         )?;
         let rows = stmt.query_map([], |r| {
             Ok(ProfileCard {
                 profile_id: r.get(0)?,
                 image: r.get(1)?,
+                position: card_position(r.get::<_, Option<String>>(2)?.as_deref()),
             })
         })?;
         let mut cards = rows.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -868,6 +876,22 @@ impl Store {
         let tx = self.conn_mut()?.transaction()?;
         fetch_live(&tx, id)?;
         put_picture(&tx, "card", id, image)?;
+        // It was about the picture before.
+        put_picture(&tx, "card_position", id, None)?;
+        tx.commit()?;
+        Ok(())
+    }
+    /// Which part of a wide background is seen, in percent from the left.
+    pub fn set_card_position(&mut self, id: &str, position: u8) -> Result<()> {
+        self.ensure_writable()?;
+        let tx = self.conn_mut()?.transaction()?;
+        fetch_live(&tx, id)?;
+        put_picture(
+            &tx,
+            "card_position",
+            id,
+            Some(&position.min(100).to_string()),
+        )?;
         tx.commit()?;
         Ok(())
     }
@@ -879,9 +903,13 @@ impl Store {
             .list_profiles()?
             .into_iter()
             .map(|p| {
-                let card = cards.iter().position(|c| c.profile_id == p.id);
+                let card = cards
+                    .iter()
+                    .position(|c| c.profile_id == p.id)
+                    .map(|i| cards.swap_remove(i));
                 transfer::Account {
-                    card: card.map(|i| cards.swap_remove(i).image),
+                    card_position: card.as_ref().map(|c| c.position).filter(|&at| at != 50),
+                    card: card.map(|c| c.image),
                     input: ProfileInput {
                         remark: p.remark,
                         note: p.note,
@@ -907,7 +935,12 @@ impl Store {
             ..Default::default()
         };
         let mut wanted = Vec::new();
-        for transfer::Account { input, card } in accounts {
+        for transfer::Account {
+            input,
+            card,
+            card_position,
+        } in accounts
+        {
             let whole = card
                 .as_deref()
                 .is_none_or(|c| is_picture(c, CARD_IMAGE_MAX));
@@ -916,7 +949,7 @@ impl Store {
                     if is_taken(self.conn()?, &input, None)? {
                         result.skipped += 1;
                     } else {
-                        wanted.push((input, card));
+                        wanted.push((input, card, card_position));
                     }
                 }
                 _ => result.unreadable += 1,
@@ -927,7 +960,7 @@ impl Store {
         }
         self.backup_now("pre-import", now)?;
         let tx = self.conn_mut()?.transaction()?;
-        for (input, card) in wanted {
+        for (input, card, position) in wanted {
             // Again: the file may name an account twice.
             if is_taken(&tx, &input, None)? {
                 result.skipped += 1;
@@ -935,6 +968,8 @@ impl Store {
             }
             let id = insert_profile(&tx, &input, now)?;
             put_picture(&tx, "card", &id, card.as_deref())?;
+            let position = position.map(|at| at.min(100).to_string());
+            put_picture(&tx, "card_position", &id, position.as_deref())?;
             result.added += 1;
         }
         tx.commit()?;
@@ -953,11 +988,11 @@ impl Store {
         live.sort();
         given.sort();
         if given.windows(2).any(|w| w[0] == w[1]) {
-            return Err(StoreError::Invalid("排序列表含重复档案".into()));
+            return Err(StoreError::Invalid("排序列表含重复账号".into()));
         }
         if live != given {
             return Err(StoreError::Invalid(
-                "排序列表必须恰好包含所有现有档案".into(),
+                "排序列表必须恰好包含所有现有账号".into(),
             ));
         }
         for (i, id) in ids.iter().enumerate() {
@@ -1020,7 +1055,7 @@ impl Store {
         };
         if let Some(p) = &profile {
             if p.mode != selection.mode {
-                return Err(StoreError::Invalid("档案与所选服务器不一致".into()));
+                return Err(StoreError::Invalid("账号与所选服务器不一致".into()));
             }
         }
         match selection.mode {
@@ -1031,7 +1066,7 @@ impl Store {
                 let channel = match &profile {
                     Some(p) => {
                         if selection.channel.is_some() && selection.channel != p.channel {
-                            return Err(StoreError::Invalid("渠道与档案不一致".into()));
+                            return Err(StoreError::Invalid("渠道与账号不一致".into()));
                         }
                         p.channel
                     }
