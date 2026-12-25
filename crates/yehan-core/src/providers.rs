@@ -143,6 +143,35 @@ const EV_LENOVO: &str = "上游云配置含第五人格（h55）该渠道参数�
 const EV_EWAN: &str =
     "BWIKI 渠道服页列有「益玩（一号玩家）」；2026-12-23 用真实账号扫码登录过，见 docs/qa/login-results.md";
 
+struct ClosingRow {
+    /// 15:00 in China on that day.
+    ends_at: Millis,
+    day: &'static str,
+    recover: &'static str,
+    note: Option<&'static str>,
+    /// The notice, opened in the browser. Also needs a line in `yehan_platform::ALLOWED_URLS`.
+    page: &'static str,
+}
+
+/// https://id5.163.com/news/update/20251226/26477_1278864.html, read on 2026-12-25. The
+/// questions and answers on `page` say that characters can still be moved after the end.
+const XIAOMI_CLOSED: ClosingRow = ClosingRow {
+    ends_at: 1_772_434_800_000,
+    day: "2026 年 3 月 2 日",
+    recover: "用手机打开小米版第五人格，登录小米账号，点「找回游戏资产」。没有安装包，可以在官方说明里下载。",
+    note: None,
+    page: "https://id5.163.com/news/update/20251226/26477_1278868.html",
+};
+
+/// Published by the game's team on 2026-12-24. Nothing separate was found for 果盘.
+const GUOPAN_CLOSING: ClosingRow = ClosingRow {
+    ends_at: 1_803_452_400_000,
+    day: "2027 年 2 月 24 日",
+    recover: "用手机打开果盘版第五人格，登录果盘账号，在游戏首页点「找回资产」。",
+    note: Some("公告写的是「233乐园（果盘）渠道」，没有单独说明果盘账号。"),
+    page: "https://www.233leyuan.com/post-detail/2135918434438127616",
+};
+
 struct ChannelRow {
     channel: ChannelId,
     display: &'static str,
@@ -157,6 +186,8 @@ struct ChannelRow {
     category: ProviderCategory,
     aliases: &'static [&'static str],
     applicability: Appl,
+    /// NetEase ends the channel, or has ended it.
+    closing: Option<&'static ClosingRow>,
     /// Channel-specific limitations, appended after the common ones.
     extra_limitations: &'static [&'static str],
 }
@@ -174,6 +205,7 @@ const CHANNELS: [ChannelRow; 15] = [
         category: ProviderCategory::Publisher,
         aliases: &["bilibili", "bili", "b站", "blbl", "bz", "哔哩"],
         applicability: Appl::Confirmed(EV_CLOUD),
+        closing: None,
         extra_limitations: &[],
     },
     ChannelRow {
@@ -186,6 +218,7 @@ const CHANNELS: [ChannelRow; 15] = [
         category: ProviderCategory::Publisher,
         aliases: &["xiaomi", "mi", "xm"],
         applicability: Appl::Confirmed(EV_CLOUD),
+        closing: Some(&XIAOMI_CLOSED),
         extra_limitations: &[],
     },
     ChannelRow {
@@ -198,6 +231,7 @@ const CHANNELS: [ChannelRow; 15] = [
         category: ProviderCategory::Publisher,
         aliases: &["huawei", "hw"],
         applicability: Appl::Confirmed(EV_CLOUD),
+        closing: None,
         extra_limitations: &[],
     },
     ChannelRow {
@@ -210,6 +244,7 @@ const CHANNELS: [ChannelRow; 15] = [
         category: ProviderCategory::Publisher,
         aliases: &["oppo", "ou"],
         applicability: Appl::Confirmed(EV_CLOUD),
+        closing: None,
         extra_limitations: &[],
     },
     ChannelRow {
@@ -222,6 +257,7 @@ const CHANNELS: [ChannelRow; 15] = [
         category: ProviderCategory::Publisher,
         aliases: &["vivo", "wo"],
         applicability: Appl::Confirmed(EV_CLOUD),
+        closing: None,
         extra_limitations: &[],
     },
     ChannelRow {
@@ -234,6 +270,7 @@ const CHANNELS: [ChannelRow; 15] = [
         category: ProviderCategory::Publisher,
         aliases: &["honor", "ry", "rongyao"],
         applicability: Appl::Confirmed(EV_CLOUD),
+        closing: None,
         extra_limitations: &[],
     },
     ChannelRow {
@@ -246,6 +283,7 @@ const CHANNELS: [ChannelRow; 15] = [
         category: ProviderCategory::Publisher,
         aliases: &["m4399", "4399"],
         applicability: Appl::Confirmed(EV_CLOUD),
+        closing: None,
         extra_limitations: &[],
     },
     ChannelRow {
@@ -266,6 +304,7 @@ const CHANNELS: [ChannelRow; 15] = [
             "腾讯",
         ],
         applicability: Appl::Confirmed(EV_CLOUD),
+        closing: None,
         extra_limitations: &[ONLY_YYB, "QQ 与微信是应用宝的两种登录方式，账号互不相通"],
     },
     ChannelRow {
@@ -288,6 +327,7 @@ const CHANNELS: [ChannelRow; 15] = [
             "tencent",
         ],
         applicability: Appl::Confirmed(EV_CLOUD),
+        closing: None,
         extra_limitations: &[
             ONLY_YYB,
             "QQ 与微信是应用宝的两种登录方式，账号互不相通",
@@ -304,6 +344,7 @@ const CHANNELS: [ChannelRow; 15] = [
         category: ProviderCategory::Publisher,
         aliases: &["uc", "jiuyou", "jy", "九游"],
         applicability: Appl::Confirmed(EV_CLOUD),
+        closing: None,
         extra_limitations: &[],
     },
     ChannelRow {
@@ -316,6 +357,7 @@ const CHANNELS: [ChannelRow; 15] = [
         category: ProviderCategory::Publisher,
         aliases: &["qihoo", "360", "qh"],
         applicability: Appl::Confirmed(EV_CLOUD),
+        closing: None,
         extra_limitations: &[],
     },
     ChannelRow {
@@ -328,6 +370,7 @@ const CHANNELS: [ChannelRow; 15] = [
         category: ProviderCategory::Publisher,
         aliases: &["baidu", "bd", "百度旧版"],
         applicability: Appl::Confirmed(EV_CLOUD_V634),
+        closing: None,
         extra_limitations: &["仅适用旧版百度渠道账号"],
     },
     ChannelRow {
@@ -340,6 +383,7 @@ const CHANNELS: [ChannelRow; 15] = [
         category: ProviderCategory::Publisher,
         aliases: &["lenovo", "lx"],
         applicability: Appl::Confirmed(EV_LENOVO),
+        closing: None,
         extra_limitations: &[],
     },
     ChannelRow {
@@ -352,6 +396,7 @@ const CHANNELS: [ChannelRow; 15] = [
         category: ProviderCategory::Publisher,
         aliases: &["guopan", "gp"],
         applicability: Appl::Confirmed(EV_CLOUD_V634),
+        closing: Some(&GUOPAN_CLOSING),
         extra_limitations: &[],
     },
     ChannelRow {
@@ -364,6 +409,7 @@ const CHANNELS: [ChannelRow; 15] = [
         category: ProviderCategory::Publisher,
         aliases: &["ewan", "益玩", "yw", "yihaowanjia", "yhwj", "1号玩家"],
         applicability: Appl::Confirmed(EV_EWAN),
+        closing: None,
         extra_limitations: &[],
     },
 ];
@@ -525,6 +571,21 @@ pub fn scan_only(provider: ProviderRef) -> Option<&'static str> {
     }
 }
 
+/// Has NetEase ended this channel?
+pub fn is_over(provider: ProviderRef, now: Millis) -> bool {
+    match provider {
+        ProviderRef::Official => false,
+        ProviderRef::Channel { channel } => channel_row(channel)
+            .closing
+            .is_some_and(|c| now >= c.ends_at),
+    }
+}
+
+/// The notice about the end of a channel.
+pub fn closing_page(channel: ChannelId) -> Option<&'static str> {
+    channel_row(channel).closing.map(|c| c.page)
+}
+
 fn official_info() -> ProviderInfo {
     let provider = ProviderRef::Official;
     ProviderInfo {
@@ -540,6 +601,7 @@ fn official_info() -> ProviderInfo {
         applicability: Applicability::Confirmed {
             evidence: OFFICIAL_APPLICABILITY.to_string(),
         },
+        closing: None,
         guide: official_guide(),
         limitations: OFFICIAL_LIMITATIONS.iter().map(|s| s.to_string()).collect(),
     }
@@ -564,6 +626,10 @@ fn channel_info(row: &ChannelRow) -> ProviderInfo {
         ),
     };
     let mut limitations: Vec<String> = common.iter().map(|s| s.to_string()).collect();
+    if let Some(c) = row.closing {
+        let text = format!("{}停运，之后不能登录，请转到官服", c.day);
+        limitations.insert(0, text);
+    }
     if let Appl::Unconfirmed(_) = row.applicability {
         limitations.push("该渠道是否发行第五人格尚待核实".to_string());
     }
@@ -586,6 +652,12 @@ fn channel_info(row: &ChannelRow) -> ProviderInfo {
                 note: n.to_string(),
             },
         },
+        closing: row.closing.map(|c| Closing {
+            ends_at: c.ends_at,
+            day: c.day.to_string(),
+            recover: c.recover.to_string(),
+            note: c.note.map(str::to_string),
+        }),
         guide: channel_guide(row),
         limitations,
     }

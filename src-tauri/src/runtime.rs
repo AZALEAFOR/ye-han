@@ -299,7 +299,11 @@ pub fn emit_profiles(app: &AppHandle) {
 fn tray_accounts(app: &AppHandle, list: Vec<Profile>) -> Vec<(ProfileId, String)> {
     let state = shared(app);
     let core = state.core();
+    let now = now_ms();
     list.into_iter()
+        .filter(|p| {
+            core.flow.plays(&p.id) || !p.provider().is_some_and(|x| providers::is_over(x, now))
+        })
         .take(desktop::TRAY_ACCOUNTS)
         .map(|p| {
             let text = if core.flow.plays(&p.id) {

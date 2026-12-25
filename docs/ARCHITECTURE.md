@@ -20,6 +20,8 @@ tools/                   无黑窗监视器等验收工具
 
 `crates/yehan-core/src/contract.rs` 与 `src/bridge/types.ts` 是同一份契约，必须一起改。渠道目录改动后要重新生成界面预览数据：`$env:YEHAN_BLESS=1; cargo test -p yehan-core --test providers`。
 
+渠道停运写在目录的 `closing` 里（时间、怎么转官服、公告地址）。界面和托盘拿它和当前时间比：到期前照常登录并提醒，到期后不能再添加，点已有的卡片会先说明，仍可选择登录，以防停运延期。公告地址还要加进 `yehan_platform::ALLOWED_URLS`。
+
 ## 2. 进程
 
 同一个 `yehan.exe` 有四种身份：

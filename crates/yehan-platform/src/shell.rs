@@ -17,6 +17,8 @@ use crate::{PlatformError, Result};
 /// others must match exactly.
 pub const ALLOWED_URLS: &[&str] = &[
     "https://id5.163.com/",
+    // The notice about the end of the channel 果盘 (`yehan_core::providers`).
+    "https://www.233leyuan.com/post-detail/2135918434438127616",
     "https://go.microsoft.com/fwlink/p/?LinkId=2124703",
     "https://developer.microsoft.com/microsoft-edge/webview2/",
     // The pages with new versions of 夜函.

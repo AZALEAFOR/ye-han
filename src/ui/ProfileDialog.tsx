@@ -14,7 +14,7 @@ import { CardLook } from "./Home";
 import { Icon } from "./icons/Icon";
 import { BackgroundEditor, FileInput, PictureCropper, type BackgroundAsk } from "./PictureCropper";
 import { Sheet } from "./Sheet";
-import { channelName, ownershipLine } from "./text";
+import { channelName, closingOf, ownershipLine } from "./text";
 
 export interface ProfileDialogState {
   editing: Profile | null;
@@ -33,6 +33,7 @@ export function ProfileDialog({
   recent,
   onSaved,
   onShowDetails,
+  onClosing,
 }: {
   state: ProfileDialogState | null;
   /** The background the account has now. */
@@ -42,6 +43,8 @@ export function ProfileDialog({
   recent: ChannelId[];
   onSaved: (p: Profile, created: boolean) => void;
   onShowDetails: (p: ProviderInfo) => void;
+  /** How to move away from a channel that ends. */
+  onClosing: (p: ProviderInfo) => void;
 }) {
   const controller = useController();
   const id = useId();
@@ -136,6 +139,7 @@ export function ProfileDialog({
 
   const infoOf = (c: ChannelId | null) => (c ? providers.find((p) => p.provider.kind === "channel" && p.provider.channel === c) : null);
   const channelInfo = infoOf(channel);
+  const closing = mode === "channel" ? closingOf(channelInfo) : null;
   const scanOnly = mode === "channel" && channelInfo?.route === "channel_scan";
   // The stored login belongs to the channel as saved, not to the one being chosen.
   const savedByScan = editing?.mode === "channel" && infoOf(editing.channel)?.route === "channel_scan";
@@ -355,6 +359,14 @@ export function ProfileDialog({
                   <Icon name="chevron-right" size={16} />
                 </button>
               </div>
+              {closing && (
+                <p className="hint">
+                  {closing.over ? `${closing.day}已停运，不能再登录。` : `${closing.day}停运，请尽快转到官服。`}
+                  <button type="button" className="link" onClick={() => onClosing(channelInfo!)}>
+                    怎么转
+                  </button>
+                </p>
+              )}
             </Field>
           )}
           <Field label="角色平台" id={`${id}-pf`} optional={mode === "channel"}>
@@ -400,6 +412,7 @@ export function ProfileDialog({
           clearError("channel");
         }}
         onDetails={onShowDetails}
+        onClosing={onClosing}
       />
       <BackgroundEditor ask={ask} onClose={() => setAsk(null)} />
       <PictureCropper source={avatarFile} shape="round" returnFocus={avatarButton} onClose={() => setAvatarFile(null)} onDone={setAvatar} />

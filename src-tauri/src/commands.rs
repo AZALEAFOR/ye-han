@@ -1004,6 +1004,17 @@ async fn open_official_site() -> CmdResult<()> {
     .map_err(platform_err)
 }
 
+/// The notice about the end of a channel.
+#[tauri::command(rename_all = "snake_case")]
+async fn open_closing_page(app: AppHandle, channel: ChannelId) -> CmdResult<()> {
+    let page = yehan_core::providers::closing_page(channel)
+        .ok_or_else(|| err("not_found", "这个渠道没有停运公告。"))?;
+    blocking(&app, "无法打开网页。", move |_| {
+        yehan_platform::open_allowed_url(page).map_err(platform_err)
+    })
+    .await
+}
+
 // ───────────────────────────── window ─────────────────────────────
 
 fn window_err(e: tauri::Error) -> CommandError {
@@ -1085,6 +1096,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         cancel_update,
         open_release_page,
         open_official_site,
+        open_closing_page,
         window_minimize,
         window_toggle_maximize,
         window_close,

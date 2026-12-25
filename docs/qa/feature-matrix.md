@@ -13,6 +13,7 @@
 | 官服免密再次登录 | 有 | 已实现且实测通过 | [login-results.md](login-results.md) |
 | 14 种渠道登录 | 有 | 已实现但待实号验证 | [login-matrix.md](login-matrix.md) |
 | 一号玩家扫码登录 | 只能按未适配渠道扫码，未核实 | 已实现且实测通过 | [login-results.md](login-results.md) |
+| 渠道停运提醒、引导转官服 | 未核实 | 已实现且实测通过 | 小米、果盘；`tests/ui/closing.spec.tsx`，界面截图核对过；转官服本身在手机上完成，未测 |
 | 渠道登录后免登录 | 有 | 已实现但待实号验证 | `crates/yehan-mpay/src/direct.rs` 内测试 |
 | 登录失效后重新登录 | 有 | 已实现但待实号验证 | `direct.rs`、`courier.rs` 内测试 |
 | 改用手机上的游戏扫码 | 有 | 已实现且实测通过 | 一号玩家用真实账号扫码登录过；其他渠道未测 |

@@ -5,6 +5,7 @@ import type {
   CapabilityLevel,
   ChannelId,
   ClientStage,
+  Closing,
   InstallIssue,
   InstallSource,
   InstallStatus,
@@ -29,13 +30,24 @@ export function providerFor(providers: ProviderInfo[], mode: ServerMode, channel
   return providers.find((p) => p.provider.kind === "channel" && p.provider.channel === channel) ?? null;
 }
 
-/** 「网易官服 · 安卓」/「哔哩哔哩」— always shown under the profile name. */
+/** What is known about the end of a channel; `over` once nobody can sign in there any more. */
+export function closingOf(p: ProviderInfo | null | undefined): (Closing & { over: boolean }) | null {
+  return p?.closing ? { ...p.closing, over: Date.now() >= p.closing.ends_at } : null;
+}
+
+/** The channels an account can still be added for. */
+export function openProviders(providers: ProviderInfo[]): ProviderInfo[] {
+  return providers.filter((p) => !closingOf(p)?.over);
+}
+
+/** 「网易官服 · 安卓」/「哔哩哔哩」/「小米 · 已停运」— always shown under the profile name. */
 export function ownershipLine(profile: Pick<Profile, "mode" | "channel" | "role_platform">, providers: ProviderInfo[]): string {
   if (profile.mode === "official") {
     return profile.role_platform ? `网易官服 · ${PLATFORM_LABEL[profile.role_platform]}` : "网易官服";
   }
   const name = profile.channel ? channelName(providers, profile.channel) : "渠道未选择";
-  return profile.role_platform ? `${name} · ${PLATFORM_LABEL[profile.role_platform]}` : name;
+  const closing = closingOf(providerFor(providers, "channel", profile.channel));
+  return [name, profile.role_platform && PLATFORM_LABEL[profile.role_platform], closing && (closing.over ? "已停运" : "即将停运")].filter(Boolean).join(" · ");
 }
 
 /** What a running client is doing, as far as its own log tells. */

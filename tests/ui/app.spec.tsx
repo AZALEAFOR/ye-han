@@ -76,8 +76,8 @@ describe("signing in", () => {
       await user.click(await screen.findByRole("menuitem", { name: "登录渠道服…" }));
       const chooser = await screen.findByRole("dialog", { name: "选择渠道" });
       expect(signIn).toHaveBeenCalledTimes(1);
-      await user.click(within(within(chooser).getByRole("list", { name: "常用渠道" })).getByRole("button", { name: /小米/ }));
-      expect(signIn).toHaveBeenLastCalledWith({ mode: "channel", profile_id: null, channel: "xiaomi" });
+      await user.click(within(within(chooser).getByRole("list", { name: "常用渠道" })).getByRole("button", { name: /华为/ }));
+      expect(signIn).toHaveBeenLastCalledWith({ mode: "channel", profile_id: null, channel: "huawei" });
     });
   });
 

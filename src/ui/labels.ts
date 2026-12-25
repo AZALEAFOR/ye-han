@@ -49,8 +49,9 @@ export interface CardState {
   stop: boolean;
 }
 
-/** What an account's card shows. `playing`: a client runs for it; `pending`: just clicked. */
-export function cardState(login: LoginSnapshot | undefined, playing: boolean, pending: boolean): CardState {
+/** What an account's card shows. `playing`: a client runs for it; `pending`: just clicked;
+ *  `over`: its channel has ended. */
+export function cardState(login: LoginSnapshot | undefined, playing: boolean, pending: boolean, over = false): CardState {
   const phase = login?.phase ?? "idle";
   const say = (look: CardState["look"], button: string, text: string | null, tone: CardState["tone"], stop = false): CardState => ({ look, button, text, tone, stop });
   switch (phase) {
@@ -69,6 +70,7 @@ export function cardState(login: LoginSnapshot | undefined, playing: boolean, pe
     }
     default:
       if (pending) return say("busy", "", "正在打开", null);
-      return playing ? say("playing", "返回", "游戏中", "ok") : say("ready", "登录", null, null);
+      if (playing) return say("playing", "返回", "游戏中", "ok");
+      return over ? say("ready", "转官服", null, "warn") : say("ready", "登录", null, null);
   }
 }

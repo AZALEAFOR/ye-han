@@ -9,6 +9,7 @@ import type {
   AppSnapshot,
   BackupInfo,
   Bootstrap,
+  ChannelId,
   CommandError,
   DiagnosticsReport,
   ExportResult,
@@ -152,6 +153,8 @@ export const api = {
   cancelUpdate: () => call<void>("cancel_update"),
   openReleasePage: () => call<void>("open_release_page"),
   openOfficialSite: () => call<void>("open_official_site"),
+  /** The notice about the end of a channel, in the browser. */
+  openClosingPage: (channel: ChannelId) => call<void>("open_closing_page", { channel }),
 
   // window
   windowMinimize: () => call<void>("window_minimize"),

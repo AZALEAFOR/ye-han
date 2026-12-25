@@ -1,7 +1,7 @@
 //! Provider catalog invariants.
 
 use std::collections::HashSet;
-use yehan_core::providers::{account_name, catalog, find, scan_only};
+use yehan_core::providers::{account_name, catalog, closing_page, find, is_over, scan_only};
 use yehan_core::*;
 
 const ALL_KINDS: [CapabilityKind; 6] = [
@@ -225,6 +225,35 @@ fn only_ewan_has_to_be_scanned() {
         // Nobody is sent to a login page that does not exist.
         let text = p.guide.iter().any(|s| s.detail.contains("登录页"));
         assert!(!(scan && text));
+    }
+}
+
+/// 小米 ended on 2 March 2026, 果盘 ends on 24 February 2027, both at 15:00 in China.
+#[test]
+fn only_these_channels_end() {
+    const HOUR: i64 = 3_600_000;
+    for p in catalog() {
+        let ProviderRef::Channel { channel } = p.provider else {
+            assert!(p.closing.is_none() && !is_over(p.provider, i64::MAX));
+            continue;
+        };
+        let expected = match channel {
+            // 07:00 UTC, in hours since 1970: days * 24 + 7.
+            ChannelId::Xiaomi => Some((20_514 * 24 + 7, "2026 年 3 月 2 日")),
+            ChannelId::Guopan => Some((20_873 * 24 + 7, "2027 年 2 月 24 日")),
+            _ => None,
+        };
+        let found = p.closing.as_ref().map(|c| (c.ends_at / HOUR, &*c.day));
+        assert_eq!(found, expected, "{}", p.id);
+        assert_eq!(closing_page(channel).is_some(), expected.is_some());
+        let Some(c) = &p.closing else {
+            assert!(!is_over(p.provider, i64::MAX));
+            continue;
+        };
+        assert_eq!(c.ends_at % HOUR, 0);
+        assert!(!is_over(p.provider, c.ends_at - 1));
+        assert!(is_over(p.provider, c.ends_at));
+        assert!(p.limitations[0].starts_with(&c.day), "{}", p.id);
     }
 }
 

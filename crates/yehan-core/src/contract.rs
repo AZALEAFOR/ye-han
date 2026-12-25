@@ -219,6 +219,19 @@ pub enum Applicability {
     NotApplicable { reason: String },
 }
 
+/// NetEase ends a channel, or has ended it. Its characters can be moved to the official server.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct Closing {
+    /// From then on nobody can sign in with an account of the channel.
+    pub ends_at: Millis,
+    /// The same day for people, e.g. 「2027 年 2 月 24 日」.
+    pub day: String,
+    /// Where the player starts to move the character.
+    pub recover: String,
+    /// What is not certain about it.
+    pub note: Option<String>,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct GuideStep {
     pub title: String,
@@ -241,6 +254,7 @@ pub struct ProviderInfo {
     pub capabilities: Vec<Capability>,
     pub verification: VerificationStatus,
     pub applicability: Applicability,
+    pub closing: Option<Closing>,
     pub guide: Vec<GuideStep>,
     /// Plain statements of what this build cannot do for this provider.
     pub limitations: Vec<String>,

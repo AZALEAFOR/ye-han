@@ -5,7 +5,8 @@ use std::net::ToSocketAddrs;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use yehan_core::contract::NetworkState;
+use yehan_core::contract::{ChannelId, NetworkState};
+use yehan_core::providers::closing_page;
 use yehan_platform::*;
 
 #[test]
@@ -18,8 +19,17 @@ fn url_allowlist() {
     assert!(is_allowed_url(
         "https://developer.microsoft.com/microsoft-edge/webview2/"
     ));
+    assert!(is_allowed_url(
+        "https://www.233leyuan.com/post-detail/2135918434438127616"
+    ));
+    // Every notice about the end of a channel can be opened.
+    for page in ChannelId::ALL.into_iter().filter_map(closing_page) {
+        assert!(is_allowed_url(page), "{page}");
+    }
     for bad in [
         "",
+        "https://www.233leyuan.com/",
+        "https://www.233leyuan.com/post-detail/1",
         "http://id5.163.com/",
         "https://id5.163.com",
         "https://id5.163.com.evil.example/",

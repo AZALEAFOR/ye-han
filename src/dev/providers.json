@@ -53,6 +53,7 @@
       "state": "confirmed",
       "evidence": "本机已安装第五人格 PC 客户端"
     },
+    "closing": null,
     "guide": [
       {
         "title": "打开登录窗口",
@@ -135,6 +136,7 @@
       "state": "confirmed",
       "evidence": "上游云配置含第五人格（h55）该渠道参数：assets/cloudRes.json"
     },
+    "closing": null,
     "guide": [
       {
         "title": "打开登录窗口",
@@ -215,6 +217,12 @@
       "state": "confirmed",
       "evidence": "上游云配置含第五人格（h55）该渠道参数：assets/cloudRes.json"
     },
+    "closing": {
+      "ends_at": 1772434800000,
+      "day": "2026 年 3 月 2 日",
+      "recover": "用手机打开小米版第五人格，登录小米账号，点「找回游戏资产」。没有安装包，可以在官方说明里下载。",
+      "note": null
+    },
     "guide": [
       {
         "title": "打开登录窗口",
@@ -238,6 +246,7 @@
       }
     ],
     "limitations": [
+      "2026 年 3 月 2 日停运，之后不能登录，请转到官服",
       "渠道改动登录方式后，需要更新夜函才能继续登录",
       "渠道登录尚未用真实渠道账号验证",
       "社区资料称部分渠道可能无法登录 PC 版（未经官方证实）"
@@ -294,6 +303,7 @@
       "state": "confirmed",
       "evidence": "上游云配置含第五人格（h55）该渠道参数：assets/cloudRes.json"
     },
+    "closing": null,
     "guide": [
       {
         "title": "打开登录窗口",
@@ -373,6 +383,7 @@
       "state": "confirmed",
       "evidence": "上游云配置含第五人格（h55）该渠道参数：assets/cloudRes.json"
     },
+    "closing": null,
     "guide": [
       {
         "title": "打开登录窗口",
@@ -452,6 +463,7 @@
       "state": "confirmed",
       "evidence": "上游云配置含第五人格（h55）该渠道参数：assets/cloudRes.json"
     },
+    "closing": null,
     "guide": [
       {
         "title": "打开登录窗口",
@@ -532,6 +544,7 @@
       "state": "confirmed",
       "evidence": "上游云配置含第五人格（h55）该渠道参数：assets/cloudRes.json"
     },
+    "closing": null,
     "guide": [
       {
         "title": "打开登录窗口",
@@ -611,6 +624,7 @@
       "state": "confirmed",
       "evidence": "上游云配置含第五人格（h55）该渠道参数：assets/cloudRes.json"
     },
+    "closing": null,
     "guide": [
       {
         "title": "打开登录窗口",
@@ -695,6 +709,7 @@
       "state": "confirmed",
       "evidence": "上游云配置含第五人格（h55）该渠道参数：assets/cloudRes.json"
     },
+    "closing": null,
     "guide": [
       {
         "title": "打开登录窗口",
@@ -783,6 +798,7 @@
       "state": "confirmed",
       "evidence": "上游云配置含第五人格（h55）该渠道参数：assets/cloudRes.json"
     },
+    "closing": null,
     "guide": [
       {
         "title": "打开登录窗口",
@@ -867,6 +883,7 @@
       "state": "confirmed",
       "evidence": "上游云配置含第五人格（h55）该渠道参数：assets/cloudRes.json"
     },
+    "closing": null,
     "guide": [
       {
         "title": "打开登录窗口",
@@ -947,6 +964,7 @@
       "state": "confirmed",
       "evidence": "上游云配置含第五人格（h55）该渠道参数：assets/cloudRes.json"
     },
+    "closing": null,
     "guide": [
       {
         "title": "打开登录窗口",
@@ -1027,6 +1045,7 @@
       "state": "confirmed",
       "evidence": "上游云配置含第五人格（h55）该渠道参数：assets/cloudRes.json；v6.3.4 发布说明明确列出"
     },
+    "closing": null,
     "guide": [
       {
         "title": "打开登录窗口",
@@ -1107,6 +1126,7 @@
       "state": "confirmed",
       "evidence": "上游云配置含第五人格（h55）该渠道参数：assets/cloudRes.json；v6.3.4 发布说明明确列出；上游处理器仅支持第五人格"
     },
+    "closing": null,
     "guide": [
       {
         "title": "打开登录窗口",
@@ -1186,6 +1206,12 @@
       "state": "confirmed",
       "evidence": "上游云配置含第五人格（h55）该渠道参数：assets/cloudRes.json；v6.3.4 发布说明明确列出"
     },
+    "closing": {
+      "ends_at": 1803452400000,
+      "day": "2027 年 2 月 24 日",
+      "recover": "用手机打开果盘版第五人格，登录果盘账号，在游戏首页点「找回资产」。",
+      "note": "公告写的是「233乐园（果盘）渠道」，没有单独说明果盘账号。"
+    },
     "guide": [
       {
         "title": "打开登录窗口",
@@ -1209,6 +1235,7 @@
       }
     ],
     "limitations": [
+      "2027 年 2 月 24 日停运，之后不能登录，请转到官服",
       "渠道改动登录方式后，需要更新夜函才能继续登录",
       "渠道登录尚未用真实渠道账号验证",
       "社区资料称部分渠道可能无法登录 PC 版（未经官方证实）"
@@ -1269,6 +1296,7 @@
       "state": "confirmed",
       "evidence": "BWIKI 渠道服页列有「益玩（一号玩家）」；2026-12-23 用真实账号扫码登录过，见 docs/qa/login-results.md"
     },
+    "closing": null,
     "guide": [
       {
         "title": "打开二维码",

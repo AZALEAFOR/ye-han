@@ -373,11 +373,11 @@ export function createMockBackend(): Backend {
     wanfeng: mkProfile("p-wanfeng", "晚枫", "official", null, "android", "moon", 1, "主号，常玩监管者"),
     wudao: mkProfile("p-wudao", "雾岛", "official", null, "ios", "swallow", 2),
     laixin: mkProfile("p-laixin", "来信", "channel", "bilibili", null, "envelope", 3),
-    changye: mkProfile("p-changye", "长夜", "channel", "xiaomi", "android", "lantern", 4),
+    changye: mkProfile("p-changye", "长夜", "channel", "huawei", "android", "lantern", 4),
   };
   const multi = () => {
     s.profiles = [P.wanfeng, P.wudao, P.laixin, P.changye];
-    s.settings.recent_channels = ["bilibili", "xiaomi", "huawei", "oppo", "vivo", "honor"];
+    s.settings.recent_channels = ["bilibili", "huawei", "oppo", "vivo", "honor", "m4399"];
     s.selection = { mode: "official", profile_id: "p-wanfeng", channel: null };
     s.settings.last_official_profile = "p-wanfeng";
     s.settings.last_channel_profile = "p-laixin";
@@ -403,6 +403,12 @@ export function createMockBackend(): Backend {
       s.profiles = [...s.profiles, ...names.map((n, i) => mkProfile(`p-more-${i}`, n, i % 3 ? "official" : "channel", i % 3 ? null : "huawei", i % 2 ? "ios" : "android", kinds[i], 5 + i))];
       break;
     }
+    // One channel has ended, one is about to.
+    case "closing":
+      multi();
+      s.profiles = [P.wanfeng, mkProfile("p-chuandeng", "传灯", "channel", "xiaomi", "android", "candle", 2), mkProfile("p-yeyu", "夜雨", "channel", "guopan", null, "rose", 3)];
+      s.settings.recent_channels = ["xiaomi", "guopan"];
+      break;
     case "single":
       s.profiles = [P.wanfeng];
       s.selection = { mode: "official", profile_id: "p-wanfeng", channel: null };
@@ -490,7 +496,7 @@ export function createMockBackend(): Backend {
       break;
     case "channel-open":
       multi();
-      s.settings.recent_channels = ["bilibili", "xiaomi", "huawei", "oppo", "vivo", "honor"];
+      s.settings.recent_channels = ["bilibili", "huawei", "oppo", "vivo", "honor", "m4399"];
       s.settings.last_channel_profile = null;
       s.selection = { mode: "channel", profile_id: null, channel: null };
       s.settings.last_mode = "channel";
@@ -694,6 +700,7 @@ export function createMockBackend(): Backend {
     },
     open_release_page: () => null,
     open_official_site: () => null,
+    open_closing_page: () => null,
     window_minimize: () => null,
     window_close: () => null,
     window_toggle_maximize: () => null,

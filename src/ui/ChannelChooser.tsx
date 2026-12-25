@@ -5,7 +5,7 @@ import { Mono } from "./art/Face";
 import { Icon } from "./icons/Icon";
 import { searchChannels } from "./search";
 import { arrowNav, Sheet } from "./Sheet";
-import { providerTags } from "./text";
+import { closingOf, openProviders, providerTags } from "./text";
 
 const TILES = 6;
 
@@ -21,6 +21,7 @@ export function ChannelChooser({
   current,
   onChoose,
   onDetails,
+  onClosing,
 }: {
   open: boolean;
   onClose: () => void;
@@ -29,17 +30,20 @@ export function ChannelChooser({
   current: ChannelId | null;
   onChoose: (c: ChannelId) => void;
   onDetails: (p: ProviderInfo) => void;
+  /** How to move away from a channel that ends. */
+  onClosing: (p: ProviderInfo) => void;
 }) {
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
 
-  const channels = useMemo(() => providers.filter((p) => p.provider.kind === "channel"), [providers]);
+  const channels = useMemo(() => openProviders(providers).filter((p) => p.provider.kind === "channel"), [providers]);
   const tiles = useMemo(() => {
     const used = recent.map((c) => channels.find((p) => channelOf(p) === c)).filter((p): p is ProviderInfo => !!p);
     return [...new Set([...used, ...channels])].slice(0, TILES);
   }, [recent, channels]);
-  const results = useMemo(() => searchChannels(providers, query), [providers, query]);
+  const found = useMemo(() => searchChannels(providers, query), [providers, query]);
+  const results = openProviders(found);
   const searching = query.trim().length > 0;
 
   const close = () => {
@@ -58,11 +62,15 @@ export function ChannelChooser({
       {items.map((p) => {
         const c = channelOf(p);
         const tags = providerTags(p);
+        const closing = closingOf(p);
         return (
           <li key={p.id} className="pair">
             <button type="button" data-nav className="row" aria-current={c === current || undefined} onClick={() => choose(p)}>
               <Mono text={p.monogram} size={30} />
-              <span className="row__text">{p.display_name}</span>
+              <span className="row__text">
+                {p.display_name}
+                {closing && <span className="row__hint">{closing.day}停运</span>}
+              </span>
               {c === current && <Icon name="check" size={18} />}
             </button>
             <button type="button" className="icon icon--sm" aria-label={`${p.display_name}的登录步骤与验证范围${tags.length ? `（${tags.join("、")}）` : ""}`} title="登录步骤" onClick={() => onDetails(p)}>
@@ -131,10 +139,18 @@ export function ChannelChooser({
           </>
         ) : results.length > 0 ? (
           list(results, "搜索结果")
+        ) : found.length > 0 ? (
+          <div className="nobody" role="status">
+            <b>{found[0].display_name}渠道服已停运</b>
+            <p>不能再登录游戏。把角色转到官服后，添加官服账号即可。</p>
+            <button type="button" className="link" onClick={() => onClosing(found[0])}>
+              怎么转到官服
+            </button>
+          </div>
         ) : (
           <div className="nobody" role="status">
             <b>没有找到「{query.trim()}」</b>
-            <p>可以试试拼音首字母或英文名，例如 blbl、xiaomi。</p>
+            <p>可以试试拼音首字母或英文名，例如 blbl、huawei。</p>
             <button
               type="button"
               className="link"

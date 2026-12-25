@@ -56,6 +56,18 @@ export type Applicability =
   | { state: "unconfirmed"; note: string }
   | { state: "not_applicable"; reason: string };
 
+/** NetEase ends this channel, or has ended it. Its characters can be moved to the official server. */
+export interface Closing {
+  /** From then on nobody can sign in with an account of the channel. */
+  ends_at: Millis;
+  /** The same day for people, e.g. 「2027 年 2 月 24 日」. */
+  day: string;
+  /** Where the player starts to move the character. */
+  recover: string;
+  /** What is not certain about it. */
+  note: string | null;
+}
+
 export interface GuideStep {
   title: string;
   detail: string;
@@ -72,6 +84,7 @@ export interface ProviderInfo {
   capabilities: Capability[];
   verification: VerificationStatus;
   applicability: Applicability;
+  closing: Closing | null;
   guide: GuideStep[];
   limitations: string[];
 }

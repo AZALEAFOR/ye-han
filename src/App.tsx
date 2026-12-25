@@ -7,6 +7,7 @@ import { showToast } from "./state/toasts";
 import { ChannelChooser } from "./ui/ChannelChooser";
 import { Diagnostics } from "./ui/Diagnostics";
 import { AccountCard, AddCard, barView, CardLook, FilterTabs, HealthBanner, LoginBar, SearchBox, TopBar, usePassing, Welcome, type Filter } from "./ui/Home";
+import { ClosingSheet, type ClosingAsk } from "./ui/ClosingSheet";
 import { cardState } from "./ui/labels";
 import { Menu, type MenuAt, type MenuItem } from "./ui/Menu";
 import { BackgroundEditor, type BackgroundAsk } from "./ui/PictureCropper";
@@ -16,7 +17,7 @@ import { searchProfiles } from "./ui/search";
 import { rehearse } from "./ui/rehearse";
 import { importOutcome, SettingsSheet, type SettingsSection } from "./ui/SettingsSheet";
 import { StepsDialog } from "./ui/StepsDialog";
-import { ownershipLine, providerFor } from "./ui/text";
+import { closingOf, ownershipLine, providerFor } from "./ui/text";
 import { changeTheme, useTheme, type Theme } from "./ui/theme";
 import { Toasts } from "./ui/Toasts";
 import { Wall } from "./ui/Wall";
@@ -111,6 +112,7 @@ function Main({ store, state, snapshot, settings, theme }: { store: Store; state
   const [background, setBackground] = useState<BackgroundAsk | null>(null);
   const [chooser, setChooser] = useState(false);
   const [steps, setSteps] = useState<ProviderInfo | null>(null);
+  const [closing, setClosing] = useState<ClosingAsk | null>(null);
   const [settingsOpen, setSettingsOpen] = useState<{ section: SettingsSection } | null>(null);
   const [diag, setDiag] = useState(false);
   const [games, setGames] = useState(false);
@@ -120,12 +122,19 @@ function Main({ store, state, snapshot, settings, theme }: { store: Store; state
   const arrived = useRef<string | null>(null);
 
   // The cards keep the same functions, so that only those that change are drawn again.
-  const latest = useRef({ profiles, snapshot });
-  latest.current = { profiles, snapshot };
+  const latest = useRef({ profiles, providers, snapshot });
+  latest.current = { profiles, providers, snapshot };
   const signIn = useCallback(
     (id: string) => {
-      const p = latest.current.profiles.find((x) => x.id === id);
-      if (p) void controller.signIn(selectionOf(p));
+      const { profiles, providers, snapshot } = latest.current;
+      const p = profiles.find((x) => x.id === id);
+      if (!p) return;
+      const go = () => void controller.signIn(selectionOf(p));
+      const provider = providerFor(providers, p.mode, p.channel);
+      // What is already open is only brought to the front.
+      const open = snapshot.logins.some((l) => l.profile_id === id) || snapshot.games.some((g) => g.profile_id === id);
+      if (provider && closingOf(provider)?.over && !open) setClosing({ provider, signIn: go });
+      else go();
     },
     [controller],
   );
@@ -200,12 +209,13 @@ function Main({ store, state, snapshot, settings, theme }: { store: Store; state
     });
 
   const chosen = menu?.of ? profiles.find((p) => p.id === menu.of) : undefined;
+  const its = chosen && providerFor(providers, chosen.mode, chosen.channel);
   const items: MenuItem[] = chosen
     ? [
         { label: "编辑账号", icon: "edit", disabled: readOnly, run: () => setDialog({ editing: chosen, defaultMode: chosen.mode, defaultChannel: chosen.channel }) },
         { label: "更换背景", icon: "picture", disabled: readOnly, run: () => setCard(chosen) },
         { label: "移到最前", icon: "to-top", disabled: readOnly || seen[0]?.id === chosen.id, run: () => reorder([chosen.id, ...ids.filter((id) => id !== chosen.id)], chosen.id) },
-        { label: "登录步骤", icon: "info", run: () => setSteps(providerFor(providers, chosen.mode, chosen.channel)) },
+        its?.closing ? { label: "转到官服", icon: "info", run: () => setClosing({ provider: its }) } : { label: "登录步骤", icon: "info", run: () => setSteps(its ?? null) },
         { label: "清除保存的登录", icon: "undo", run: () => void controller.forget(chosen) },
         { label: "移除账号", icon: "remove", red: true, disabled: readOnly, run: () => void controller.remove(chosen) },
       ]
@@ -274,7 +284,7 @@ function Main({ store, state, snapshot, settings, theme }: { store: Store; state
                 const playing = entry?.phase === "in_game" || snapshot.games.some((g) => g.profile_id === id);
                 return (
                   <AccountCard
-                    {...cardState(entry, playing, pending.has(id))}
+                    {...cardState(entry, playing, pending.has(id), !!closingOf(providerFor(providers, p.mode, p.channel))?.over)}
                     profile={p}
                     card={cards[id] ?? null}
                     owner={ownershipLine(p, providers)}
@@ -312,6 +322,7 @@ function Main({ store, state, snapshot, settings, theme }: { store: Store; state
         providers={providers}
         recent={settings.recent_channels}
         onShowDetails={setSteps}
+        onClosing={(provider) => setClosing({ provider })}
         onSaved={(p, created) => {
           if (!created) return;
           arrived.current = p.id;
@@ -328,9 +339,11 @@ function Main({ store, state, snapshot, settings, theme }: { store: Store; state
         current={null}
         onChoose={(channel) => void controller.signIn({ mode: "channel", profile_id: null, channel })}
         onDetails={setSteps}
+        onClosing={(provider) => setClosing({ provider })}
       />
       <RunningGames open={games} onClose={closeGames} games={snapshot.games} profiles={profiles} cards={cards} providers={providers} />
       <StepsDialog provider={steps} onClose={() => setSteps(null)} />
+      <ClosingSheet ask={closing} onClose={() => setClosing(null)} />
       <SettingsSheet
         open={!!settingsOpen}
         focusSection={settingsOpen?.section ?? null}

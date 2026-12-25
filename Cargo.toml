@@ -14,7 +14,7 @@ members = [
 exclude = ["tools"]
 
 [workspace.package]
-version = "0.1.7"
+version = "0.1.8"
 edition = "2021"
 license = "GPL-3.0-or-later"
 # 夜函 looks for new versions on both, `homepage` first (src-tauri/src/update.rs).

@@ -37,14 +37,14 @@ describe("channel search", () => {
 
 describe("a channel that can only be scanned", () => {
   it("says so in the account form, together with the three days", () => {
-    const form = (channel: "ewan" | "xiaomi") => {
-      render(<ProfileDialog state={{ editing: null, defaultMode: "channel", defaultChannel: channel }} card={null} onClose={() => {}} onSaved={() => {}} onShowDetails={() => {}} providers={providers} recent={[]} />);
+    const form = (channel: "ewan" | "huawei") => {
+      render(<ProfileDialog state={{ editing: null, defaultMode: "channel", defaultChannel: channel }} card={null} onClose={() => {}} onSaved={() => {}} onShowDetails={() => {}} onClosing={() => {}} providers={providers} recent={[]} />);
       const text = screen.getByRole("dialog").textContent;
       cleanup();
       return text;
     };
     expect(form("ewan")).toContain("一号玩家只能扫码登录，大约保存三天，到期后要重新扫码。");
-    expect(form("xiaomi")).toContain("渠道账号在该渠道自己的登录页里登录");
+    expect(form("huawei")).toContain("渠道账号在该渠道自己的登录页里登录");
   });
   it("explains scanning instead of a login page", () => {
     render(<StepsDialog provider={providers.find((p) => p.id === "channel:ewan")!} onClose={() => {}} />);
@@ -59,7 +59,7 @@ describe("channel chooser", () => {
   it("shows a no-result state and 清除搜索 leads back", async () => {
     const user = userEvent.setup();
     const onChoose = vi.fn();
-    render(<ChannelChooser open onClose={() => {}} providers={providers} recent={["bilibili", "xiaomi"]} current={null} onChoose={onChoose} onDetails={() => {}} />);
+    render(<ChannelChooser open onClose={() => {}} providers={providers} recent={["bilibili", "huawei"]} current={null} onChoose={onChoose} onDetails={() => {}} onClosing={() => {}} />);
     const search = screen.getByRole("searchbox", { name: "搜索渠道" });
     await user.type(search, "zzzz");
     expect(screen.getByText(/没有找到「zzzz」/)).toBeTruthy();
@@ -72,7 +72,7 @@ describe("channel chooser", () => {
   it("filters case-insensitively and Enter picks the first match", async () => {
     const user = userEvent.setup();
     const onChoose = vi.fn();
-    render(<ChannelChooser open onClose={() => {}} providers={providers} recent={[]} current={null} onChoose={onChoose} onDetails={() => {}} />);
+    render(<ChannelChooser open onClose={() => {}} providers={providers} recent={[]} current={null} onChoose={onChoose} onDetails={() => {}} onClosing={() => {}} />);
     await user.type(screen.getByRole("searchbox", { name: "搜索渠道" }), "HUAWEI");
     expect(screen.getByRole("button", { name: /华为$/ })).toBeTruthy();
     await user.keyboard("{Enter}");
@@ -80,11 +80,12 @@ describe("channel chooser", () => {
   });
 
   it("shows six tiles, last used first, and all channels below", () => {
-    render(<ChannelChooser open onClose={() => {}} providers={providers} recent={["guopan"]} current={null} onChoose={() => {}} onDetails={() => {}} />);
+    render(<ChannelChooser open onClose={() => {}} providers={providers} recent={["guopan"]} current={null} onChoose={() => {}} onDetails={() => {}} onClosing={() => {}} />);
     const tiles = within(screen.getByRole("list", { name: "常用渠道" })).getAllByRole("button");
     expect(tiles[0].textContent).toContain("果盘");
     expect(tiles.length).toBe(Math.min(6, channelCount));
     const all = within(screen.getByRole("list", { name: "全部渠道" }));
-    expect(all.getAllByRole("listitem").length).toBe(channelCount);
+    // 小米 has ended.
+    expect(all.getAllByRole("listitem").length).toBe(channelCount - 1);
   });
 });
